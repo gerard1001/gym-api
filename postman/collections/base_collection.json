@@ -1,0 +1,3114 @@
+{
+  "info": {
+    "name": "Gym.Rw API",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Auth: Bearer token. Run **Auth & account → Login** (or Register gym) first; its test script saves the returned token into the `authToken` collection variable, and every request inherits `Authorization: Bearer {{authToken}}` from the collection.\n\nCSRF: requests carrying a Bearer token skip the CSRF check. Sign-in calls made before you have a token (login, register, accept invitation, forgot/reset password, verify email) send `X-Requested-With` explicitly.\n\nDev tokens for password reset / email verification are printed in the API server console; paste them into `token`."
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "pm.request.headers.upsert({ key: 'X-Requested-With', value: 'postman' });"
+        ]
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:4000/api"
+    },
+    {
+      "key": "email",
+      "value": "owner@example.com"
+    },
+    {
+      "key": "password",
+      "value": "password123"
+    },
+    {
+      "key": "token",
+      "value": ""
+    },
+    {
+      "key": "branchId",
+      "value": ""
+    },
+    {
+      "key": "closureId",
+      "value": ""
+    },
+    {
+      "key": "staffId",
+      "value": ""
+    },
+    {
+      "key": "authToken",
+      "value": ""
+    },
+    {
+      "key": "sessionId",
+      "value": ""
+    },
+    {
+      "key": "inviteToken",
+      "value": ""
+    },
+    {
+      "key": "staffAuthToken",
+      "value": ""
+    },
+    {
+      "key": "memberId",
+      "value": ""
+    },
+    {
+      "key": "memberId2",
+      "value": ""
+    },
+    {
+      "key": "noteId",
+      "value": ""
+    },
+    {
+      "key": "groupId",
+      "value": ""
+    },
+    {
+      "key": "planId",
+      "value": ""
+    },
+    {
+      "key": "priceOptionId",
+      "value": ""
+    },
+    {
+      "key": "subscriptionId",
+      "value": ""
+    },
+    {
+      "key": "freezeId",
+      "value": ""
+    },
+    {
+      "key": "billingAccountId",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "Auth & account",
+      "item": [
+        {
+          "name": "Register gym (creates Main branch)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Requested-With",
+                "value": "postman"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/register-gym",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "register-gym"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "gymName": "Test Gym",
+                "gymPhone": "0788123456",
+                "gymEmail": "gym@example.com",
+                "ownerName": "Test Owner",
+                "ownerEmail": "{{email}}",
+                "password": "{{password}}"
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300) {",
+                  "  const body = pm.response.json();",
+                  "  pm.collectionVariables.set('authToken', body.token);",
+                  "  pm.collectionVariables.set('sessionId', body.sessionId);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Requested-With",
+                "value": "postman"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "login"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "email": "{{email}}",
+                "password": "{{password}}"
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Returns `token` (send as `Authorization: Bearer`), `expiresAt` and `sessionId`. Also sets the web cookie. The test script stores the token in `authToken`.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300) {",
+                  "  const body = pm.response.json();",
+                  "  pm.collectionVariables.set('authToken', body.token);",
+                  "  pm.collectionVariables.set('sessionId', body.sessionId);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Me",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/auth/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "me"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Update my profile",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "me"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "fullName": "Test Owner",
+                "phone": "0788 555 444"
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Changing phone clears phoneVerifiedAt."
+          }
+        },
+        {
+          "name": "Change password",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/change-password",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "change-password"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "currentPassword": "{{password}}",
+                "newPassword": "newpassword123"
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Signs out other sessions, keeps this one. Update the `password` variable afterwards."
+          }
+        },
+        {
+          "name": "Request email verification",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/auth/verify-email/request",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "verify-email",
+                "request"
+              ]
+            },
+            "description": "Token is printed in the API server log (dev only). Paste it into the `token` variable."
+          }
+        },
+        {
+          "name": "Verify email",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Requested-With",
+                "value": "postman"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/verify-email",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "verify-email"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "token": "{{token}}"
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "Forgot password",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Requested-With",
+                "value": "postman"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/forgot-password",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "forgot-password"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "email": "{{email}}"
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Always 200. Token is printed in the API server log (dev only).",
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "Reset password",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Requested-With",
+                "value": "postman"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/reset-password",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "reset-password"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "token": "{{token}}",
+                "password": "{{password}}"
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Revokes ALL sessions (including `authToken`) — log in again afterwards.",
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "Logout",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/auth/logout",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "logout"
+              ]
+            },
+            "description": "Ends the session whose token is sent, and clears `authToken`."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300) { pm.collectionVariables.set('authToken', ''); pm.collectionVariables.set('sessionId', ''); }"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Sessions (signed-in devices)",
+      "item": [
+        {
+          "name": "List my sessions",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/auth/sessions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "sessions"
+              ]
+            },
+            "description": "Active sessions for the signed-in user. `current: true` marks the one making this request."
+          }
+        },
+        {
+          "name": "Sign out one device",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/auth/sessions/{{sessionId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "sessions",
+                "{{sessionId}}"
+              ]
+            },
+            "description": "Set `sessionId` to a session id from **List my sessions**. Only your own sessions can be revoked (others → 404). Revoking the current one signs you out."
+          }
+        },
+        {
+          "name": "Sign out all other devices",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/auth/sessions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "sessions"
+              ]
+            },
+            "description": "Revokes every other active session and keeps the one making this request.\n\nResponse: `{ \"ok\": true, \"revoked\": 2, \"kept\": \"<current session id>\" }`. `revoked: 0` means no other device was signed in. The kept session still appears in **List my sessions** with `current: true` — use **Logout** to end it too."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Gym settings",
+      "item": [
+        {
+          "name": "Get gym settings",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/tenant",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tenant"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Update location fields",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/tenant",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tenant"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "district": "Gasabo",
+                "sector": "Remera",
+                "countryCode": "RW",
+                "latitude": -1.9536,
+                "longitude": 30.1127
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Upload cover image",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/tenant/cover",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tenant",
+                "cover"
+              ]
+            },
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": []
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Remove cover image",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/tenant/cover",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tenant",
+                "cover"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Branches",
+      "item": [
+        {
+          "name": "List branches",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/branches?includeInactive=false",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "branches"
+              ],
+              "query": [
+                {
+                  "key": "includeInactive",
+                  "value": "false"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300) { const v = pm.response.json()[0]?.id; if (v) pm.collectionVariables.set('branchId', v); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create branch",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/branches",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "branches"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "name": "Remera",
+                "address": "KG 11 Ave",
+                "phone": "0788000111",
+                "district": "Gasabo",
+                "latitude": -1.9536,
+                "longitude": 30.1127
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300) { const v = pm.response.json().id; if (v) pm.collectionVariables.set('branchId', v); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get branch (hours + upcoming closures)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/branches/{{branchId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "branches",
+                "{{branchId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Update branch",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/branches/{{branchId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "branches",
+                "{{branchId}}"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "phone": "0788000222"
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Deactivate branch",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/branches/{{branchId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "branches",
+                "{{branchId}}"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "status": "INACTIVE"
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Refused (409 LAST_BRANCH) for the last active branch."
+          }
+        },
+        {
+          "name": "Get opening hours",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/branches/{{branchId}}/hours",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "branches",
+                "{{branchId}}",
+                "hours"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Replace opening hours (whole week)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/branches/{{branchId}}/hours",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "branches",
+                "{{branchId}}",
+                "hours"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "days": [
+                  {
+                    "dayOfWeek": 0,
+                    "isClosed": true
+                  },
+                  {
+                    "dayOfWeek": 1,
+                    "opensAt": "05:30",
+                    "closesAt": "22:00"
+                  },
+                  {
+                    "dayOfWeek": 2,
+                    "opensAt": "05:30",
+                    "closesAt": "22:00"
+                  },
+                  {
+                    "dayOfWeek": 3,
+                    "opensAt": "05:30",
+                    "closesAt": "22:00"
+                  },
+                  {
+                    "dayOfWeek": 4,
+                    "opensAt": "05:30",
+                    "closesAt": "22:00"
+                  },
+                  {
+                    "dayOfWeek": 5,
+                    "opensAt": "05:30",
+                    "closesAt": "22:00"
+                  },
+                  {
+                    "dayOfWeek": 6,
+                    "opensAt": "07:00",
+                    "closesAt": "18:00"
+                  }
+                ]
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "0=Sunday u2026 6=Saturday. Days left out become 'not configured'."
+          }
+        },
+        {
+          "name": "List closures",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/branches/{{branchId}}/closures?from=all",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "branches",
+                "{{branchId}}",
+                "closures"
+              ],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "all"
+                }
+              ]
+            },
+            "description": "Without `from`, only closures ending from now on."
+          }
+        },
+        {
+          "name": "Create closure",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/branches/{{branchId}}/closures",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "branches",
+                "{{branchId}}",
+                "closures"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "name": "Christmas",
+                "startsAt": "2026-12-25T00:00:00+02:00",
+                "endsAt": "2026-12-26T00:00:00+02:00",
+                "reason": "Public holiday"
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300) { const v = pm.response.json().id; if (v) pm.collectionVariables.set('closureId', v); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Update closure",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/branches/{{branchId}}/closures/{{closureId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "branches",
+                "{{branchId}}",
+                "closures",
+                "{{closureId}}"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "endsAt": "2026-12-27T00:00:00+02:00"
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Delete closure",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/branches/{{branchId}}/closures/{{closureId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "branches",
+                "{{branchId}}",
+                "closures",
+                "{{closureId}}"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Staff",
+      "item": [
+        {
+          "name": "List staff",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/staff",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "staff"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300) { const v = pm.response.json().staff[0]?.id; if (v) pm.collectionVariables.set('staffId', v); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Invite staff to a branch",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/staff/invitations",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "staff",
+                "invitations"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "email": "receptionist@example.com",
+                "role": "RECEPTIONIST",
+                "branchId": "{{branchId}}"
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "No email is sent; share `inviteUrl` from the response."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300) {",
+                  "  const url = pm.response.json().inviteUrl;",
+                  "  pm.collectionVariables.set('inviteToken', url.split('/').pop());",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Change staff branch",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/staff/{{staffId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "staff",
+                "{{staffId}}"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "branchId": "{{branchId}}"
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Not allowed on the owner or on yourself."
+          }
+        },
+        {
+          "name": "Get staff profile",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/staff/{{staffId}}/profile",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "staff",
+                "{{staffId}}",
+                "profile"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Replace staff profile",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/staff/{{staffId}}/profile",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "staff",
+                "{{staffId}}",
+                "profile"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "jobTitle": "Head coach",
+                "employeeNumber": "E-001",
+                "startDate": "2024-01-15",
+                "endDate": null,
+                "emergencyContactName": "Jane Doe",
+                "emergencyContactPhone": "0788999888",
+                "notes": null
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "PUT semantics: omitted fields are cleared."
+          }
+        },
+        {
+          "name": "Describe invitation",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/invitations/{{inviteToken}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "invitations",
+                "{{inviteToken}}"
+              ]
+            },
+            "description": "Public. Shows gym name, email, role and whether the invitee already has an account.",
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "Accept invitation",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Requested-With",
+                "value": "postman"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/invitations/{{inviteToken}}/accept",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "invitations",
+                "{{inviteToken}}",
+                "accept"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "fullName": "New Receptionist",
+                "password": "password123"
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Public. Creates/joins the account and returns a token for the NEW staff member, saved to `staffAuthToken` (your `authToken` is left alone). To act as them, set `authToken` to that value.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300) { pm.collectionVariables.set('staffAuthToken', pm.response.json().token); }"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Members",
+      "item": [
+        {
+          "name": "List members (branch / group filters)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/members?filter=all&page=1&pageSize=25",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "members"
+              ],
+              "query": [
+                {
+                  "key": "filter",
+                  "value": "all"
+                },
+                {
+                  "key": "branchId",
+                  "value": "{{branchId}}",
+                  "disabled": true
+                },
+                {
+                  "key": "groupId",
+                  "value": "{{groupId}}",
+                  "disabled": true
+                },
+                {
+                  "key": "q",
+                  "value": "",
+                  "disabled": true
+                },
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "pageSize",
+                  "value": "25"
+                }
+              ]
+            },
+            "description": "New in Section 2: `branchId` and `groupId` (members currently in the group) filters; each item has `branch`. Enable the query params you need."
+          }
+        },
+        {
+          "name": "Register member",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/members",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "members"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "fullName": "Alice Uwase",
+                "phone": "0788100001",
+                "email": null,
+                "branchId": null
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "`branchId` optional: omitted → your home branch, else the gym's only active branch. Returns 409 POSSIBLE_DUPLICATE if the phone exists — resend with `\"confirmDuplicate\": true`."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300) { const v = pm.response.json().id; if (v) pm.collectionVariables.set('memberId', v); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Register second member",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/members",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "members"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "fullName": "Bob Mugisha",
+                "phone": "0788100002",
+                "branchId": "{{branchId}}"
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300) { const v = pm.response.json().id; if (v) pm.collectionVariables.set('memberId2', v); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get member (branch, groups, notesCount)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/members/{{memberId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "members",
+                "{{memberId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Move member to branch",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/members/{{memberId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "members",
+                "{{memberId}}"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "branchId": "{{branchId}}"
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Merge duplicate into member",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/members/{{memberId}}/merge",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "members",
+                "{{memberId}}",
+                "merge"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "duplicateId": "{{memberId2}}",
+                "reason": "Same person registered twice"
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Moves memberships, payments, notes and group memberships from the duplicate (`duplicateId`) to `memberId`, then archives the duplicate."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Member notes",
+      "item": [
+        {
+          "name": "List notes",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/members/{{memberId}}/notes?page=1&pageSize=20",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "members",
+                "{{memberId}}",
+                "notes"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "pageSize",
+                  "value": "20"
+                }
+              ]
+            },
+            "description": "Shared notes + your own private ones; everything with `members.notes_manage`. Each note has `isMine` and `canEdit`."
+          }
+        },
+        {
+          "name": "Add private note",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/members/{{memberId}}/notes",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "members",
+                "{{memberId}}",
+                "notes"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "note": "Knee injury — avoid deep squats",
+                "isPrivate": true
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Needs `members.notes`. `isPrivate` defaults to true: visible to you and to staff with `members.notes_manage`."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300) { const v = pm.response.json().id; if (v) pm.collectionVariables.set('noteId', v); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Add shared note",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/members/{{memberId}}/notes",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "members",
+                "{{memberId}}",
+                "notes"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "note": "Prefers morning sessions",
+                "isPrivate": false
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Edit note",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/members/{{memberId}}/notes/{{noteId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "members",
+                "{{memberId}}",
+                "notes",
+                "{{noteId}}"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "note": "Knee injury — cleared by physio on 2026-11-01",
+                "isPrivate": false
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Author (with `members.notes`) or `members.notes_manage`. Someone else's visible note → 403; a note hidden from you → 404."
+          }
+        },
+        {
+          "name": "Delete note",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/members/{{memberId}}/notes/{{noteId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "members",
+                "{{memberId}}",
+                "notes",
+                "{{noteId}}"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Groups",
+      "item": [
+        {
+          "name": "List groups",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/groups?status=ACTIVE",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "groups"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "ACTIVE"
+                },
+                {
+                  "key": "q",
+                  "value": "",
+                  "disabled": true
+                },
+                {
+                  "key": "groupType",
+                  "value": "COMPANY",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "`status`: ACTIVE (default), ARCHIVED or all. Each group has `memberCount` (current members)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300) { const v = pm.response.json()[0]?.id; if (v) pm.collectionVariables.set('groupId', v); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create group",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/groups",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "groups"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "name": "Kigali Tech Ltd",
+                "groupType": "COMPANY",
+                "description": "Corporate wellness partner",
+                "contactName": "HR Desk",
+                "contactPhone": "0788200000"
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Needs `groups.manage`. `groupType`: FAMILY, COMPANY, SCHOOL, CLUB, OTHER. Active group names must be unique (case-insensitive)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300) { const v = pm.response.json().id; if (v) pm.collectionVariables.set('groupId', v); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get group with members",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/groups/{{groupId}}?includeFormer=false",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "groups",
+                "{{groupId}}"
+              ],
+              "query": [
+                {
+                  "key": "includeFormer",
+                  "value": "false"
+                }
+              ]
+            },
+            "description": "Members with their membership status. `includeFormer=true` also lists people who left (with `leftAt`)."
+          }
+        },
+        {
+          "name": "Update group",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/groups/{{groupId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "groups",
+                "{{groupId}}"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "contactName": "Jane (HR)",
+                "contactPhone": "0788200001"
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Add members to group",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/groups/{{groupId}}/members",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "groups",
+                "{{groupId}}",
+                "members"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "memberIds": [
+                  "{{memberId}}",
+                  "{{memberId2}}"
+                ]
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Bulk, up to 200. Response lists `added`, `rejoined` (had left before), `alreadyMembers` and `skipped` (`NOT_FOUND`, `MERGED`, `ARCHIVED`)."
+          }
+        },
+        {
+          "name": "Sell to group members (dry run)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/groups/{{groupId}}/subscriptions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "groups",
+                "{{groupId}}",
+                "subscriptions"
+              ]
+            },
+            "description": "Preview the monthly list: `wouldCreate`, `skipped` (NOT_IN_GROUP, ARCHIVED, ALREADY_RENEWED, OVERLAP…), totals. Omit `memberIds` for everyone in the group. Bills to the group's account unless `billingAccountId` is given (null = members pay).",
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "planId": "{{planId}}",
+                "price": 30000,
+                "priceOverrideReason": "Group rate",
+                "dryRun": true
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Sell to group members",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/groups/{{groupId}}/subscriptions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "groups",
+                "{{groupId}}",
+                "subscriptions"
+              ]
+            },
+            "description": "Needs `subscriptions.manage` (+ `subscriptions.override_price` for a special price). Members who already have a membership through this group starting today or later are skipped unless `allowStacking: true`.",
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "planId": "{{planId}}",
+                "price": 30000,
+                "priceOverrideReason": "Group rate",
+                "memberIds": [
+                  "{{memberId}}",
+                  "{{memberId2}}"
+                ]
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Remove member from group",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/groups/{{groupId}}/members/{{memberId2}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "groups",
+                "{{groupId}}",
+                "members",
+                "{{memberId2}}"
+              ]
+            },
+            "description": "Sets `leftAt` (history is kept). Adding them again marks them `rejoined`."
+          }
+        },
+        {
+          "name": "Archive group",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/groups/{{groupId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "groups",
+                "{{groupId}}"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "status": "ARCHIVED"
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Archived groups keep their members but cannot get new ones. Send `\"status\": \"ACTIVE\"` to restore."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Plans & price options",
+      "description": "A plan can be sold as several price options: periods (1 month, 3 months), a day pass, or a visit pack. Each plan has one default option; the plan's `price`/`durationValue`/`durationUnit` mirror it.",
+      "item": [
+        {
+          "name": "List plans (with options)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/plans?includeArchived=false",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "plans"
+              ],
+              "query": [
+                {
+                  "key": "includeArchived",
+                  "value": "false"
+                }
+              ]
+            },
+            "description": "Active plans and their active options. `includeArchived=true` returns everything. Each plan has `activeMembers`."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300) { const d = pm.response.json(); const v = d[0] && d[0].id; if (v) pm.collectionVariables.set('planId', v); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Add starter plans (RWF)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/plans/starter-set",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "plans",
+                "starter-set"
+              ]
+            },
+            "description": "Only before the gym has any plans. Creates 6 plans, each with a default option."
+          }
+        },
+        {
+          "name": "Create plan",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/plans",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "plans"
+              ]
+            },
+            "description": "Needs `plans.manage`. Also creates the default option (\"1 month\") from price + duration.",
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "name": "Gold",
+                "description": "Full gym access",
+                "price": 30000,
+                "durationValue": 1,
+                "durationUnit": "MONTH",
+                "benefits": [
+                  "Gym floor",
+                  "Showers"
+                ],
+                "isPublic": true
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300) { const d = pm.response.json(); const v = d.id; if (v) pm.collectionVariables.set('planId', v); }",
+                  "if (pm.response.code < 300) { const d = pm.response.json(); const v = d.options && d.options[0] && d.options[0].id; if (v) pm.collectionVariables.set('priceOptionId', v); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get plan",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/plans/{{planId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "plans",
+                "{{planId}}"
+              ]
+            },
+            "description": "Plan with all options (including archived)."
+          }
+        },
+        {
+          "name": "Update plan (price edits default option)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/plans/{{planId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "plans",
+                "{{planId}}"
+              ]
+            },
+            "description": "`price`/`durationValue`/`durationUnit` change the default option. Existing memberships keep their own price snapshot. `isPublic=false` hides the plan on the public gym page.",
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "price": 32000,
+                "isPublic": true
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Add option: 3 months (on sale)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/plans/{{planId}}/options",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "plans",
+                "{{planId}}",
+                "options"
+              ]
+            },
+            "description": "PERIOD needs durationValue + durationUnit. `salePrice` (optional) must be ≤ basePrice; sold price = salePrice ?? basePrice.",
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "label": "3 months",
+                "pricingKind": "PERIOD",
+                "durationValue": 3,
+                "durationUnit": "MONTH",
+                "basePrice": 90000,
+                "salePrice": 80000,
+                "sortOrder": 2
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300) { const d = pm.response.json(); const v = d.id; if (v) pm.collectionVariables.set('priceOptionId', v); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Add option: 10-visit pack",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/plans/{{planId}}/options",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "plans",
+                "{{planId}}",
+                "options"
+              ]
+            },
+            "description": "VISIT_PACK needs visitLimit + validityDays (the pack ends validityDays after it starts).",
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "label": "10 visits",
+                "pricingKind": "VISIT_PACK",
+                "visitLimit": 10,
+                "validityDays": 60,
+                "basePrice": 25000
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Add option: day pass",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/plans/{{planId}}/options",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "plans",
+                "{{planId}}",
+                "options"
+              ]
+            },
+            "description": "Day passes start and end on the same day (today unless a CUSTOM date is chosen).",
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "label": "Day pass",
+                "pricingKind": "DAY_PASS",
+                "basePrice": 3000
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Make option the default",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/plans/{{planId}}/options/{{priceOptionId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "plans",
+                "{{planId}}",
+                "options",
+                "{{priceOptionId}}"
+              ]
+            },
+            "description": "The previous default is unset; the plan's legacy price/duration follow this option.",
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "isDefault": true
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Archive option",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/plans/{{planId}}/options/{{priceOptionId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "plans",
+                "{{planId}}",
+                "options",
+                "{{priceOptionId}}"
+              ]
+            },
+            "description": "409 DEFAULT_OPTION for the default option — make another default first. Archived options cannot be sold.",
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "status": "ARCHIVED"
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Subscriptions (memberships)",
+      "description": "Selling uses a price option (`priceOptionId`) or a plan's default option (`planId`). `billingAccountId` makes a company/group account the payer: the member then owes nothing for it.",
+      "item": [
+        {
+          "name": "Preview sale",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/members/{{memberId}}/subscriptions/preview",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "members",
+                "{{memberId}}",
+                "subscriptions",
+                "preview"
+              ]
+            },
+            "description": "Dates, listPrice, discountAmount (sale saving), price, overlaps, payer — nothing saved.",
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "priceOptionId": "{{priceOptionId}}",
+                "startMode": "DEFAULT"
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Sell membership (price option)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/members/{{memberId}}/subscriptions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "members",
+                "{{memberId}}",
+                "subscriptions"
+              ]
+            },
+            "description": "startMode: DEFAULT (gym setting; day passes start today), IMMEDIATE, AFTER_CURRENT, CUSTOM (+ startDate). A `price` different from the option price needs `subscriptions.override_price` + `priceOverrideReason`. Optional `branchId` (defaults to member's branch) and `memberGroupId`.",
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "priceOptionId": "{{priceOptionId}}",
+                "startMode": "DEFAULT"
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300) { const d = pm.response.json(); const v = d.id; if (v) pm.collectionVariables.set('subscriptionId', v); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Sell plan default option",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/members/{{memberId}}/subscriptions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "members",
+                "{{memberId}}",
+                "subscriptions"
+              ]
+            },
+            "description": "Uses the plan's default option.",
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "planId": "{{planId}}",
+                "startMode": "IMMEDIATE"
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300) { const d = pm.response.json(); const v = d.id; if (v) pm.collectionVariables.set('subscriptionId', v); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Sell billed to an account",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/members/{{memberId}}/subscriptions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "members",
+                "{{memberId}}",
+                "subscriptions"
+              ]
+            },
+            "description": "Payer = the billing account (`payer: \"ACCOUNT\"`); left out of the member's balance. If the account belongs to a group, the member must currently be in it (400 NOT_IN_GROUP).",
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "planId": "{{planId}}",
+                "billingAccountId": "{{billingAccountId}}"
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300) { const d = pm.response.json(); const v = d.id; if (v) pm.collectionVariables.set('subscriptionId', v); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get subscription (freezes + history)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/subscriptions/{{subscriptionId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "subscriptions",
+                "{{subscriptionId}}"
+              ]
+            },
+            "description": "Includes `freezes`, `adjustments` (EXTEND/SHORTEN/CORRECT/FREEZE/UNFREEZE), member, billingAccount, memberGroup, branch. `state` can be ACTIVE, UPCOMING, EXPIRED, FROZEN, CANCELLED."
+          }
+        },
+        {
+          "name": "Extend",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/subscriptions/{{subscriptionId}}/extend",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "subscriptions",
+                "{{subscriptionId}}",
+                "extend"
+              ]
+            },
+            "description": "Needs `subscriptions.adjust`. Recorded as an EXTEND adjustment.",
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "days": 7,
+                "reason": "Goodwill for gym closure"
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Adjust dates",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/subscriptions/{{subscriptionId}}/adjust",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "subscriptions",
+                "{{subscriptionId}}",
+                "adjust"
+              ]
+            },
+            "description": "Recorded as EXTEND/SHORTEN (end only) or CORRECT (start changed). Day passes must keep start = end.",
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "endDate": "2027-01-31",
+                "reason": "Correct entry mistake"
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Cancel",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/subscriptions/{{subscriptionId}}/cancel",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "subscriptions",
+                "{{subscriptionId}}",
+                "cancel"
+              ]
+            },
+            "description": "Payments made stay as member (or account) credit.",
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "reason": "Member moved away"
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Freezes",
+      "description": "Pause a membership (travel, injury). The end date moves out by the frozen days. Needs `subscriptions.adjust`; reading needs `members.view`. Day passes cannot be frozen.",
+      "item": [
+        {
+          "name": "List freezes",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/subscriptions/{{subscriptionId}}/freezes",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "subscriptions",
+                "{{subscriptionId}}",
+                "freezes"
+              ]
+            },
+            "description": "`state`: SCHEDULED / CURRENT / PAST for active freezes, else ENDED / CANCELLED."
+          }
+        },
+        {
+          "name": "Freeze with dates",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/subscriptions/{{subscriptionId}}/freezes",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "subscriptions",
+                "{{subscriptionId}}",
+                "freezes"
+              ]
+            },
+            "description": "endDate = last frozen day. The membership end date moves out immediately by the number of days (here 14). Start between the membership start and end, at most 60 days ago; at most 365 days; no overlap with another freeze (409).",
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "startDate": "2026-12-01",
+                "endDate": "2026-12-14",
+                "reason": "Travelling"
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300) { const d = pm.response.json(); const v = d.freeze.id; if (v) pm.collectionVariables.set('freezeId', v); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Open-ended freeze",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/subscriptions/{{subscriptionId}}/freezes",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "subscriptions",
+                "{{subscriptionId}}",
+                "freezes"
+              ]
+            },
+            "description": "Starts today (or `startDate`), no end. The end date moves out when the freeze is ended.",
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "reason": "Injury — back when healed"
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300) { const d = pm.response.json(); const v = d.freeze.id; if (v) pm.collectionVariables.set('freezeId', v); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "End freeze (member is back)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/subscriptions/{{subscriptionId}}/freezes/{{freezeId}}/end",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "subscriptions",
+                "{{subscriptionId}}",
+                "freezes",
+                "{{freezeId}}",
+                "end"
+              ]
+            },
+            "description": "`returnDate` defaults to today; the freeze covers the days before it and the end date is corrected. A future returnDate just changes a planned freeze. 409 FREEZE_NOT_STARTED if returnDate ≤ start — cancel instead.",
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "returnDate": "2026-12-10"
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Cancel freeze",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/subscriptions/{{subscriptionId}}/freezes/{{freezeId}}/cancel",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "subscriptions",
+                "{{subscriptionId}}",
+                "freezes",
+                "{{freezeId}}",
+                "cancel"
+              ]
+            },
+            "description": "Removes the freeze and takes back the days it added.",
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "reason": "Trip cancelled"
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Legacy: suspend",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/subscriptions/{{subscriptionId}}/suspend",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "subscriptions",
+                "{{subscriptionId}}",
+                "suspend"
+              ]
+            },
+            "description": "Kept for older clients: open-ended freeze from today. Returns `{ subscription, freeze }`.",
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "reason": "Injury"
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Legacy: resume",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/subscriptions/{{subscriptionId}}/resume",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "subscriptions",
+                "{{subscriptionId}}",
+                "resume"
+              ]
+            },
+            "description": "Ends the freeze running today (cancels it if it only started today)."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Billing accounts",
+      "description": "Who pays for other people's memberships: a company (employees), a group organiser, a parent. Reading needs `payments.view`; changes need `billing.manage`. Totals: due (non-cancelled subscriptions), paid, balance.",
+      "item": [
+        {
+          "name": "List billing accounts",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/billing-accounts?includeInactive=false",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "billing-accounts"
+              ],
+              "query": [
+                {
+                  "key": "includeInactive",
+                  "value": "false"
+                }
+              ]
+            },
+            "description": "Filters: q, payerType (MEMBER/GROUP/COMPANY/OTHER), includeInactive."
+          }
+        },
+        {
+          "name": "Create group account",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/billing-accounts",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "billing-accounts"
+              ]
+            },
+            "description": "GROUP needs groupId. One account per group (409 GROUP_HAS_ACCOUNT). Group sales then bill to it by default.",
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "name": "Jean crew (organiser)",
+                "payerType": "GROUP",
+                "groupId": "{{groupId}}",
+                "contactName": "Jean",
+                "contactPhone": "0788300000"
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300) { const d = pm.response.json(); const v = d.id; if (v) pm.collectionVariables.set('billingAccountId', v); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create company account",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/billing-accounts",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "billing-accounts"
+              ]
+            },
+            "description": "COMPANY may also link a groupId (the company's employee group). MEMBER payers need memberId (e.g. a parent).",
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "name": "Bank of Kigali",
+                "payerType": "COMPANY",
+                "contactName": "HR Desk",
+                "contactEmail": "hr@example.com",
+                "address": "KN 4 Ave, Kigali"
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300) { const d = pm.response.json(); const v = d.id; if (v) pm.collectionVariables.set('billingAccountId', v); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get billing account",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/billing-accounts/{{billingAccountId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "billing-accounts",
+                "{{billingAccountId}}"
+              ]
+            },
+            "description": "Totals and the subscriptions it pays for (with member)."
+          }
+        },
+        {
+          "name": "Update / deactivate",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/billing-accounts/{{billingAccountId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "billing-accounts",
+                "{{billingAccountId}}"
+              ]
+            },
+            "description": "`isActive: false` stops new sales to it; existing memberships stay billed to it.",
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "contactPhone": "0788300001",
+                "isActive": true
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{authToken}}",
+        "type": "string"
+      }
+    ]
+  }
+}

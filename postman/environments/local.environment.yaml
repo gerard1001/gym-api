@@ -1,0 +1,10 @@
+name: Gym.Rw — Local
+values:
+  - key: baseUrl
+    value: 'http://localhost:4000/api'
+  - key: email
+    value: owner@example.com
+  - key: password
+    value: password123
+  - key: token
+    value: ''
