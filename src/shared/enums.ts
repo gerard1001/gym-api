@@ -73,3 +73,21 @@ export type FreezeStatus = (typeof FREEZE_STATUSES)[number];
 
 export const PAYER_TYPES = ['MEMBER', 'GROUP', 'COMPANY', 'OTHER'] as const;
 export type PayerType = (typeof PAYER_TYPES)[number];
+
+export const DISCOUNT_VALUE_TYPES = ['PERCENT', 'FIXED', 'PRICE'] as const;
+export type DiscountValueType = (typeof DISCOUNT_VALUE_TYPES)[number];
+
+/** PLAN / PRICE_OPTION: limited to chosen plans/options · SUBSCRIPTION: any sale · GROUP: only when sold through a group. */
+export const DISCOUNT_SCOPES = ['SUBSCRIPTION', 'PLAN', 'PRICE_OPTION', 'GROUP'] as const;
+export type DiscountScope = (typeof DISCOUNT_SCOPES)[number];
+
+export const DISCOUNT_STATUSES = ['ACTIVE', 'INACTIVE', 'ARCHIVED'] as const;
+export type DiscountStatus = (typeof DISCOUNT_STATUSES)[number];
+
+/** Statuses staff set; SCHEDULED / EXPIRED / USED_UP are derived from dates and usage. */
+export const PROMOTION_STATUSES = ['DRAFT', 'ACTIVE', 'PAUSED'] as const;
+export const PROMOTION_STATES = ['DRAFT', 'PAUSED', 'SCHEDULED', 'ACTIVE', 'EXPIRED', 'USED_UP'] as const;
+export type PromotionState = (typeof PROMOTION_STATES)[number];
+
+export const PROMOTION_AUDIENCES = ['ALL', 'NEW_MEMBERS', 'RETURNING'] as const;
+export type PromotionAudience = (typeof PROMOTION_AUDIENCES)[number];

@@ -27,6 +27,9 @@ import { PlansService } from './plans/plans.service';
 import { FreezesService } from './subscriptions/freezes.service';
 import { BillingAccountsController } from './billing/billing-accounts.controller';
 import { BillingAccountsService } from './billing/billing-accounts.service';
+import { DiscountsController, PromotionsController } from './discounts/discounts.controller';
+import { DiscountsService } from './discounts/discounts.service';
+import { PromotionsService } from './discounts/promotions.service';
 import { SubscriptionsController } from './subscriptions/subscriptions.controller';
 import { SubscriptionsService } from './subscriptions/subscriptions.service';
 import { PaymentsController } from './payments/payments.controller';
@@ -59,6 +62,8 @@ import { PublicController } from './public/public.controller';
     MemberNotesController,
     GroupsController,
     BillingAccountsController,
+    DiscountsController,
+    PromotionsController,
     SubscriptionsController,
     PaymentsController,
     DashboardController,
@@ -76,6 +81,8 @@ import { PublicController } from './public/public.controller';
     PlansService,
     FreezesService,
     BillingAccountsService,
+    DiscountsService,
+    PromotionsService,
     SubscriptionsService,
     PaymentsService,
     // Order matters: rate limit → CSRF → authentication/authorization.

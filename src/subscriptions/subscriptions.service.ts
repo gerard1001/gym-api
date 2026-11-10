@@ -18,10 +18,18 @@ import { ctx, currentTenant, gymToday, hasPermission } from '../common/request-c
 import { fromDbDate, toDbDate } from '../common/db-dates';
 import { BranchesService } from '../branches/branches.service';
 import { ACTIVE_FREEZES, presentFreeze, presentSubscription, summarize, type SubscriptionRow } from '../members/membership.util';
+import { DiscountsService } from '../discounts/discounts.service';
+import { presentPricing, priceWithDiscounts, type Candidate } from '../discounts/pricing';
 
 type CreateInput = z.infer<typeof createSubscriptionSchema>;
 type GroupInput = z.infer<typeof groupSubscriptionsSchema>;
-type SaleInput = Pick<CreateInput, 'planId' | 'priceOptionId' | 'startMode' | 'startDate' | 'price' | 'priceOverrideReason'>;
+type SaleInput = Pick<
+  CreateInput,
+  'planId' | 'priceOptionId' | 'startMode' | 'startDate' | 'price' | 'priceOverrideReason' | 'discountIds' | 'promotionCode' | 'applyAutomaticDiscounts' | 'discountReason'
+>;
+/** Discount candidates and the facts their rules need, loaded once per sale (or group sale). */
+type PricingInputs = { candidates: Candidate[]; memberGroupId: string | null; groupSize: number; redemptions: Map<string, number> };
+type Computed = ReturnType<SubscriptionsService['compute']>;
 type Sale = { plan: MembershipPlan; option: PlanPriceOption };
 type MemberWithSubs = Member & { subscriptions: SubscriptionRow[] };
 type AdjustmentType = 'EXTEND' | 'SHORTEN' | 'CORRECT' | 'FREEZE' | 'UNFREEZE';
@@ -34,6 +42,7 @@ export class SubscriptionsService {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly branches: BranchesService,
+    private readonly discounts: DiscountsService,
   ) {}
 
   // ---------- Resolving what is sold and who pays ----------
@@ -69,11 +78,30 @@ export class SubscriptionsService {
   }
 
   private async assertInGroup(memberId: string, groupId: string) {
+    return this.loadGroupMembership(memberId, groupId);
+  }
+
+  private async loadGroupMembership(memberId: string, groupId: string) {
     const row = await this.prisma.db.groupMember.findFirst({ where: { groupId, memberId, leftAt: null }, include: { group: true } });
     if (!row) {
       throw new AppError('NOT_IN_GROUP', 'This member is not in that group', HttpStatus.BAD_REQUEST, { fieldErrors: { memberGroupId: 'Not a member of this group' } });
     }
     if (row.group.status !== 'ACTIVE') throw new AppError('GROUP_ARCHIVED', `${row.group.name} is archived`);
+    return row.group;
+  }
+
+  /** A special price replaces discounts: picking both is a mistake. */
+  private assertNotBoth(input: SaleInput) {
+    if (input.price !== undefined && (input.discountIds.length || input.promotionCode)) {
+      throw new AppError('DISCOUNT_WITH_SPECIAL_PRICE', 'Use either a special price or discounts, not both', 400, {
+        fieldErrors: { price: 'Remove the special price to apply discounts' },
+      });
+    }
+  }
+
+  /** First discount or code staff asked for that cannot be used for this sale. */
+  private explicitFailure(c: Computed) {
+    return c.pricing.skipped.find((s) => s.candidate.explicit && s.reason !== 'BETTER_DISCOUNT_APPLIED') ?? null;
   }
 
   // ---------- Preview / create ----------
@@ -82,7 +110,7 @@ export class SubscriptionsService {
    * Works out dates and price for one member without database access, so single and group sales
    * share exactly the same rules.
    */
-  private compute(member: MemberWithSubs, sale: Sale, input: SaleInput) {
+  private compute(member: MemberWithSubs, sale: Sale, input: SaleInput, pricing: PricingInputs) {
     const tenant = currentTenant();
     const today = gymToday();
     const { plan, option } = sale;
@@ -105,8 +133,31 @@ export class SubscriptionsService {
 
     const listPrice = option.basePrice;
     const offerPrice = option.salePrice ?? option.basePrice;
-    const price = input.price ?? offerPrice;
-    const overridden = price !== offerPrice;
+    const isNewMember = live.length === 0;
+    const isReturning = live.length > 0 && summary.status === 'EXPIRED';
+    // A special price replaces discounts; automatic ones are reported as not applied.
+    const discounts =
+      input.price === undefined
+        ? priceWithDiscounts(pricing.candidates, {
+            today,
+            currency: tenant.currency,
+            planId: plan.id,
+            option,
+            offerPrice,
+            memberGroupId: pricing.memberGroupId,
+            groupSize: pricing.groupSize,
+            isNewMember,
+            isReturning,
+            memberRedemptions: pricing.redemptions,
+          })
+        : {
+            applied: [],
+            skipped: pricing.candidates.map((c) => ({ candidate: c, reason: 'SPECIAL_PRICE', message: 'A special price was given instead' })),
+            total: 0,
+            price: offerPrice,
+          };
+    const price = input.price ?? discounts.price;
+    const overridden = input.price !== undefined && input.price !== offerPrice;
 
     const kind = !latest ? ('NEW' as const) : latest.planId !== plan.id ? ('PLAN_CHANGE' as const) : ('RENEWAL' as const);
     const overlapsWith = live
@@ -123,8 +174,11 @@ export class SubscriptionsService {
       visitLimit: option.visitLimit,
       listPrice,
       /** Saving from the option's sale price. */
-      discountAmount: listPrice - offerPrice,
+      saleSaving: listPrice - offerPrice,
       offerPrice,
+      /** Sale saving + discounts. */
+      discountAmount: listPrice - offerPrice + discounts.total,
+      pricing: discounts,
       price,
       overridden,
       previousSubscriptionId: latest?.id ?? null,
@@ -144,19 +198,33 @@ export class SubscriptionsService {
 
   /** What a new subscription would look like, so staff can confirm dates and price first. */
   async preview(memberId: string, input: CreateInput) {
+    this.assertNotBoth(input);
     const member = await this.loadMember(memberId);
     const sale = await this.resolveSale(input);
     const account = await this.resolveAccount(input.billingAccountId);
     const memberGroupId = input.memberGroupId ?? account?.groupId ?? null;
-    if (memberGroupId) await this.assertInGroup(memberId, memberGroupId);
+    const group = memberGroupId ? await this.assertInGroup(memberId, memberGroupId) : null;
     const branchId = input.branchId ? (await this.branches.assertBranch(input.branchId)).id : member.branchId;
-    return { member, ...sale, account, memberGroupId, branchId, ...this.compute(member, sale, input) };
+    const candidates = await this.discounts.loadCandidates({
+      discountIds: input.discountIds,
+      promotionCode: input.promotionCode,
+      groupDefaultDiscountId: group?.defaultDiscountId,
+      automatic: input.applyAutomaticDiscounts,
+    });
+    const pricing: PricingInputs = {
+      candidates,
+      memberGroupId,
+      groupSize: await this.discounts.groupSize(memberGroupId),
+      redemptions: (await this.discounts.memberRedemptions([member.id], candidates)).get(member.id) ?? new Map(),
+    };
+    return { member, ...sale, account, memberGroupId, branchId, ...this.compute(member, sale, input, pricing) };
   }
 
   presentPreview(p: Awaited<ReturnType<SubscriptionsService['preview']>>) {
-    const { member, plan, option, account, ...rest } = p;
+    const { member, plan, option, account, pricing, ...rest } = p;
     return {
       ...rest,
+      discounts: presentPricing(pricing),
       planName: plan.name,
       priceOption: { id: option.id, label: option.label, pricingKind: option.pricingKind },
       billingAccount: account ? { id: account.id, name: account.name, payerType: account.payerType } : null,
@@ -187,8 +255,14 @@ export class SubscriptionsService {
     tx: ScopedTx,
     member: Member,
     sale: Sale,
-    c: ReturnType<SubscriptionsService['compute']>,
-    extra: { account: BillingAccount | null; memberGroupId: string | null; branchId: string | null; priceOverrideReason: string | null },
+    c: Computed,
+    extra: {
+      account: BillingAccount | null;
+      memberGroupId: string | null;
+      branchId: string | null;
+      priceOverrideReason: string | null;
+      discountReason: string | null;
+    },
   ) {
     const tenant = currentTenant();
     const { plan, option } = sale;
@@ -219,15 +293,31 @@ export class SubscriptionsService {
         createdById: ctx().userId,
       },
     });
+    await this.discounts.recordApplied(tx, sub, c.pricing.applied, {
+      saleSaving: c.saleSaving,
+      saleLabel: `Sale price (${option.label})`,
+      reason: extra.discountReason,
+    });
     const verb = c.kind === 'NEW' ? 'Activated' : c.kind === 'RENEWAL' ? 'Renewed' : 'Changed plan to';
     const what = `${plan.name} (${option.label})`;
+    const discountNote = c.pricing.applied.length ? ` — ${c.pricing.applied.map((l) => l.label).join(', ')}` : '';
     await this.audit.log(
       {
         action: `subscription.${c.kind.toLowerCase()}`,
         entityType: 'Member',
         entityId: member.id,
-        summary: `${verb} ${what} for ${member.fullName}: ${c.startDate} → ${c.endDate}${extra.account ? ` — paid by ${extra.account.name}` : ''}`,
-        after: { subscriptionId: sub.id, priceOptionId: option.id, startDate: c.startDate, endDate: c.endDate, price: c.price, billingAccountId: extra.account?.id ?? null },
+        summary: `${verb} ${what} for ${member.fullName}: ${c.startDate} → ${c.endDate}${discountNote}${extra.account ? ` — paid by ${extra.account.name}` : ''}`,
+        after: {
+          subscriptionId: sub.id,
+          priceOptionId: option.id,
+          startDate: c.startDate,
+          endDate: c.endDate,
+          listPrice: c.listPrice,
+          discountAmount: c.discountAmount,
+          price: c.price,
+          discounts: c.pricing.applied.map((l) => ({ discountId: l.candidate.discount.id, promotionId: l.candidate.promotion?.id ?? null, amount: l.amount })),
+          billingAccountId: extra.account?.id ?? null,
+        },
       },
       tx,
     );
@@ -252,14 +342,22 @@ export class SubscriptionsService {
     const p = await this.preview(memberId, input);
     this.assertOverrideAllowed(p.overridden, input.priceOverrideReason);
     this.assertStartNotTooOld(input, p.startDate);
+    const failed = this.explicitFailure(p);
+    if (failed) {
+      throw new AppError('DISCOUNT_NOT_ELIGIBLE', failed.message, 400, {
+        reason: failed.reason,
+        fieldErrors: { [failed.candidate.source === 'PROMOTION' ? 'promotionCode' : 'discountIds']: failed.message },
+      });
+    }
     return this.prisma.db.$transaction(async (tx) => {
       const sub = await this.insert(tx, p.member, p, p, {
         account: p.account,
         memberGroupId: p.memberGroupId,
         branchId: p.branchId,
         priceOverrideReason: input.priceOverrideReason,
+        discountReason: input.discountReason,
       });
-      return presentSubscription(sub, gymToday());
+      return { ...presentSubscription(sub, gymToday()), discounts: presentPricing(p.pricing) };
     });
   }
 
@@ -281,16 +379,25 @@ export class SubscriptionsService {
     if (account?.groupId && account.groupId !== groupId) {
       throw new AppError('ACCOUNT_OTHER_GROUP', `${account.name} belongs to another group`, HttpStatus.BAD_REQUEST, { fieldErrors: { billingAccountId: 'Belongs to another group' } });
     }
+    this.assertNotBoth(input);
     const offerPrice = sale.option.salePrice ?? sale.option.basePrice;
     this.assertOverrideAllowed(input.price !== undefined && input.price !== offerPrice, input.priceOverrideReason);
+    const candidates = await this.discounts.loadCandidates({
+      discountIds: input.discountIds,
+      promotionCode: input.promotionCode,
+      groupDefaultDiscountId: group.defaultDiscountId,
+      automatic: input.applyAutomaticDiscounts,
+    });
+    const groupSize = await this.discounts.groupSize(groupId);
 
     const current = await this.prisma.db.groupMember.findMany({ where: { groupId, leftAt: null }, select: { memberId: true } });
     const inGroup = new Set(current.map((r) => r.memberId));
     const ids = input.memberIds ?? [...inGroup];
     const members = await this.prisma.db.member.findMany({ where: { id: { in: ids } }, include: MEMBER_SUBS });
     const byId = new Map(members.map((m) => [m.id, m]));
+    const redemptions = await this.discounts.memberRedemptions(ids, candidates);
 
-    type Planned = { member: MemberWithSubs; c: ReturnType<SubscriptionsService['compute']> };
+    type Planned = { member: MemberWithSubs; c: Computed };
     const planned: Planned[] = [];
     const skipped: { memberId: string; fullName: string | null; reason: string; message: string }[] = [];
     for (const id of ids) {
@@ -300,7 +407,9 @@ export class SubscriptionsService {
       if (m.mergedIntoId) { skip('MERGED', 'Merged into another member'); continue; }
       if (m.archivedAt) { skip('ARCHIVED', 'Member is archived'); continue; }
       if (!inGroup.has(id)) { skip('NOT_IN_GROUP', `Not currently in ${group.name}`); continue; }
-      const c = this.compute(m, sale, input);
+      const c = this.compute(m, sale, input, { candidates, memberGroupId: groupId, groupSize, redemptions: redemptions.get(id) ?? new Map() });
+      const failed = this.explicitFailure(c);
+      if (failed) { skip('DISCOUNT_NOT_ELIGIBLE', failed.message); continue; }
       // Guards against running the same monthly list twice.
       const today = gymToday();
       const groupSaleSinceToday = m.subscriptions.some((s) => s.status !== 'CANCELLED' && s.memberGroupId === groupId && fromDbDate(s.startDate) >= today);
@@ -324,7 +433,10 @@ export class SubscriptionsService {
       kind: p.c.kind,
       startDate: p.c.startDate,
       endDate: p.c.endDate,
+      listPrice: p.c.listPrice,
+      discountAmount: p.c.discountAmount,
       price: p.c.price,
+      discounts: p.c.pricing.applied.map((l) => l.label),
     });
     const result = {
       dryRun: input.dryRun,
@@ -347,6 +459,7 @@ export class SubscriptionsService {
             memberGroupId: groupId,
             branchId: p.member.branchId,
             priceOverrideReason: input.priceOverrideReason,
+            discountReason: input.discountReason,
           });
           out.push(row(p, sub.id));
         }
@@ -375,6 +488,7 @@ export class SubscriptionsService {
       include: {
         freezes: { orderBy: { startDate: 'desc' } },
         adjustments: { orderBy: { createdAt: 'desc' } },
+        discounts: { orderBy: { createdAt: 'asc' } },
         member: { select: { id: true, memberNumber: true, fullName: true } },
         billingAccount: { select: { id: true, name: true, payerType: true } },
         memberGroup: { select: { id: true, name: true } },
@@ -383,10 +497,22 @@ export class SubscriptionsService {
     });
     if (!sub) throw notFound('Membership');
     const today = gymToday();
-    const { freezes, adjustments, member, billingAccount, memberGroup, branch } = sub;
+    const { freezes, adjustments, discounts, member, billingAccount, memberGroup, branch } = sub;
     return {
       ...presentSubscription({ ...sub, freezes: freezes.filter((f) => f.status === 'ACTIVE') }, today),
       freezes: freezes.map((f) => presentFreeze(f, today)),
+      /** Price reductions as sold (snapshot): sale price, staff-picked, group default, promotion. */
+      discountLines: discounts.map((l) => ({
+        id: l.id,
+        label: l.label,
+        discountId: l.discountId,
+        promotionId: l.promotionId,
+        valueType: l.valueType,
+        appliedValue: l.valueType === 'PERCENT' ? l.appliedValue / 100 : l.appliedValue,
+        amount: l.discountAmount,
+        reason: l.reason,
+        approvedById: l.approvedById,
+      })),
       adjustments: adjustments.map((a) => ({
         id: a.id,
         type: a.adjustmentType,
@@ -515,6 +641,11 @@ export class SubscriptionsService {
     const sub = await this.load(id);
     if (sub.status === 'CANCELLED') throw new AppError('CANCELLED', 'This membership is already cancelled');
     const credit = sub.amountPaid > 0 ? (sub.billingAccountId ? ' (payments kept as account credit)' : ' (payments kept as member credit)') : '';
-    return this.save(sub, { status: 'CANCELLED', cancelledAt: new Date(), cancelReason: reason }, { action: 'subscription.cancelled', summary: `Cancelled membership${credit}`, reason });
+    // Uses of discounts/promotions are given back in the same transaction.
+    return this.prisma.db.$transaction(async (tx) => {
+      const released = await this.discounts.releaseUsage(tx, id);
+      const note = released ? ` (${released} discount use${released === 1 ? '' : 's'} released)` : '';
+      return this.save(sub, { status: 'CANCELLED', cancelledAt: new Date(), cancelReason: reason }, { action: 'subscription.cancelled', summary: `Cancelled membership${credit}${note}`, reason }, tx);
+    });
   }
 }

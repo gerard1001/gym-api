@@ -31,6 +31,12 @@ export const TENANT_MODELS = new Set<string>([
   'SubscriptionAdjustment',
   'MemberFreeze',
   'BillingAccount',
+  'Discount',
+  'DiscountPlan',
+  'PlanPriceDiscount',
+  'Promotion',
+  'SubscriptionDiscount',
+  'PromotionRedemption',
 ]);
 
 export const tenantIsolation = Prisma.defineExtension({

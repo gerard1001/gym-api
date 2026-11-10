@@ -95,6 +95,14 @@
     {
       "key": "billingAccountId",
       "value": ""
+    },
+    {
+      "key": "discountId",
+      "value": ""
+    },
+    {
+      "key": "promotionId",
+      "value": ""
     }
   ],
   "item": [
@@ -1829,6 +1837,40 @@
           }
         },
         {
+          "name": "Set group default discount",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/groups/{{groupId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "groups",
+                "{{groupId}}"
+              ]
+            },
+            "description": "Sales through the group (group sale, or memberGroupId / group billing account) get this discount automatically. `null` removes it.",
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "defaultDiscountId": "{{discountId}}"
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
           "name": "Add members to group",
           "request": {
             "method": "POST",
@@ -1887,13 +1929,11 @@
                 "subscriptions"
               ]
             },
-            "description": "Preview the monthly list: `wouldCreate`, `skipped` (NOT_IN_GROUP, ARCHIVED, ALREADY_RENEWED, OVERLAP…), totals. Omit `memberIds` for everyone in the group. Bills to the group's account unless `billingAccountId` is given (null = members pay).",
+            "description": "Preview the monthly list: `wouldCreate`, `skipped` (NOT_IN_GROUP, ARCHIVED, ALREADY_RENEWED, OVERLAP…), totals. Omit `memberIds` for everyone in the group. Bills to the group's account unless `billingAccountId` is given (null = members pay). With a group default discount no special price is needed; rows show `discounts`.",
             "body": {
               "mode": "raw",
               "raw": {
                 "planId": "{{planId}}",
-                "price": 30000,
-                "priceOverrideReason": "Group rate",
                 "dryRun": true
               },
               "options": {
@@ -1925,13 +1965,11 @@
                 "subscriptions"
               ]
             },
-            "description": "Needs `subscriptions.manage` (+ `subscriptions.override_price` for a special price). Members who already have a membership through this group starting today or later are skipped unless `allowStacking: true`.",
+            "description": "Needs `subscriptions.manage` (+ `subscriptions.override_price` for a special price). Members who already have a membership through this group starting today or later are skipped unless `allowStacking: true`. With a group default discount no special price is needed; rows show `discounts`.",
             "body": {
               "mode": "raw",
               "raw": {
                 "planId": "{{planId}}",
-                "price": 30000,
-                "priceOverrideReason": "Group rate",
                 "memberIds": [
                   "{{memberId}}",
                   "{{memberId2}}"
@@ -2381,7 +2419,7 @@
                 "preview"
               ]
             },
-            "description": "Dates, listPrice, discountAmount (sale saving), price, overlaps, payer — nothing saved.",
+            "description": "Dates, listPrice, discountAmount (sale saving), price, overlaps, payer — nothing saved. Also shows `discounts.applied` / `discounts.notApplied` with reasons; pass discountIds / promotionCode to try them.",
             "body": {
               "mode": "raw",
               "raw": {
@@ -2538,6 +2576,103 @@
           ]
         },
         {
+          "name": "Sell with discounts",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/members/{{memberId}}/subscriptions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "members",
+                "{{memberId}}",
+                "subscriptions"
+              ]
+            },
+            "description": "Response `discounts`: applied (label, amount, source MANUAL/GROUP/PROMOTION) and notApplied (reason). A chosen discount that does not apply → 400 DISCOUNT_NOT_ELIGIBLE. Can't be combined with a special `price`. The group default and code-free promotions are added automatically (`applyAutomaticDiscounts: false` to skip).",
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "planId": "{{planId}}",
+                "discountIds": [
+                  "{{discountId}}"
+                ],
+                "discountReason": "Showed student card"
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300) { const d = pm.response.json(); const v = d.id; if (v) pm.collectionVariables.set('subscriptionId', v); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Sell with promotion code",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/members/{{memberId}}/subscriptions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "members",
+                "{{memberId}}",
+                "subscriptions"
+              ]
+            },
+            "description": "Invalid/inactive code → 400 (PROMOTION_CODE_INVALID / DISCOUNT_NOT_ELIGIBLE with `reason`).",
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "planId": "{{planId}}",
+                "promotionCode": "ny2027"
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300) { const d = pm.response.json(); const v = d.id; if (v) pm.collectionVariables.set('subscriptionId', v); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Get subscription (freezes + history)",
           "request": {
             "method": "GET",
@@ -2552,7 +2687,7 @@
                 "{{subscriptionId}}"
               ]
             },
-            "description": "Includes `freezes`, `adjustments` (EXTEND/SHORTEN/CORRECT/FREEZE/UNFREEZE), member, billingAccount, memberGroup, branch. `state` can be ACTIVE, UPCOMING, EXPIRED, FROZEN, CANCELLED."
+            "description": "Includes `freezes`, `adjustments` (EXTEND/SHORTEN/CORRECT/FREEZE/UNFREEZE), member, billingAccount, memberGroup, branch. `state` can be ACTIVE, UPCOMING, EXPIRED, FROZEN, CANCELLED. `discountLines`: price reductions as sold (sale price, discounts, group default, promotion)."
           }
         },
         {
@@ -3078,6 +3213,469 @@
               "raw": {
                 "contactPhone": "0788300001",
                 "isActive": true
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Discounts",
+      "description": "Reusable price rules. `valueType`: PERCENT (value = percentage, e.g. 20), FIXED (amount off), PRICE (price to pay, e.g. 30000 = \"pay 30k\"). Reading needs `subscriptions.manage`; changes need `discounts.manage`. Changes only affect future sales.",
+      "item": [
+        {
+          "name": "List discounts",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/discounts?status=ACTIVE",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "discounts"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "ACTIVE"
+                }
+              ]
+            },
+            "description": "Filters: status (ACTIVE default / INACTIVE / ARCHIVED / all), scope, q. Each has `label` (\"20% off\") and `state` (ACTIVE / SCHEDULED / EXPIRED / USED_UP / INACTIVE / ARCHIVED)."
+          }
+        },
+        {
+          "name": "Create percent discount",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/discounts",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "discounts"
+              ]
+            },
+            "description": "Non-combinable by default: if several non-combinable discounts apply, only the biggest saving is used.",
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "name": "Student 20%",
+                "description": "Show a valid student card",
+                "valueType": "PERCENT",
+                "value": 20
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300) { const d = pm.response.json(); const v = d.id; if (v) pm.collectionVariables.set('discountId', v); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create group price (\"pay 30k\")",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/discounts",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "discounts"
+              ]
+            },
+            "description": "scope GROUP: only for sales through a group. PRICE discounts can't be combinable. Set it as the group's `defaultDiscountId` so group sales use it automatically.",
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "name": "Jean crew rate",
+                "scope": "GROUP",
+                "valueType": "PRICE",
+                "value": 30000
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300) { const d = pm.response.json(); const v = d.id; if (v) pm.collectionVariables.set('discountId', v); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create combinable long-term discount",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/discounts",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "discounts"
+              ]
+            },
+            "description": "Limits: planIds / priceOptionIds (empty = any), minimumDurationValue+Unit, minimumGroupSize, usageLimit, validFrom/validUntil (gym dates, inclusive), maxDiscountAmount. Combinable discounts stack in the order given.",
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "name": "Long-term 10%",
+                "valueType": "PERCENT",
+                "value": 10,
+                "combinable": true,
+                "maxDiscountAmount": 8000,
+                "minimumDurationValue": 3,
+                "minimumDurationUnit": "MONTH",
+                "planIds": [
+                  "{{planId}}"
+                ]
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300) { const d = pm.response.json(); const v = d.id; if (v) pm.collectionVariables.set('discountId', v); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get discount (usage stats)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/discounts/{{discountId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "discounts",
+                "{{discountId}}"
+              ]
+            },
+            "description": "Includes stats (subscriptions, totalDiscounted), groups using it as default, promotions built on it."
+          }
+        },
+        {
+          "name": "Update / archive discount",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/discounts/{{discountId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "discounts",
+                "{{discountId}}"
+              ]
+            },
+            "description": "`status`: ACTIVE / INACTIVE / ARCHIVED. Memberships already sold keep their discount snapshot.",
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "usageLimit": 100,
+                "status": "ACTIVE"
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Promotions",
+      "description": "Time-boxed offers on a discount. Status DRAFT/ACTIVE/PAUSED is set by staff; `state` adds SCHEDULED / EXPIRED / USED_UP from dates (gym timezone) and usage — nothing to switch on or off by hand. Without a `code` a promotion applies automatically to eligible sales.",
+      "item": [
+        {
+          "name": "List promotions",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/promotions?state=all",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "promotions"
+              ],
+              "query": [
+                {
+                  "key": "state",
+                  "value": "all"
+                }
+              ]
+            },
+            "description": "`state`: all (default) / DRAFT / PAUSED / SCHEDULED / ACTIVE / EXPIRED / USED_UP."
+          }
+        },
+        {
+          "name": "Active promotions",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/promotions/active",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "promotions",
+                "active"
+              ]
+            },
+            "description": "Promotions running today (also on the dashboard as `promotions`)."
+          }
+        },
+        {
+          "name": "Create promotion with code",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/promotions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "promotions"
+              ]
+            },
+            "description": "Code: 3–40 letters/digits/-/_; stored upper-case, matched case-insensitively, unique per gym. `audience`: ALL / NEW_MEMBERS / RETURNING. `isPublic` shows it on the public gym page.",
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "name": "New Year",
+                "description": "25% off any plan in January",
+                "code": "NY2027",
+                "discountId": "{{discountId}}",
+                "validFrom": "2027-01-01",
+                "validUntil": "2027-01-31",
+                "perMemberLimit": 1,
+                "usageLimit": 200,
+                "isPublic": true,
+                "status": "ACTIVE"
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300) { const d = pm.response.json(); const v = d.id; if (v) pm.collectionVariables.set('promotionId', v); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create automatic promotion (no code)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/promotions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "promotions"
+              ]
+            },
+            "description": "No code: applied automatically to eligible sales while active (unless the sale sends `applyAutomaticDiscounts: false`).",
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "name": "Welcome offer",
+                "discountId": "{{discountId}}",
+                "audience": "NEW_MEMBERS",
+                "status": "ACTIVE"
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300) { const d = pm.response.json(); const v = d.id; if (v) pm.collectionVariables.set('promotionId', v); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get promotion (performance)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/promotions/{{promotionId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "promotions",
+                "{{promotionId}}"
+              ]
+            },
+            "description": "stats: redemptions, newMembers, revenue, discountGiven (cancelled memberships excluded)."
+          }
+        },
+        {
+          "name": "Update / pause promotion",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/promotions/{{promotionId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "promotions",
+                "{{promotionId}}"
+              ]
+            },
+            "description": "The discount can only be changed before the promotion is first used (409 PROMOTION_IN_USE).",
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "status": "PAUSED"
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Validate code",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/promotions/validate-code",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "promotions",
+                "validate-code"
+              ]
+            },
+            "description": "`{ valid, reason, message, promotion }`. With memberId it also checks audience and the per-member limit. Unknown code → 404.",
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "code": "ny2027",
+                "memberId": "{{memberId}}"
               },
               "options": {
                 "raw": {
