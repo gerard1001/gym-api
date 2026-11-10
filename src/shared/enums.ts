@@ -56,3 +56,20 @@ export type GroupType = (typeof GROUP_TYPES)[number];
 
 export const GROUP_STATUSES = ['ACTIVE', 'ARCHIVED'] as const;
 export type GroupStatus = (typeof GROUP_STATUSES)[number];
+
+export const PRICING_KINDS = ['PERIOD', 'DAY_PASS', 'VISIT_PACK'] as const;
+export type PricingKind = (typeof PRICING_KINDS)[number];
+export const PRICING_KIND_LABELS: Record<PricingKind, string> = {
+  PERIOD: 'Period',
+  DAY_PASS: 'Day pass',
+  VISIT_PACK: 'Visit pack',
+};
+
+export const ADJUSTMENT_TYPES = ['EXTEND', 'SHORTEN', 'CORRECT', 'FREEZE', 'UNFREEZE'] as const;
+export type AdjustmentType = (typeof ADJUSTMENT_TYPES)[number];
+
+export const FREEZE_STATUSES = ['REQUESTED', 'ACTIVE', 'ENDED', 'CANCELLED'] as const;
+export type FreezeStatus = (typeof FREEZE_STATUSES)[number];
+
+export const PAYER_TYPES = ['MEMBER', 'GROUP', 'COMPANY', 'OTHER'] as const;
+export type PayerType = (typeof PAYER_TYPES)[number];

@@ -8,7 +8,7 @@ import { ZodPipe } from '../common/zod.pipe';
 import { currentTenant, gymToday, hasPermission } from '../common/request-context';
 import { toDbDate } from '../common/db-dates';
 import { zonedDayStart } from '../common/tz';
-import { memberBalances, membershipStatusWhere, summarize } from '../members/membership.util';
+import { memberBalances, membershipStatusWhere, SUBS_FOR_SUMMARY, summarize } from '../members/membership.util';
 
 const querySchema = z.object({ from: calendarDate.optional(), to: calendarDate.optional() });
 
@@ -27,7 +27,7 @@ export class DashboardController {
     const db = this.prisma.db;
     const N = tenant.expiringSoonDays;
     const notArchived = { archivedAt: null };
-    const withSubs = { subscriptions: { orderBy: { endDate: 'desc' as const }, take: 12 } };
+    const withSubs = { subscriptions: SUBS_FOR_SUMMARY };
 
     const [total, active, expiring, expired, newThisPeriod] = await Promise.all([
       db.member.count({ where: notArchived }),

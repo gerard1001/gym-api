@@ -15,6 +15,8 @@ export interface TenantSettings {
 /** Per-request state. Populated by AuthGuard; read by services and the tenant Prisma extension. */
 export interface RequestContext {
   ip?: string;
+  /** HTTP method (used by ZodPipe to reject empty PATCH bodies). */
+  method?: string;
   sessionId?: string;
   userId?: string;
   userName?: string;

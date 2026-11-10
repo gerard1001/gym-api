@@ -7,7 +7,9 @@ import {
   GENDERS,
   GROUP_STATUSES,
   GROUP_TYPES,
+  PAYER_TYPES,
   PAYMENT_METHODS,
+  PRICING_KINDS,
   RENEWAL_MODES,
   SUPPORTED_CURRENCIES,
   TENANT_STATUSES,
@@ -167,8 +169,56 @@ export const planSchema = z.object({
   benefits: z.array(trimmed(200).min(1)).max(30).default([]),
   restrictions: optionalText(1000),
   status: z.enum(['ACTIVE', 'ARCHIVED']).default('ACTIVE'),
+  /** Show on the gym's public page. */
+  isPublic: z.boolean().default(true),
 });
+/** price/duration on a plan edit the plan's default price option. */
 export const updatePlanSchema = planSchema.partial();
+
+const money = z.number().int('Use a whole amount').min(0, 'Cannot be negative').max(1_000_000_000_00);
+
+/** Field problems for a (complete) price option; shared by create and update. */
+export function priceOptionIssues(o: {
+  pricingKind: (typeof PRICING_KINDS)[number];
+  durationValue?: number | null;
+  durationUnit?: string | null;
+  visitLimit?: number | null;
+  validityDays?: number | null;
+  basePrice: number;
+  salePrice?: number | null;
+}): Record<string, string> {
+  const e: Record<string, string> = {};
+  if (o.pricingKind === 'PERIOD') {
+    if (!o.durationValue) e.durationValue = 'Set how long this lasts';
+    if (!o.durationUnit) e.durationUnit = 'Choose days, weeks, months or years';
+  }
+  if (o.pricingKind === 'VISIT_PACK') {
+    if (!o.visitLimit) e.visitLimit = 'Set the number of visits';
+    if (!o.validityDays) e.validityDays = 'Set how many days the pack is valid';
+  }
+  if (o.salePrice != null && o.salePrice > o.basePrice) e.salePrice = 'Sale price must not be above the normal price';
+  return e;
+}
+
+const priceOptionFields = {
+  label: trimmed(160).min(1, 'Give this option a name, e.g. "3 months"'),
+  pricingKind: z.enum(PRICING_KINDS),
+  durationValue: z.number().int().min(1).max(3650).nullable().optional(),
+  durationUnit: z.enum(DURATION_UNITS).nullable().optional(),
+  visitLimit: z.number().int().min(1).max(1000).nullable().optional(),
+  validityDays: z.number().int().min(1).max(3650).nullable().optional(),
+  basePrice: money,
+  salePrice: money.nullable().optional(),
+  isDefault: z.boolean().optional(),
+  sortOrder: z.number().int().min(0).max(1000).optional(),
+};
+export const priceOptionSchema = z.object(priceOptionFields).superRefine((v, ctx) => {
+  for (const [path, message] of Object.entries(priceOptionIssues(v))) ctx.addIssue({ code: z.ZodIssueCode.custom, path: [path], message });
+});
+export const updatePriceOptionSchema = z
+  .object(priceOptionFields)
+  .partial()
+  .extend({ status: z.enum(['ACTIVE', 'ARCHIVED']).optional() });
 
 // ---------- Members ----------
 const memberFields = {
@@ -219,21 +269,90 @@ export const reasonSchema = z.object({ reason: trimmed(500).min(3, 'Give a reaso
 export const optionalReasonSchema = z.object({ reason: optionalText(500) });
 
 // ---------- Subscriptions ----------
+const subscriptionSaleFields = {
+  /** Either a plan (its default price option is used) or a specific price option. */
+  planId: z.string().uuid({ message: 'Choose a plan' }).optional(),
+  priceOptionId: z.string().uuid().optional(),
+  /** How to choose the start date. Defaults to the gym's renewal setting (day passes start today). */
+  startMode: z.enum(['DEFAULT', 'IMMEDIATE', 'AFTER_CURRENT', 'CUSTOM']).default('DEFAULT'),
+  startDate: calendarDate.optional(),
+  /** Special price in minor units; requires a reason when it differs from the option price. */
+  price: z.number().int().min(0).optional(),
+  priceOverrideReason: optionalText(500),
+  /** Who pays. Omit for the member (or, for group sales, the group's account); null forces the member. */
+  billingAccountId: z.string().uuid().nullable().optional(),
+};
+
+function refineSale(v: { planId?: string; priceOptionId?: string; startMode: string; startDate?: string }, ctx: z.RefinementCtx) {
+  if (!v.planId && !v.priceOptionId) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['planId'], message: 'Choose a plan' });
+  if (v.startMode === 'CUSTOM' && !v.startDate) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['startDate'], message: 'Choose a start date' });
+  }
+}
+
 export const createSubscriptionSchema = z
   .object({
-    planId: z.string().uuid({ message: 'Choose a plan' }),
-    /** How to choose the start date. Defaults to the gym's renewal setting. */
-    startMode: z.enum(['DEFAULT', 'IMMEDIATE', 'AFTER_CURRENT', 'CUSTOM']).default('DEFAULT'),
-    startDate: calendarDate.optional(),
-    /** Special price in minor units; requires a reason when it differs from the plan price. */
-    price: z.number().int().min(0).optional(),
-    priceOverrideReason: optionalText(500),
+    ...subscriptionSaleFields,
+    /** Branch where it is sold; defaults to the member's branch. */
+    branchId: z.string().uuid().optional(),
+    /** Group the member is buying through (must be a current member of it). */
+    memberGroupId: z.string().uuid().nullable().optional(),
   })
-  .superRefine((v, ctx) => {
-    if (v.startMode === 'CUSTOM' && !v.startDate) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['startDate'], message: 'Choose a start date' });
-    }
-  });
+  .superRefine(refineSale);
+
+/** Renew/activate a group's members in one go (e.g. the monthly list from a group organiser). */
+export const groupSubscriptionsSchema = z
+  .object({
+    ...subscriptionSaleFields,
+    /** Members to include; omit for everyone currently in the group. */
+    memberIds: z
+      .array(z.string().uuid())
+      .min(1)
+      .max(500)
+      .transform((ids) => [...new Set(ids)])
+      .optional(),
+    /** Members who already have a membership starting after today are skipped unless this is true. */
+    allowStacking: z.boolean().default(false),
+    /** Return what would happen without saving anything. */
+    dryRun: z.boolean().default(false),
+  })
+  .superRefine(refineSale);
+
+export const createFreezeSchema = z.object({
+  /** First frozen day (default today). */
+  startDate: calendarDate.optional(),
+  /** Last frozen day; omit for an open-ended freeze that is ended later. */
+  endDate: calendarDate.nullable().optional(),
+  reason: trimmed(500).min(3, 'Give a reason'),
+});
+export const endFreezeSchema = z.object({
+  /** Day the member is back (default today). The freeze covers the days before it. */
+  returnDate: calendarDate.optional(),
+});
+
+export const billingAccountSchema = z.object({
+  name: trimmed(180).min(2, 'Name is required'),
+  payerType: z.enum(PAYER_TYPES),
+  memberId: z.string().uuid().nullable().optional(),
+  groupId: z.string().uuid().nullable().optional(),
+  contactName: optionalText(180),
+  contactPhone: optionalPhone,
+  contactEmail: optionalEmail,
+  address: optionalText(500),
+  notes: optionalText(2000),
+});
+export const updateBillingAccountSchema = billingAccountSchema
+  .omit({ payerType: true, memberId: true, groupId: true })
+  .partial()
+  .extend({ isActive: z.boolean().optional() });
+export const billingAccountListQuerySchema = z.object({
+  q: z.string().trim().max(100).optional(),
+  payerType: z.enum(PAYER_TYPES).optional(),
+  includeInactive: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((v) => v === 'true'),
+});
 
 export const extendSubscriptionSchema = z.object({
   days: z.number().int().min(1).max(3650),

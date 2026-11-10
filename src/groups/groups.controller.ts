@@ -1,14 +1,18 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
 import type { z } from 'zod';
-import { addGroupMembersSchema, groupDetailQuerySchema, groupListQuerySchema, groupSchema, updateGroupSchema } from '../shared';
+import { addGroupMembersSchema, groupDetailQuerySchema, groupListQuerySchema, groupSchema, groupSubscriptionsSchema, updateGroupSchema } from '../shared';
 import { RequirePermissions } from '../common/decorators';
 import { ZodPipe } from '../common/zod.pipe';
 import { GroupsService } from './groups.service';
+import { SubscriptionsService } from '../subscriptions/subscriptions.service';
 
 /** Reading groups needs members.view; changes need groups.manage. */
 @Controller('groups')
 export class GroupsController {
-  constructor(private readonly groups: GroupsService) {}
+  constructor(
+    private readonly groups: GroupsService,
+    private readonly subs: SubscriptionsService,
+  ) {}
 
   @Get()
   @RequirePermissions('members.view')
@@ -39,6 +43,17 @@ export class GroupsController {
   @HttpCode(200)
   addMembers(@Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(addGroupMembersSchema)) body: z.infer<typeof addGroupMembersSchema>) {
     return this.groups.addMembers(id, body);
+  }
+
+  /** Activate/renew many members at once (e.g. the organiser's monthly list). Use dryRun to preview. */
+  @Post(':id/subscriptions')
+  @RequirePermissions('subscriptions.manage')
+  @HttpCode(200)
+  createSubscriptions(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body(new ZodPipe(groupSubscriptionsSchema)) body: z.infer<typeof groupSubscriptionsSchema>,
+  ) {
+    return this.subs.createForGroup(id, body);
   }
 
   @Delete(':id/members/:memberId')

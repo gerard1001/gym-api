@@ -1,13 +1,24 @@
-import { Body, Controller, HttpCode, Param, ParseUUIDPipe, Post } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post } from '@nestjs/common';
 import type { z } from 'zod';
-import { adjustSubscriptionSchema, createSubscriptionSchema, extendSubscriptionSchema, reasonSchema } from '../shared';
+import {
+  adjustSubscriptionSchema,
+  createFreezeSchema,
+  createSubscriptionSchema,
+  endFreezeSchema,
+  extendSubscriptionSchema,
+  reasonSchema,
+} from '../shared';
 import { RequirePermissions } from '../common/decorators';
 import { ZodPipe } from '../common/zod.pipe';
 import { SubscriptionsService } from './subscriptions.service';
+import { FreezesService } from './freezes.service';
 
 @Controller()
 export class SubscriptionsController {
-  constructor(private readonly subs: SubscriptionsService) {}
+  constructor(
+    private readonly subs: SubscriptionsService,
+    private readonly freezes: FreezesService,
+  ) {}
 
   @Post('members/:memberId/subscriptions/preview')
   @HttpCode(200)
@@ -16,8 +27,7 @@ export class SubscriptionsController {
     @Param('memberId', ParseUUIDPipe) memberId: string,
     @Body(new ZodPipe(createSubscriptionSchema)) body: z.infer<typeof createSubscriptionSchema>,
   ) {
-    const { member, plan, ...rest } = await this.subs.preview(memberId, body);
-    return { ...rest, planName: plan.name };
+    return this.subs.presentPreview(await this.subs.preview(memberId, body));
   }
 
   @Post('members/:memberId/subscriptions')
@@ -27,6 +37,13 @@ export class SubscriptionsController {
     @Body(new ZodPipe(createSubscriptionSchema)) body: z.infer<typeof createSubscriptionSchema>,
   ) {
     return this.subs.create(memberId, body);
+  }
+
+  /** One membership with its freezes and date-change history. */
+  @Get('subscriptions/:id')
+  @RequirePermissions('members.view')
+  get(@Param('id', ParseUUIDPipe) id: string) {
+    return this.subs.get(id);
   }
 
   @Post('subscriptions/:id/extend')
@@ -43,24 +60,62 @@ export class SubscriptionsController {
     return this.subs.adjust(id, body);
   }
 
-  @Post('subscriptions/:id/suspend')
-  @HttpCode(200)
-  @RequirePermissions('subscriptions.adjust')
-  suspend(@Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(reasonSchema)) body: z.infer<typeof reasonSchema>) {
-    return this.subs.suspend(id, body.reason);
-  }
-
-  @Post('subscriptions/:id/resume')
-  @HttpCode(200)
-  @RequirePermissions('subscriptions.adjust')
-  resume(@Param('id', ParseUUIDPipe) id: string) {
-    return this.subs.resume(id);
-  }
-
   @Post('subscriptions/:id/cancel')
   @HttpCode(200)
   @RequirePermissions('subscriptions.adjust')
   cancel(@Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(reasonSchema)) body: z.infer<typeof reasonSchema>) {
     return this.subs.cancel(id, body.reason);
+  }
+
+  // ---------- Freezes ----------
+
+  @Get('subscriptions/:id/freezes')
+  @RequirePermissions('members.view')
+  listFreezes(@Param('id', ParseUUIDPipe) id: string) {
+    return this.freezes.list(id);
+  }
+
+  @Post('subscriptions/:id/freezes')
+  @RequirePermissions('subscriptions.adjust')
+  createFreeze(@Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(createFreezeSchema)) body: z.infer<typeof createFreezeSchema>) {
+    return this.freezes.create(id, body);
+  }
+
+  @Post('subscriptions/:id/freezes/:freezeId/end')
+  @HttpCode(200)
+  @RequirePermissions('subscriptions.adjust')
+  endFreeze(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('freezeId', ParseUUIDPipe) freezeId: string,
+    @Body(new ZodPipe(endFreezeSchema)) body: z.infer<typeof endFreezeSchema>,
+  ) {
+    return this.freezes.end(id, freezeId, body);
+  }
+
+  @Post('subscriptions/:id/freezes/:freezeId/cancel')
+  @HttpCode(200)
+  @RequirePermissions('subscriptions.adjust')
+  cancelFreeze(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('freezeId', ParseUUIDPipe) freezeId: string,
+    @Body(new ZodPipe(reasonSchema)) body: z.infer<typeof reasonSchema>,
+  ) {
+    return this.freezes.cancel(id, freezeId, body.reason);
+  }
+
+  /** Legacy: open-ended freeze from today. Prefer POST /subscriptions/:id/freezes. */
+  @Post('subscriptions/:id/suspend')
+  @HttpCode(200)
+  @RequirePermissions('subscriptions.adjust')
+  suspend(@Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(reasonSchema)) body: z.infer<typeof reasonSchema>) {
+    return this.freezes.suspend(id, body.reason);
+  }
+
+  /** Legacy: ends today's freeze. Prefer POST /subscriptions/:id/freezes/:freezeId/end. */
+  @Post('subscriptions/:id/resume')
+  @HttpCode(200)
+  @RequirePermissions('subscriptions.adjust')
+  resume(@Param('id', ParseUUIDPipe) id: string) {
+    return this.freezes.resume(id);
   }
 }

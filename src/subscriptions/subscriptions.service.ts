@@ -1,161 +1,450 @@
-import { ForbiddenException, Injectable } from '@nestjs/common';
-import type { Subscription } from '@prisma/client';
+import { ForbiddenException, HttpStatus, Injectable } from '@nestjs/common';
+import type { BillingAccount, Member, MembershipPlan, PlanPriceOption, Subscription } from '@prisma/client';
 import type { z } from 'zod';
 import {
   addDays,
-  diffDays,
   formatMoney,
   periodEndDate,
   type adjustSubscriptionSchema,
+  type CalendarDate,
   type createSubscriptionSchema,
   type extendSubscriptionSchema,
+  type groupSubscriptionsSchema,
 } from '../shared';
 import { PrismaService, type ScopedTx } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { AppError, notFound } from '../common/errors';
 import { ctx, currentTenant, gymToday, hasPermission } from '../common/request-context';
 import { fromDbDate, toDbDate } from '../common/db-dates';
-import { presentSubscription, summarize } from '../members/membership.util';
+import { BranchesService } from '../branches/branches.service';
+import { ACTIVE_FREEZES, presentFreeze, presentSubscription, summarize, type SubscriptionRow } from '../members/membership.util';
 
 type CreateInput = z.infer<typeof createSubscriptionSchema>;
+type GroupInput = z.infer<typeof groupSubscriptionsSchema>;
+type SaleInput = Pick<CreateInput, 'planId' | 'priceOptionId' | 'startMode' | 'startDate' | 'price' | 'priceOverrideReason'>;
+type Sale = { plan: MembershipPlan; option: PlanPriceOption };
+type MemberWithSubs = Member & { subscriptions: SubscriptionRow[] };
+type AdjustmentType = 'EXTEND' | 'SHORTEN' | 'CORRECT' | 'FREEZE' | 'UNFREEZE';
+
+const MEMBER_SUBS = { subscriptions: { orderBy: { endDate: 'desc' as const }, include: ACTIVE_FREEZES } };
 
 @Injectable()
 export class SubscriptionsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    private readonly branches: BranchesService,
   ) {}
 
+  // ---------- Resolving what is sold and who pays ----------
+
+  /** The plan + price option being sold: an explicit option, or the plan's default option. */
+  async resolveSale(input: Pick<SaleInput, 'planId' | 'priceOptionId'>): Promise<Sale> {
+    let option: PlanPriceOption | null;
+    if (input.priceOptionId) {
+      option = await this.prisma.db.planPriceOption.findUnique({ where: { id: input.priceOptionId } });
+      if (!option || (input.planId && option.planId !== input.planId)) throw notFound('Price option');
+    } else {
+      option = await this.prisma.db.planPriceOption.findFirst({ where: { planId: input.planId!, isDefault: true } });
+    }
+    const plan = await this.prisma.db.membershipPlan.findUnique({ where: { id: option?.planId ?? input.planId! } });
+    if (!plan) throw notFound('Plan');
+    if (!option) throw new AppError('NO_PRICE_OPTION', `"${plan.name}" has no price option to sell`);
+    if (plan.status !== 'ACTIVE') throw new AppError('PLAN_ARCHIVED', 'This plan is no longer offered');
+    if (option.status !== 'ACTIVE') throw new AppError('OPTION_ARCHIVED', `"${option.label}" is no longer offered`);
+    return { plan, option };
+  }
+
+  /** An active billing account, or null. */
+  async resolveAccount(id: string | null | undefined) {
+    if (!id) return null;
+    const account = await this.prisma.db.billingAccount.findUnique({ where: { id } });
+    if (!account) {
+      throw new AppError('BILLING_ACCOUNT_NOT_FOUND', 'Billing account not found', HttpStatus.BAD_REQUEST, { fieldErrors: { billingAccountId: 'Unknown account' } });
+    }
+    if (!account.isActive) {
+      throw new AppError('BILLING_ACCOUNT_INACTIVE', `${account.name} is inactive`, HttpStatus.BAD_REQUEST, { fieldErrors: { billingAccountId: 'Account is inactive' } });
+    }
+    return account;
+  }
+
+  private async assertInGroup(memberId: string, groupId: string) {
+    const row = await this.prisma.db.groupMember.findFirst({ where: { groupId, memberId, leftAt: null }, include: { group: true } });
+    if (!row) {
+      throw new AppError('NOT_IN_GROUP', 'This member is not in that group', HttpStatus.BAD_REQUEST, { fieldErrors: { memberGroupId: 'Not a member of this group' } });
+    }
+    if (row.group.status !== 'ACTIVE') throw new AppError('GROUP_ARCHIVED', `${row.group.name} is archived`);
+  }
+
+  // ---------- Preview / create ----------
+
   /**
-   * Work out what a new subscription would look like without saving it,
-   * so the UI can show the exact dates and price before staff confirm.
+   * Works out dates and price for one member without database access, so single and group sales
+   * share exactly the same rules.
    */
-  async preview(memberId: string, input: CreateInput) {
+  private compute(member: MemberWithSubs, sale: Sale, input: SaleInput) {
     const tenant = currentTenant();
     const today = gymToday();
-    const member = await this.prisma.db.member.findUnique({
-      where: { id: memberId },
-      include: { subscriptions: { orderBy: { endDate: 'desc' } } },
-    });
-    if (!member) throw notFound('Member');
-    if (member.archivedAt) throw new AppError('MEMBER_ARCHIVED', 'Restore this member before giving them a membership');
-    const plan = await this.prisma.db.membershipPlan.findUnique({ where: { id: input.planId } });
-    if (!plan) throw notFound('Plan');
-    if (plan.status !== 'ACTIVE') throw new AppError('PLAN_ARCHIVED', 'This plan is no longer offered');
-
+    const { plan, option } = sale;
     const summary = summarize(member.subscriptions, today, tenant.expiringSoonDays);
     const live = member.subscriptions.filter((s) => s.status !== 'CANCELLED');
     const latest = live[0] ?? null; // ordered by endDate desc
 
-    const mode = input.startMode === 'DEFAULT' ? tenant.renewalMode : input.startMode;
-    let startDate: string;
+    // Day passes are for today unless a date is chosen.
+    const fallback = option.pricingKind === 'DAY_PASS' ? 'IMMEDIATE' : tenant.renewalMode;
+    const mode = input.startMode === 'DEFAULT' ? fallback : input.startMode;
+    let startDate: CalendarDate;
     if (mode === 'CUSTOM') startDate = input.startDate!;
     else if (mode === 'IMMEDIATE') startDate = today;
     else startDate = summary.validUntil && summary.validUntil >= today ? addDays(summary.validUntil, 1) : today;
-    const endDate = periodEndDate(startDate, plan.durationValue, plan.durationUnit);
 
-    const price = input.price ?? plan.price;
-    const overridden = price !== plan.price;
+    let endDate: CalendarDate;
+    if (option.pricingKind === 'PERIOD') endDate = periodEndDate(startDate, option.durationValue!, option.durationUnit!);
+    else if (option.pricingKind === 'VISIT_PACK') endDate = addDays(startDate, option.validityDays! - 1);
+    else endDate = startDate;
+
+    const listPrice = option.basePrice;
+    const offerPrice = option.salePrice ?? option.basePrice;
+    const price = input.price ?? offerPrice;
+    const overridden = price !== offerPrice;
 
     const kind = !latest ? ('NEW' as const) : latest.planId !== plan.id ? ('PLAN_CHANGE' as const) : ('RENEWAL' as const);
     const overlapsWith = live
       .filter((s) => fromDbDate(s.startDate) <= endDate && fromDbDate(s.endDate) >= startDate)
       .map((s) => ({ id: s.id, planName: s.planName, startDate: fromDbDate(s.startDate), endDate: fromDbDate(s.endDate) }));
+    const hasUpcoming = live.some((s) => fromDbDate(s.startDate) > today);
 
     return {
-      member,
-      plan,
       kind,
       startMode: mode,
       startDate,
       endDate,
-      listPrice: plan.price,
+      pricingKind: option.pricingKind,
+      visitLimit: option.visitLimit,
+      listPrice,
+      /** Saving from the option's sale price. */
+      discountAmount: listPrice - offerPrice,
+      offerPrice,
       price,
       overridden,
       previousSubscriptionId: latest?.id ?? null,
       overlapsWith,
+      hasUpcoming,
       currentValidUntil: summary.validUntil,
     };
   }
 
-  async create(memberId: string, input: CreateInput) {
-    const p = await this.preview(memberId, input);
-    if (p.overridden) {
-      if (!hasPermission('subscriptions.override_price')) {
-        throw new ForbiddenException({ code: 'FORBIDDEN', message: 'You do not have permission to give special prices' });
-      }
-      if (!input.priceOverrideReason) {
-        throw new AppError('VALIDATION_FAILED', 'Explain why this member gets a special price', 400, {
-          fieldErrors: { priceOverrideReason: 'A reason is required for a special price' },
-        });
-      }
+  private async loadMember(memberId: string): Promise<MemberWithSubs> {
+    const member = await this.prisma.db.member.findUnique({ where: { id: memberId }, include: MEMBER_SUBS });
+    if (!member) throw notFound('Member');
+    if (member.mergedIntoId) throw new AppError('MEMBER_MERGED', 'This record was merged into another member');
+    if (member.archivedAt) throw new AppError('MEMBER_ARCHIVED', 'Restore this member before giving them a membership');
+    return member;
+  }
+
+  /** What a new subscription would look like, so staff can confirm dates and price first. */
+  async preview(memberId: string, input: CreateInput) {
+    const member = await this.loadMember(memberId);
+    const sale = await this.resolveSale(input);
+    const account = await this.resolveAccount(input.billingAccountId);
+    const memberGroupId = input.memberGroupId ?? account?.groupId ?? null;
+    if (memberGroupId) await this.assertInGroup(memberId, memberGroupId);
+    const branchId = input.branchId ? (await this.branches.assertBranch(input.branchId)).id : member.branchId;
+    return { member, ...sale, account, memberGroupId, branchId, ...this.compute(member, sale, input) };
+  }
+
+  presentPreview(p: Awaited<ReturnType<SubscriptionsService['preview']>>) {
+    const { member, plan, option, account, ...rest } = p;
+    return {
+      ...rest,
+      planName: plan.name,
+      priceOption: { id: option.id, label: option.label, pricingKind: option.pricingKind },
+      billingAccount: account ? { id: account.id, name: account.name, payerType: account.payerType } : null,
+      payer: account ? 'ACCOUNT' : 'MEMBER',
+    };
+  }
+
+  private assertOverrideAllowed(overridden: boolean, reason: string | null) {
+    if (!overridden) return;
+    if (!hasPermission('subscriptions.override_price')) {
+      throw new ForbiddenException({ code: 'FORBIDDEN', message: 'You do not have permission to give special prices' });
     }
-    if (input.startMode === 'CUSTOM' && p.startDate < addDays(gymToday(), -366)) {
-      throw new AppError('VALIDATION_FAILED', 'Start date is more than a year in the past', 400, {
-        fieldErrors: { startDate: 'Too far in the past' },
+    if (!reason) {
+      throw new AppError('VALIDATION_FAILED', 'Explain why this member gets a special price', 400, {
+        fieldErrors: { priceOverrideReason: 'A reason is required for a special price' },
       });
     }
-    const currency = currentTenant().currency;
-    return this.prisma.db.$transaction(async (tx) => {
-      const sub = await tx.subscription.create({
-        data: {
-          tenantId: currentTenant().id,
-          memberId,
-          planId: p.plan.id,
-          planName: p.plan.name,
-          kind: p.kind,
-          startDate: toDbDate(p.startDate),
-          endDate: toDbDate(p.endDate),
-          listPrice: p.listPrice,
-          price: p.price,
-          priceOverrideReason: p.overridden ? input.priceOverrideReason : null,
-          previousSubscriptionId: p.previousSubscriptionId,
-          createdById: ctx().userId,
-        },
-      });
-      const verb = p.kind === 'NEW' ? 'Activated' : p.kind === 'RENEWAL' ? 'Renewed' : 'Changed plan to';
+  }
+
+  private assertStartNotTooOld(input: SaleInput, startDate: CalendarDate) {
+    if (input.startMode === 'CUSTOM' && startDate < addDays(gymToday(), -366)) {
+      throw new AppError('VALIDATION_FAILED', 'Start date is more than a year in the past', 400, { fieldErrors: { startDate: 'Too far in the past' } });
+    }
+  }
+
+  /** Inserts the subscription row and its audit entries. */
+  private async insert(
+    tx: ScopedTx,
+    member: Member,
+    sale: Sale,
+    c: ReturnType<SubscriptionsService['compute']>,
+    extra: { account: BillingAccount | null; memberGroupId: string | null; branchId: string | null; priceOverrideReason: string | null },
+  ) {
+    const tenant = currentTenant();
+    const { plan, option } = sale;
+    const sub = await tx.subscription.create({
+      data: {
+        tenantId: tenant.id,
+        memberId: member.id,
+        planId: plan.id,
+        planName: plan.name,
+        priceOptionId: option.id,
+        priceOptionName: option.label,
+        pricingKind: option.pricingKind,
+        durationValue: option.durationValue,
+        durationUnit: option.durationUnit,
+        visitLimit: option.visitLimit,
+        currency: option.currency,
+        kind: c.kind,
+        startDate: toDbDate(c.startDate),
+        endDate: toDbDate(c.endDate),
+        listPrice: c.listPrice,
+        discountAmount: c.discountAmount,
+        price: c.price,
+        priceOverrideReason: c.overridden ? extra.priceOverrideReason : null,
+        previousSubscriptionId: c.previousSubscriptionId,
+        branchId: extra.branchId,
+        memberGroupId: extra.memberGroupId,
+        billingAccountId: extra.account?.id ?? null,
+        createdById: ctx().userId,
+      },
+    });
+    const verb = c.kind === 'NEW' ? 'Activated' : c.kind === 'RENEWAL' ? 'Renewed' : 'Changed plan to';
+    const what = `${plan.name} (${option.label})`;
+    await this.audit.log(
+      {
+        action: `subscription.${c.kind.toLowerCase()}`,
+        entityType: 'Member',
+        entityId: member.id,
+        summary: `${verb} ${what} for ${member.fullName}: ${c.startDate} → ${c.endDate}${extra.account ? ` — paid by ${extra.account.name}` : ''}`,
+        after: { subscriptionId: sub.id, priceOptionId: option.id, startDate: c.startDate, endDate: c.endDate, price: c.price, billingAccountId: extra.account?.id ?? null },
+      },
+      tx,
+    );
+    if (c.overridden) {
       await this.audit.log(
         {
-          action: `subscription.${p.kind.toLowerCase()}`,
+          action: 'subscription.price_override',
           entityType: 'Member',
-          entityId: memberId,
-          summary: `${verb} ${p.plan.name} for ${p.member.fullName}: ${p.startDate} → ${p.endDate}`,
-          after: { subscriptionId: sub.id, startDate: p.startDate, endDate: p.endDate, price: p.price },
+          entityId: member.id,
+          summary: `Special price for ${member.fullName}: ${formatMoney(c.price, tenant.currency)} instead of ${formatMoney(c.offerPrice, tenant.currency)}`,
+          before: { price: c.offerPrice },
+          after: { price: c.price, subscriptionId: sub.id },
+          reason: extra.priceOverrideReason,
         },
         tx,
       );
-      if (p.overridden) {
-        await this.audit.log(
-          {
-            action: 'subscription.price_override',
-            entityType: 'Member',
-            entityId: memberId,
-            summary: `Special price for ${p.member.fullName}: ${formatMoney(p.price, currency)} instead of ${formatMoney(p.listPrice, currency)}`,
-            before: { price: p.listPrice },
-            after: { price: p.price, subscriptionId: sub.id },
-            reason: input.priceOverrideReason,
-          },
-          tx,
-        );
-      }
+    }
+    return sub;
+  }
+
+  async create(memberId: string, input: CreateInput) {
+    const p = await this.preview(memberId, input);
+    this.assertOverrideAllowed(p.overridden, input.priceOverrideReason);
+    this.assertStartNotTooOld(input, p.startDate);
+    return this.prisma.db.$transaction(async (tx) => {
+      const sub = await this.insert(tx, p.member, p, p, {
+        account: p.account,
+        memberGroupId: p.memberGroupId,
+        branchId: p.branchId,
+        priceOverrideReason: input.priceOverrideReason,
+      });
       return presentSubscription(sub, gymToday());
     });
   }
 
-  private async load(id: string) {
+  // ---------- Group sales ----------
+
+  /**
+   * Activates/renews several members of a group at once — e.g. the monthly list a group organiser
+   * hands in. Members are skipped (with a reason) rather than failing the whole batch.
+   * By default the group's billing account pays, if it has one.
+   */
+  async createForGroup(groupId: string, input: GroupInput) {
+    const group = await this.prisma.db.memberGroup.findUnique({ where: { id: groupId }, include: { billingAccounts: true } });
+    if (!group) throw notFound('Group');
+    if (group.status !== 'ACTIVE') throw new AppError('GROUP_ARCHIVED', 'Restore this group first', HttpStatus.CONFLICT);
+
+    const sale = await this.resolveSale(input);
+    const groupAccount = group.billingAccounts.find((a) => a.isActive) ?? null;
+    const account = input.billingAccountId === undefined ? groupAccount : await this.resolveAccount(input.billingAccountId);
+    if (account?.groupId && account.groupId !== groupId) {
+      throw new AppError('ACCOUNT_OTHER_GROUP', `${account.name} belongs to another group`, HttpStatus.BAD_REQUEST, { fieldErrors: { billingAccountId: 'Belongs to another group' } });
+    }
+    const offerPrice = sale.option.salePrice ?? sale.option.basePrice;
+    this.assertOverrideAllowed(input.price !== undefined && input.price !== offerPrice, input.priceOverrideReason);
+
+    const current = await this.prisma.db.groupMember.findMany({ where: { groupId, leftAt: null }, select: { memberId: true } });
+    const inGroup = new Set(current.map((r) => r.memberId));
+    const ids = input.memberIds ?? [...inGroup];
+    const members = await this.prisma.db.member.findMany({ where: { id: { in: ids } }, include: MEMBER_SUBS });
+    const byId = new Map(members.map((m) => [m.id, m]));
+
+    type Planned = { member: MemberWithSubs; c: ReturnType<SubscriptionsService['compute']> };
+    const planned: Planned[] = [];
+    const skipped: { memberId: string; fullName: string | null; reason: string; message: string }[] = [];
+    for (const id of ids) {
+      const m = byId.get(id);
+      const skip = (reason: string, message: string) => skipped.push({ memberId: id, fullName: m?.fullName ?? null, reason, message });
+      if (!m) { skip('NOT_FOUND', 'Member not found'); continue; }
+      if (m.mergedIntoId) { skip('MERGED', 'Merged into another member'); continue; }
+      if (m.archivedAt) { skip('ARCHIVED', 'Member is archived'); continue; }
+      if (!inGroup.has(id)) { skip('NOT_IN_GROUP', `Not currently in ${group.name}`); continue; }
+      const c = this.compute(m, sale, input);
+      // Guards against running the same monthly list twice.
+      const today = gymToday();
+      const groupSaleSinceToday = m.subscriptions.some((s) => s.status !== 'CANCELLED' && s.memberGroupId === groupId && fromDbDate(s.startDate) >= today);
+      if (!input.allowStacking && (c.hasUpcoming || groupSaleSinceToday)) {
+        skip('ALREADY_RENEWED', 'Already has a membership through this group starting today or later — already renewed?');
+        continue;
+      }
+      if (!input.allowStacking && c.overlapsWith.length && c.startMode !== 'AFTER_CURRENT') {
+        skip('OVERLAP', `Overlaps ${c.overlapsWith[0].planName} (${c.overlapsWith[0].startDate} → ${c.overlapsWith[0].endDate})`);
+        continue;
+      }
+      if (input.startMode === 'CUSTOM') this.assertStartNotTooOld(input, c.startDate);
+      planned.push({ member: m, c });
+    }
+
+    const row = (p: Planned, subscriptionId?: string) => ({
+      memberId: p.member.id,
+      memberNumber: p.member.memberNumber,
+      fullName: p.member.fullName,
+      ...(subscriptionId ? { subscriptionId } : {}),
+      kind: p.c.kind,
+      startDate: p.c.startDate,
+      endDate: p.c.endDate,
+      price: p.c.price,
+    });
+    const result = {
+      dryRun: input.dryRun,
+      group: { id: group.id, name: group.name },
+      plan: { id: sale.plan.id, name: sale.plan.name },
+      priceOption: { id: sale.option.id, label: sale.option.label, pricingKind: sale.option.pricingKind },
+      billingAccount: account ? { id: account.id, name: account.name, payerType: account.payerType } : null,
+      totals: { count: planned.length, amount: planned.reduce((sum, p) => sum + p.c.price, 0), skipped: skipped.length },
+      skipped,
+    };
+    if (input.dryRun) return { ...result, created: [], wouldCreate: planned.map((p) => row(p)) };
+    if (!planned.length) return { ...result, created: [], wouldCreate: [] };
+
+    const created = await this.prisma.db.$transaction(
+      async (tx) => {
+        const out: ReturnType<typeof row>[] = [];
+        for (const p of planned) {
+          const sub = await this.insert(tx, p.member, sale, p.c, {
+            account,
+            memberGroupId: groupId,
+            branchId: p.member.branchId,
+            priceOverrideReason: input.priceOverrideReason,
+          });
+          out.push(row(p, sub.id));
+        }
+        await this.audit.log(
+          {
+            action: 'group.subscriptions_created',
+            entityType: 'MemberGroup',
+            entityId: groupId,
+            summary: `${sale.plan.name} (${sale.option.label}) for ${out.length} member${out.length === 1 ? '' : 's'} of "${group.name}"${account ? ` — paid by ${account.name}` : ''}`,
+            after: { subscriptionIds: out.map((o) => o.subscriptionId), total: result.totals.amount, skipped: skipped.length },
+          },
+          tx,
+        );
+        return out;
+      },
+      { timeout: 30_000 },
+    );
+    return { ...result, created, wouldCreate: [] };
+  }
+
+  // ---------- Reading ----------
+
+  async get(id: string) {
+    const sub = await this.prisma.db.subscription.findUnique({
+      where: { id },
+      include: {
+        freezes: { orderBy: { startDate: 'desc' } },
+        adjustments: { orderBy: { createdAt: 'desc' } },
+        member: { select: { id: true, memberNumber: true, fullName: true } },
+        billingAccount: { select: { id: true, name: true, payerType: true } },
+        memberGroup: { select: { id: true, name: true } },
+        branch: { select: { id: true, name: true } },
+      },
+    });
+    if (!sub) throw notFound('Membership');
+    const today = gymToday();
+    const { freezes, adjustments, member, billingAccount, memberGroup, branch } = sub;
+    return {
+      ...presentSubscription({ ...sub, freezes: freezes.filter((f) => f.status === 'ACTIVE') }, today),
+      freezes: freezes.map((f) => presentFreeze(f, today)),
+      adjustments: adjustments.map((a) => ({
+        id: a.id,
+        type: a.adjustmentType,
+        previousStartDate: fromDbDate(a.previousStartDate),
+        previousEndDate: fromDbDate(a.previousEndDate),
+        newStartDate: fromDbDate(a.newStartDate),
+        newEndDate: fromDbDate(a.newEndDate),
+        reason: a.reason,
+        adjustedById: a.adjustedById,
+        createdAt: a.createdAt,
+      })),
+      member,
+      billingAccount,
+      memberGroup,
+      branch,
+    };
+  }
+
+  // ---------- Date changes ----------
+
+  async load(id: string) {
     const sub = await this.prisma.db.subscription.findUnique({ where: { id }, include: { member: { select: { fullName: true } } } });
     if (!sub) throw notFound('Membership');
     return sub;
   }
 
-  private async save(
+  /** Records a date change in subscription_adjustments. */
+  async recordAdjustment(
+    tx: ScopedTx,
+    sub: Pick<Subscription, 'id' | 'startDate' | 'endDate'>,
+    type: AdjustmentType,
+    next: { startDate: Date; endDate: Date },
+    reason: string,
+  ) {
+    await tx.subscriptionAdjustment.create({
+      data: {
+        tenantId: currentTenant().id,
+        subscriptionId: sub.id,
+        adjustmentType: type,
+        previousStartDate: sub.startDate,
+        previousEndDate: sub.endDate,
+        newStartDate: next.startDate,
+        newEndDate: next.endDate,
+        reason,
+        adjustedById: ctx().userId ?? null,
+      },
+    });
+  }
+
+  async save(
     sub: Subscription & { member: { fullName: string } },
     data: Partial<Subscription>,
-    audit: { action: string; summary: string; reason?: string | null },
+    audit: { action: string; summary: string; reason?: string | null; adjustment?: AdjustmentType },
     tx?: ScopedTx,
   ) {
     const run = async (t: ScopedTx) => {
-      const updated = await t.subscription.update({ where: { id: sub.id }, data });
+      const updated = await t.subscription.update({ where: { id: sub.id }, data, include: ACTIVE_FREEZES });
+      if (audit.adjustment) await this.recordAdjustment(t, sub, audit.adjustment, updated, audit.reason ?? audit.summary);
       await this.audit.log(
         {
           action: audit.action,
@@ -176,63 +465,56 @@ export class SubscriptionsService {
   async extend(id: string, input: z.infer<typeof extendSubscriptionSchema>) {
     const sub = await this.load(id);
     if (sub.status === 'CANCELLED') throw new AppError('CANCELLED', 'A cancelled membership cannot be extended');
+    if (sub.pricingKind === 'DAY_PASS') {
+      throw new AppError('DAY_PASS', 'A day pass lasts one day and cannot be extended — use adjust to move it to another day, or sell a longer option');
+    }
     const endDate = addDays(fromDbDate(sub.endDate), input.days);
-    return this.save(sub, { endDate: toDbDate(endDate) }, { action: 'subscription.extended', summary: `Extended by ${input.days} days to ${endDate}`, reason: input.reason });
+    return this.save(
+      sub,
+      { endDate: toDbDate(endDate) },
+      { action: 'subscription.extended', summary: `Extended by ${input.days} days to ${endDate}`, reason: input.reason, adjustment: 'EXTEND' },
+    );
   }
 
   async adjust(id: string, input: z.infer<typeof adjustSubscriptionSchema>) {
     const sub = await this.load(id);
     if (sub.status === 'CANCELLED') throw new AppError('CANCELLED', 'A cancelled membership cannot be changed');
-    const startDate = input.startDate ?? fromDbDate(sub.startDate);
+    const oldStart = fromDbDate(sub.startDate);
+    const oldEnd = fromDbDate(sub.endDate);
+    if (sub.pricingKind === 'DAY_PASS') {
+      // A day pass has a single day: sending just the new date moves it there.
+      const day = input.startDate ?? input.endDate;
+      if (input.startDate && input.endDate !== input.startDate) {
+        throw new AppError('DAY_PASS', 'A day pass starts and ends on the same day — send just the new date as endDate, or the same date in both', 400, {
+          fieldErrors: { endDate: 'Must equal the start date' },
+        });
+      }
+      if (day === oldStart) {
+        const same = await this.prisma.db.subscription.findUniqueOrThrow({ where: { id }, include: ACTIVE_FREEZES });
+        return presentSubscription(same, gymToday());
+      }
+      return this.save(
+        sub,
+        { startDate: toDbDate(day), endDate: toDbDate(day) },
+        { action: 'subscription.dates_adjusted', summary: `Moved day pass from ${oldStart} to ${day}`, reason: input.reason, adjustment: 'CORRECT' },
+      );
+    }
+    const startDate = input.startDate ?? oldStart;
     if (input.endDate < startDate) {
       throw new AppError('VALIDATION_FAILED', 'End date must be on or after the start date', 400, { fieldErrors: { endDate: 'Before start date' } });
     }
+    const type: AdjustmentType = startDate !== oldStart ? 'CORRECT' : input.endDate > oldEnd ? 'EXTEND' : input.endDate < oldEnd ? 'SHORTEN' : 'CORRECT';
     return this.save(
       sub,
       { startDate: toDbDate(startDate), endDate: toDbDate(input.endDate) },
-      { action: 'subscription.dates_adjusted', summary: `Dates changed to ${startDate} → ${input.endDate}`, reason: input.reason },
-    );
-  }
-
-  async suspend(id: string, reason: string) {
-    const sub = await this.load(id);
-    const today = gymToday();
-    if (sub.status !== 'ACTIVE') throw new AppError('NOT_ACTIVE', 'Only an active membership can be suspended');
-    if (fromDbDate(sub.startDate) > today || fromDbDate(sub.endDate) < today) {
-      throw new AppError('NOT_CURRENT', 'Only the membership that is running today can be suspended');
-    }
-    return this.save(
-      sub,
-      { status: 'SUSPENDED', suspendedAt: toDbDate(today), suspendedReason: reason },
-      { action: 'subscription.suspended', summary: 'Suspended membership', reason },
-    );
-  }
-
-  /** Resuming pushes the end date forward by the number of days the membership was frozen. */
-  async resume(id: string) {
-    const sub = await this.load(id);
-    if (sub.status !== 'SUSPENDED' || !sub.suspendedAt) throw new AppError('NOT_SUSPENDED', 'This membership is not suspended');
-    const today = gymToday();
-    const frozenDays = Math.max(0, diffDays(fromDbDate(sub.suspendedAt), today));
-    const endDate = addDays(fromDbDate(sub.endDate), frozenDays);
-    return this.save(
-      sub,
-      { status: 'ACTIVE', suspendedAt: null, suspendedReason: null, endDate: toDbDate(endDate) },
-      { action: 'subscription.resumed', summary: `Resumed after ${frozenDays} days — now ends ${endDate}` },
+      { action: 'subscription.dates_adjusted', summary: `Dates changed to ${startDate} → ${input.endDate}`, reason: input.reason, adjustment: type },
     );
   }
 
   async cancel(id: string, reason: string) {
     const sub = await this.load(id);
     if (sub.status === 'CANCELLED') throw new AppError('CANCELLED', 'This membership is already cancelled');
-    return this.save(
-      sub,
-      { status: 'CANCELLED', cancelledAt: new Date(), cancelReason: reason },
-      {
-        action: 'subscription.cancelled',
-        summary: `Cancelled membership${sub.amountPaid > 0 ? ' (payments kept as member credit)' : ''}`,
-        reason,
-      },
-    );
+    const credit = sub.amountPaid > 0 ? (sub.billingAccountId ? ' (payments kept as account credit)' : ' (payments kept as member credit)') : '';
+    return this.save(sub, { status: 'CANCELLED', cancelledAt: new Date(), cancelReason: reason }, { action: 'subscription.cancelled', summary: `Cancelled membership${credit}`, reason });
   }
 }

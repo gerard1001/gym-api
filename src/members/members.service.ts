@@ -16,13 +16,12 @@ import { ctx, currentTenant, gymToday, hasPermission } from '../common/request-c
 import { BranchesService } from '../branches/branches.service';
 import { fromDbDate, toDbDate } from '../common/db-dates';
 import { StorageService } from '../files/storage.service';
-import { memberBalances, membersOwing, membershipStatusWhere, presentSubscription, summarize } from './membership.util';
+import { ACTIVE_FREEZES, memberBalances, membersOwing, membershipStatusWhere, presentSubscription, SUBS_FOR_SUMMARY, summarize } from './membership.util';
 
 type CreateInput = z.infer<typeof createMemberSchema>;
 type UpdateInput = z.infer<typeof updateMemberSchema>;
 
 const NIL_UUID = '00000000-0000-0000-0000-000000000000';
-const SUBS_FOR_SUMMARY = { orderBy: { endDate: 'desc' as const }, take: 12 };
 
 @Injectable()
 export class MembersService {
@@ -142,7 +141,7 @@ export class MembersService {
     const m = await this.prisma.db.member.findUnique({
       where: { id },
       include: {
-        subscriptions: { orderBy: [{ startDate: 'desc' }, { createdAt: 'desc' }] },
+        subscriptions: { orderBy: [{ startDate: 'desc' }, { createdAt: 'desc' }], include: ACTIVE_FREEZES },
         payments: { orderBy: { paidAt: 'desc' }, take: 100 },
         branch: { select: { id: true, name: true } },
         groups: {
@@ -337,6 +336,7 @@ export class MembersService {
       const subs = await tx.subscription.updateMany({ where: { memberId: dup.id }, data: { memberId: keep.id } });
       const pays = await tx.payment.updateMany({ where: { memberId: dup.id }, data: { memberId: keep.id } });
       const notes = await tx.memberNote.updateMany({ where: { memberId: dup.id }, data: { memberId: keep.id } });
+      await tx.billingAccount.updateMany({ where: { memberId: dup.id }, data: { memberId: keep.id } });
       const groups = await this.mergeGroupMemberships(tx, dup.id, keep.id);
       await this.mergeUserLinks(tx, dup.id, keep.id);
       if (Object.keys(fill).length) await tx.member.update({ where: { id: keep.id }, data: fill });

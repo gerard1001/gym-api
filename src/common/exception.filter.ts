@@ -29,6 +29,13 @@ export class AllExceptionsFilter implements ExceptionFilter {
       if (exception.code === 'P2002') {
         return res.status(409).json({ code: 'CONFLICT', message: 'This record already exists' });
       }
+      // A database CHECK constraint (Postgres 23514) stopped invalid data. The service should have
+      // caught it first, so log it — but answer as a validation error, not a crash.
+      const check = /violates check constraint "([^"]+)"/.exec(exception.message);
+      if (check || (exception.meta as { code?: string } | undefined)?.code === '23514') {
+        this.logger.warn(`Check constraint blocked a write: ${check?.[1] ?? 'unknown'}`);
+        return res.status(400).json({ code: 'RULE_VIOLATION', message: 'This change breaks a data rule and was not saved', rule: check?.[1] ?? null });
+      }
     }
 
     this.logger.error(exception instanceof Error ? exception.stack : String(exception));
