@@ -7,6 +7,8 @@ import { AuditService, diff } from '../audit/audit.service';
 import { AppError, notFound } from '../common/errors';
 import { ctx, currentTenant, gymToday } from '../common/request-context';
 import { SUBS_FOR_SUMMARY, summarize } from '../members/membership.util';
+import { DiscountsService } from '../discounts/discounts.service';
+import { discountLabel } from '../discounts/pricing';
 
 type GroupInput = z.infer<typeof groupSchema>;
 type GroupUpdate = z.infer<typeof updateGroupSchema>;
@@ -20,6 +22,7 @@ export class GroupsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    private readonly discounts: DiscountsService,
   ) {}
 
   async list(query: z.infer<typeof groupListQuerySchema>) {
@@ -53,14 +56,18 @@ export class GroupsService {
           orderBy: [{ leftAt: { sort: 'desc', nulls: 'first' } }, { joinedAt: 'asc' }],
         },
         billingAccounts: { select: { id: true, name: true, payerType: true, isActive: true } },
+        defaultDiscount: true,
       },
     });
     if (!group) throw notFound('Group');
     const today = gymToday();
     const { expiringSoonDays } = currentTenant();
-    const { members, billingAccounts, ...g } = group;
+    const { members, billingAccounts, defaultDiscount, ...g } = group;
     return {
       ...g,
+      defaultDiscount: defaultDiscount
+        ? { id: defaultDiscount.id, name: defaultDiscount.name, label: discountLabel(defaultDiscount, currentTenant().currency), status: defaultDiscount.status }
+        : null,
       billingAccount: billingAccounts[0] ?? null,
       memberCount: members.filter((m) => !m.leftAt).length,
       members: members.map(({ member: m, joinedAt, leftAt }) => ({
@@ -96,6 +103,7 @@ export class GroupsService {
 
   async create(input: GroupInput) {
     await this.assertUniqueName(input.name);
+    if (input.defaultDiscountId) await this.discounts.assertUsable(input.defaultDiscountId);
     return this.prisma.db.$transaction(async (tx) => {
       const g = await tx.memberGroup.create({ data: { ...input, tenantId: currentTenant().id, createdById: ctx().userId ?? null } });
       await this.audit.log({ action: 'group.created', entityType: 'MemberGroup', entityId: g.id, summary: `Created group "${g.name}"`, after: input }, tx);
@@ -108,6 +116,7 @@ export class GroupsService {
     const nameChanged = input.name && input.name.toLowerCase() !== group.name.toLowerCase();
     const reactivating = input.status === 'ACTIVE' && group.status === 'ARCHIVED';
     if (nameChanged || reactivating) await this.assertUniqueName(input.name ?? group.name, id);
+    if (input.defaultDiscountId) await this.discounts.assertUsable(input.defaultDiscountId);
     const { before, after, changed } = diff(group, input);
     if (!changed.length) return group;
     return this.prisma.db.$transaction(async (tx) => {

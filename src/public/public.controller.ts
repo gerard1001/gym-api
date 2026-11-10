@@ -3,7 +3,10 @@ import { Throttle } from '@nestjs/throttler';
 import type { Prisma } from '@prisma/client';
 import type { Request, Response } from 'express';
 import type { z } from 'zod';
-import { contactSchema, publicGymsQuerySchema } from '../shared';
+import { contactSchema, publicGymsQuerySchema, todayInTimezone } from '../shared';
+import { promotionState } from '../discounts/promotions.service';
+import { discountLabel } from '../discounts/pricing';
+import { fromDbDate } from '../common/db-dates';
 import { Public } from '../common/decorators';
 import { ZodPipe } from '../common/zod.pipe';
 import { PrismaService } from '../prisma/prisma.service';
@@ -144,6 +147,30 @@ export class PublicController {
         : [],
       showPrices: t.showPricesPublicly,
     };
+  }
+
+  /** Public promotions running today at a listed gym (name, offer, code, end date). */
+  @Get('gyms/:slug/promotions')
+  async promotions(@Param('slug') slug: string) {
+    const t = SLUG_RE.test(slug) ? await this.prisma.system.tenant.findFirst({ where: { ...listed, slug } }) : null;
+    if (!t) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Gym not found' });
+    const today = todayInTimezone(t.timezone);
+    const rows = await this.prisma.system.promotion.findMany({
+      where: { tenantId: t.id, isPublic: true, status: 'ACTIVE', discount: { status: 'ACTIVE' } },
+      include: { discount: { include: { plans: { include: { plan: { select: { name: true, isPublic: true, status: true } } } } } } },
+      orderBy: { validUntil: { sort: 'asc', nulls: 'last' } },
+    });
+    return rows
+      .filter((p) => promotionState(p, today) === 'ACTIVE')
+      .map((p) => ({
+        name: p.name,
+        description: p.description,
+        offer: discountLabel(p.discount, t.currency),
+        code: p.code,
+        audience: p.audience,
+        validUntil: fromDbDate(p.validUntil),
+        plans: p.discount.plans.filter((x) => x.plan.isPublic && x.plan.status === 'ACTIVE').map((x) => x.plan.name),
+      }));
   }
 
   @Get('gyms/:slug/logo')

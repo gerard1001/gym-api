@@ -7,8 +7,14 @@ import {
   GENDERS,
   GROUP_STATUSES,
   GROUP_TYPES,
+  DISCOUNT_SCOPES,
+  DISCOUNT_STATUSES,
+  DISCOUNT_VALUE_TYPES,
   PAYER_TYPES,
   PAYMENT_METHODS,
+  PROMOTION_AUDIENCES,
+  PROMOTION_STATES,
+  PROMOTION_STATUSES,
   PRICING_KINDS,
   RENEWAL_MODES,
   SUPPORTED_CURRENCIES,
@@ -281,6 +287,18 @@ const subscriptionSaleFields = {
   priceOverrideReason: optionalText(500),
   /** Who pays. Omit for the member (or, for group sales, the group's account); null forces the member. */
   billingAccountId: z.string().uuid().nullable().optional(),
+  /** Discounts staff choose to apply. */
+  discountIds: z
+    .array(z.string().uuid())
+    .max(5)
+    .default([])
+    .transform((ids) => [...new Set(ids)]),
+  /** A promotion code given by the member. */
+  promotionCode: z.string().trim().max(40).optional(),
+  /** Also apply the group's default discount and code-free promotions (default true). */
+  applyAutomaticDiscounts: z.boolean().default(true),
+  /** Why the chosen discounts apply (kept on the discount lines). */
+  discountReason: optionalText(500),
 };
 
 function refineSale(v: { planId?: string; priceOptionId?: string; startMode: string; startDate?: string }, ctx: z.RefinementCtx) {
@@ -548,6 +566,8 @@ export const groupSchema = z.object({
   description: optionalText(1000),
   contactName: optionalText(180),
   contactPhone: optionalPhone,
+  /** Discount applied automatically to sales through this group; null removes it. */
+  defaultDiscountId: z.string().uuid().nullable().optional(),
 });
 export const updateGroupSchema = groupSchema.partial().extend({ status: z.enum(GROUP_STATUSES).optional() });
 
@@ -571,4 +591,118 @@ export const addGroupMembersSchema = z.object({
     .min(1, 'Choose at least one member')
     .max(200)
     .transform((ids) => [...new Set(ids)]),
+});
+
+// ---------- Discounts & promotions ----------
+
+/**
+ * Field problems for a complete discount; shared by create and update.
+ * PERCENT values are percentages (20 = 20%, up to 2 decimals); FIXED/PRICE are minor units.
+ */
+export function discountIssues(d: {
+  scope: (typeof DISCOUNT_SCOPES)[number];
+  valueType: (typeof DISCOUNT_VALUE_TYPES)[number];
+  value: number;
+  combinable?: boolean;
+  validFrom?: string | null;
+  validUntil?: string | null;
+  minimumDurationValue?: number | null;
+  minimumDurationUnit?: string | null;
+  planIds?: string[];
+  priceOptionIds?: string[];
+}): Record<string, string> {
+  const e: Record<string, string> = {};
+  if (d.valueType === 'PERCENT') {
+    if (!(d.value > 0 && d.value <= 100)) e.value = 'Percentage must be above 0 and at most 100';
+    else if (Math.round(d.value * 100) !== d.value * 100) e.value = 'Use at most 2 decimals';
+  } else if (!Number.isInteger(d.value)) e.value = 'Use a whole amount';
+  else if (d.valueType === 'FIXED' && d.value < 1) e.value = 'Amount off must be at least 1';
+  else if (d.valueType === 'PRICE' && d.value < 0) e.value = 'Price cannot be negative';
+  if (d.valueType === 'PRICE' && d.combinable) e.combinable = 'A fixed price cannot be combined with other discounts';
+  if (d.validFrom && d.validUntil && d.validUntil < d.validFrom) e.validUntil = 'Must be on or after the start date';
+  if ((d.minimumDurationValue == null) !== (d.minimumDurationUnit == null)) e.minimumDurationUnit = 'Give both a minimum duration and its unit';
+  if (d.scope === 'PLAN' && !d.planIds?.length) e.planIds = 'Choose at least one plan';
+  if (d.scope === 'PRICE_OPTION' && !d.priceOptionIds?.length) e.priceOptionIds = 'Choose at least one price option';
+  return e;
+}
+
+const uuidList = z
+  .array(z.string().uuid())
+  .max(100)
+  .transform((ids) => [...new Set(ids)]);
+
+const discountFields = {
+  name: trimmed(160).min(2, 'Name is required'),
+  description: optionalText(1000),
+  scope: z.enum(DISCOUNT_SCOPES).default('SUBSCRIPTION'),
+  valueType: z.enum(DISCOUNT_VALUE_TYPES),
+  value: z.number().min(0),
+  maxDiscountAmount: z.number().int().min(1).nullable().optional(),
+  minimumDurationValue: z.number().int().min(1).max(3650).nullable().optional(),
+  minimumDurationUnit: z.enum(DURATION_UNITS).nullable().optional(),
+  minimumGroupSize: z.number().int().min(1).max(10000).nullable().optional(),
+  usageLimit: z.number().int().min(1).nullable().optional(),
+  validFrom: calendarDate.nullable().optional(),
+  validUntil: calendarDate.nullable().optional(),
+  combinable: z.boolean().default(false),
+  /** Limit to these plans (empty = any plan). */
+  planIds: uuidList.default([]),
+  /** Limit to these price options (empty = any option of the allowed plans). */
+  priceOptionIds: uuidList.default([]),
+};
+export const discountSchema = z.object(discountFields).superRefine((v, ctx) => {
+  for (const [path, message] of Object.entries(discountIssues(v))) ctx.addIssue({ code: z.ZodIssueCode.custom, path: [path], message });
+});
+export const updateDiscountSchema = z
+  .object({
+    ...discountFields,
+    scope: z.enum(DISCOUNT_SCOPES),
+    combinable: z.boolean(),
+    planIds: uuidList,
+    priceOptionIds: uuidList,
+    status: z.enum(DISCOUNT_STATUSES),
+  })
+  .partial();
+export const discountListQuerySchema = z.object({
+  q: z.string().trim().max(100).optional(),
+  status: z.enum([...DISCOUNT_STATUSES, 'all']).default('ACTIVE'),
+  scope: z.enum(DISCOUNT_SCOPES).optional(),
+});
+
+const promotionCode = z
+  .string()
+  .trim()
+  .toUpperCase()
+  .regex(/^[A-Z0-9][A-Z0-9_-]{2,39}$/, 'Use 3–40 letters, digits, - or _');
+
+const promotionFields = {
+  name: trimmed(160).min(2, 'Name is required'),
+  description: optionalText(2000),
+  /** Optional; without a code the promotion applies automatically to eligible sales. */
+  code: promotionCode.nullable().optional(),
+  discountId: z.string().uuid({ message: 'Choose a discount' }),
+  validFrom: calendarDate.nullable().optional(),
+  validUntil: calendarDate.nullable().optional(),
+  usageLimit: z.number().int().min(1).nullable().optional(),
+  perMemberLimit: z.number().int().min(1).nullable().optional(),
+  audience: z.enum(PROMOTION_AUDIENCES).default('ALL'),
+  /** Show on the gym's public page. */
+  isPublic: z.boolean().default(false),
+  status: z.enum(PROMOTION_STATUSES).default('DRAFT'),
+};
+export const promotionSchema = z.object(promotionFields).superRefine((v, ctx) => {
+  if (v.validFrom && v.validUntil && v.validUntil < v.validFrom) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['validUntil'], message: 'Must be on or after the start date' });
+  }
+});
+export const updatePromotionSchema = z
+  .object({ ...promotionFields, audience: z.enum(PROMOTION_AUDIENCES), isPublic: z.boolean(), status: z.enum(PROMOTION_STATUSES) })
+  .partial();
+export const promotionListQuerySchema = z.object({
+  q: z.string().trim().max(100).optional(),
+  state: z.enum([...PROMOTION_STATES, 'all']).default('all'),
+});
+export const validatePromotionCodeSchema = z.object({
+  code: z.string().trim().min(1).max(40),
+  memberId: z.string().uuid().optional(),
 });

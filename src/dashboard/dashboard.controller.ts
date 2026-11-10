@@ -9,6 +9,8 @@ import { currentTenant, gymToday, hasPermission } from '../common/request-contex
 import { toDbDate } from '../common/db-dates';
 import { zonedDayStart } from '../common/tz';
 import { memberBalances, membershipStatusWhere, SUBS_FOR_SUMMARY, summarize } from '../members/membership.util';
+import { promotionState } from '../discounts/promotions.service';
+import { fromDbDate } from '../common/db-dates';
 
 const querySchema = z.object({ from: calendarDate.optional(), to: calendarDate.optional() });
 
@@ -72,11 +74,29 @@ export class DashboardController {
         recentlyExpired: recentlyExpired.map(brief).sort(byValidUntil).reverse().slice(0, 10),
       },
       recentMembers: recentMembers.map(brief),
+      promotions: await this.activePromotions(today),
       setup: await this.setup(),
     };
 
     if (!hasPermission('reports.view')) return { ...base, finance: null };
     return { ...base, finance: await this.finance(from, to, today) };
+  }
+
+  /** Promotions running today; endsSoon when they finish within 3 days. */
+  private async activePromotions(today: CalendarDate) {
+    const rows = await this.prisma.db.promotion.findMany({ where: { status: 'ACTIVE' }, orderBy: { validUntil: { sort: 'asc', nulls: 'last' } } });
+    const soon = addDays(today, 3);
+    return rows
+      .filter((p) => promotionState(p, today) === 'ACTIVE')
+      .map((p) => ({
+        id: p.id,
+        name: p.name,
+        code: p.code,
+        validUntil: fromDbDate(p.validUntil),
+        usageCount: p.usageCount,
+        usageLimit: p.usageLimit,
+        endsSoon: !!p.validUntil && fromDbDate(p.validUntil)! <= soon,
+      }));
   }
 
   private async setup() {
