@@ -106,10 +106,15 @@ export class AuthGuard implements CanActivate {
   }
 }
 
+/**
+ * An explicit `Authorization: Bearer` header wins over the cookie, so API clients are never
+ * overridden by a stale cookie left in their jar. Browsers only send the cookie.
+ */
 function extractToken(req: Request): string | null {
-  const cookie = (req as any).cookies?.[config.sessionCookie];
-  if (cookie) return cookie;
   const header = req.headers.authorization;
-  if (header?.startsWith('Bearer ')) return header.slice(7);
-  return null;
+  if (header?.startsWith('Bearer ')) {
+    const token = header.slice(7).trim();
+    if (token) return token;
+  }
+  return (req as any).cookies?.[config.sessionCookie] ?? null;
 }

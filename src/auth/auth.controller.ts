@@ -1,8 +1,11 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
+  Param,
+  ParseUUIDPipe,
   Patch,
   Post,
   Req,
@@ -24,16 +27,24 @@ import type { z } from "zod";
 import { NoTenant, Public } from "../common/decorators";
 import { ZodPipe } from "../common/zod.pipe";
 import { ctx } from "../common/request-context";
+import { notFound } from "../common/errors";
+import { AuditService } from "../audit/audit.service";
 import { AuthService } from "./auth.service";
 import { SessionService } from "./session.service";
 
 const STRICT = { default: { limit: 10, ttl: 60_000 } };
 
+/**
+ * Sign-in endpoints set an httpOnly session cookie (web) AND return the same token in the body
+ * (`token`, `tokenType: "Bearer"`, `expiresAt`). API clients send it as
+ * `Authorization: Bearer <token>`; the global AuthGuard accepts either.
+ */
 @Controller("auth")
 export class AuthController {
   constructor(
     private readonly auth: AuthService,
     private readonly sessions: SessionService,
+    private readonly audit: AuditService,
   ) {}
 
   @Post("register-gym")
@@ -46,8 +57,8 @@ export class AuthController {
     @Res({ passthrough: true }) res: Response,
   ) {
     const { user, tenant } = await this.auth.registerGym(body);
-    await this.sessions.start(res, req, user.id, tenant.id);
-    return { tenantId: tenant.id };
+    const session = await this.sessions.start(res, req, user.id, tenant.id);
+    return { tenantId: tenant.id, ...session };
   }
 
   @Post("login")
@@ -60,8 +71,8 @@ export class AuthController {
     @Res({ passthrough: true }) res: Response,
   ) {
     const { user, tenantId } = await this.auth.validateLogin(body);
-    await this.sessions.start(res, req, user.id, tenantId);
-    return { tenantId, isPlatformAdmin: user.isPlatformAdmin };
+    const session = await this.sessions.start(res, req, user.id, tenantId);
+    return { tenantId, isPlatformAdmin: user.isPlatformAdmin, ...session };
   }
 
   @Post("logout")
@@ -150,6 +161,61 @@ export class AuthController {
   ) {
     await this.auth.verifyEmail(body.token);
     return { ok: true };
+  }
+
+  // ---------- Signed-in devices ----------
+
+  @Get("sessions")
+  @NoTenant()
+  listSessions() {
+    const c = ctx();
+    return this.sessions.listForUser(c.userId!, c.sessionId);
+  }
+
+  /** Sign out every other device; keeps the session making this request. */
+  @Delete("sessions")
+  @NoTenant()
+  @HttpCode(200)
+  async revokeOtherSessions() {
+    const c = ctx();
+    const revoked = await this.sessions.revokeAllForUser(
+      c.userId!,
+      c.sessionId,
+    );
+    await this.audit.log({
+      tenantId: null,
+      action: "user.sessions_revoked",
+      entityType: "User",
+      entityId: c.userId,
+      summary: `Signed out ${revoked} other device${revoked === 1 ? "" : "s"}`,
+      after: { revoked, kept: c.sessionId },
+    });
+    // `kept` is the session making this request: it stays signed in.
+    return { ok: true, revoked, kept: c.sessionId };
+  }
+
+  /** Sign out one device. Only the user's own sessions can be revoked. */
+  @Delete("sessions/:id")
+  @NoTenant()
+  @HttpCode(200)
+  async revokeSession(
+    @Param("id", ParseUUIDPipe) id: string,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const c = ctx();
+    if (!(await this.sessions.revokeOwn(c.userId!, id))) {
+      throw notFound("Session");
+    }
+    await this.audit.log({
+      tenantId: null,
+      action: "user.session_revoked",
+      entityType: "Session",
+      entityId: id,
+      summary: "Signed out a device",
+    });
+    const current = id === c.sessionId;
+    if (current) this.sessions.clearCookie(res);
+    return { ok: true, current };
   }
 
   @Post("switch-tenant")

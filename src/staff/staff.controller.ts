@@ -76,7 +76,7 @@ export class InvitationsController {
     @Res({ passthrough: true }) res: Response,
   ) {
     const { userId, tenantId } = await this.staff.acceptInvitation(token, body);
-    await this.sessions.start(res, req, userId, tenantId);
-    return { tenantId };
+    const session = await this.sessions.start(res, req, userId, tenantId);
+    return { tenantId, ...session };
   }
 }
