@@ -1,28 +1,87 @@
-import { Prisma, type Subscription } from '@prisma/client';
+import { Prisma, type MemberFreeze, type Subscription } from '@prisma/client';
 import { addDays, subscriptionPaymentStatus, summarizeMembership, type CalendarDate } from '../shared';
 import { fromDbDate, toDbDate } from '../common/db-dates';
 
-export function presentSubscription(s: Subscription, today?: CalendarDate) {
+/** Subscription rows as loaded for display; `freezes` should hold the ACTIVE freezes when present. */
+export type SubscriptionRow = Subscription & { freezes?: MemberFreeze[] };
+
+/** Prisma include that loads what presentSubscription/summarize need to detect freezes. */
+export const ACTIVE_FREEZES = { freezes: { where: { status: 'ACTIVE' as const }, orderBy: { startDate: 'asc' as const } } };
+export const SUBS_FOR_SUMMARY = { orderBy: { endDate: 'desc' as const }, take: 12, include: ACTIVE_FREEZES };
+
+/** The freeze covering `day`, if any (only ACTIVE freezes count; open-ended ones run until ended). */
+export function freezeOn(freezes: MemberFreeze[] | undefined, day: CalendarDate) {
+  return (
+    freezes?.find((f) => f.status === 'ACTIVE' && fromDbDate(f.startDate) <= day && (!f.endDate || fromDbDate(f.endDate) >= day)) ?? null
+  );
+}
+
+export function presentFreeze(f: MemberFreeze, today?: CalendarDate) {
+  const startDate = fromDbDate(f.startDate);
+  const endDate = fromDbDate(f.endDate);
+  let state: string = f.status;
+  if (today && f.status === 'ACTIVE') state = startDate > today ? 'SCHEDULED' : endDate && endDate < today ? 'PAST' : 'CURRENT';
+  return {
+    id: f.id,
+    subscriptionId: f.subscriptionId,
+    /** First frozen day. */
+    startDate,
+    /** Last frozen day (null while open-ended). */
+    endDate,
+    /** Day the member is back: the day after endDate. */
+    returnDate: endDate ? addDays(endDate, 1) : null,
+    openEnded: !f.endDate,
+    reason: f.reason,
+    status: f.status,
+    /** SCHEDULED / CURRENT / PAST for active freezes, else the status. */
+    state,
+    extendedDays: f.extendedDays,
+    createdAt: f.createdAt,
+  };
+}
+
+export function presentSubscription(s: SubscriptionRow, today?: CalendarDate) {
   const startDate = fromDbDate(s.startDate);
   const endDate = fromDbDate(s.endDate);
+  const frozen = today ? freezeOn(s.freezes, today) : null;
   let state: string = s.status;
-  if (today && s.status === 'ACTIVE') state = endDate < today ? 'EXPIRED' : startDate > today ? 'UPCOMING' : 'ACTIVE';
+  if (s.status === 'SUSPENDED') state = 'FROZEN';
+  if (today && s.status === 'ACTIVE') {
+    state = frozen ? 'FROZEN' : endDate < today ? 'EXPIRED' : startDate > today ? 'UPCOMING' : 'ACTIVE';
+  }
   return {
     id: s.id,
     planId: s.planId,
     planName: s.planName,
+    priceOptionId: s.priceOptionId,
+    priceOptionName: s.priceOptionName,
+    pricingKind: s.pricingKind,
     kind: s.kind,
     status: s.status,
-    /** Status including date-derived EXPIRED / UPCOMING. */
+    /** Status including date-derived EXPIRED / UPCOMING and FROZEN. */
     state,
     startDate,
     endDate,
+    durationValue: s.durationValue,
+    durationUnit: s.durationUnit,
+    visitLimit: s.visitLimit,
+    visitsUsed: s.visitsUsed,
+    visitsLeft: s.visitLimit == null ? null : Math.max(0, s.visitLimit - s.visitsUsed),
+    currency: s.currency,
     listPrice: s.listPrice,
+    discountAmount: s.discountAmount,
     price: s.price,
     priceOverrideReason: s.priceOverrideReason,
     amountPaid: s.amountPaid,
     balance: s.status === 'CANCELLED' ? 0 : s.price - s.amountPaid,
     paymentStatus: s.status === 'CANCELLED' ? 'CANCELLED' : subscriptionPaymentStatus(s.price, s.amountPaid),
+    /** MEMBER when the member pays; ACCOUNT when a billing account (company/group) does. */
+    payer: s.billingAccountId ? ('ACCOUNT' as const) : ('MEMBER' as const),
+    billingAccountId: s.billingAccountId,
+    memberGroupId: s.memberGroupId,
+    branchId: s.branchId,
+    currentFreeze: frozen ? presentFreeze(frozen, today) : null,
+    freezes: s.freezes ? s.freezes.map((f) => presentFreeze(f, today)) : undefined,
     suspendedAt: fromDbDate(s.suspendedAt),
     suspendedReason: s.suspendedReason,
     cancelledAt: s.cancelledAt,
@@ -31,8 +90,12 @@ export function presentSubscription(s: Subscription, today?: CalendarDate) {
   };
 }
 
-export function summarize(subs: Subscription[], today: CalendarDate, expiringSoonDays: number) {
-  const mapped = subs.map((s) => ({ ...presentSubscription(s, today), status: s.status }));
+export function summarize(subs: SubscriptionRow[], today: CalendarDate, expiringSoonDays: number) {
+  // A frozen subscription counts as SUSPENDED for the summary (shown as "Frozen").
+  const mapped = subs.map((s) => ({
+    ...presentSubscription(s, today),
+    status: s.status === 'ACTIVE' && freezeOn(s.freezes, today) ? ('SUSPENDED' as const) : s.status,
+  }));
   const summary = summarizeMembership(mapped, today, expiringSoonDays);
   return {
     status: summary.status,
@@ -51,8 +114,20 @@ export function summarize(subs: Subscription[], today: CalendarDate, expiringSoo
 export function membershipStatusWhere(filter: string, today: CalendarDate, expiringSoonDays: number): Prisma.MemberWhereInput {
   const t = toDbDate(today);
   const soon = toDbDate(addDays(today, expiringSoonDays));
-  const activeCovering: Prisma.SubscriptionWhereInput = { status: 'ACTIVE', startDate: { lte: t }, endDate: { gte: t } };
-  const suspended: Prisma.SubscriptionWhereInput = { status: 'SUSPENDED', startDate: { lte: t } };
+  const frozenNow: Prisma.MemberFreezeWhereInput = { status: 'ACTIVE', startDate: { lte: t }, OR: [{ endDate: null }, { endDate: { gte: t } }] };
+  const activeCovering: Prisma.SubscriptionWhereInput = {
+    status: 'ACTIVE',
+    startDate: { lte: t },
+    endDate: { gte: t },
+    freezes: { none: frozenNow },
+  };
+  // Frozen today (or a legacy SUSPENDED row).
+  const suspended: Prisma.SubscriptionWhereInput = {
+    OR: [
+      { status: 'SUSPENDED', startDate: { lte: t } },
+      { status: 'ACTIVE', freezes: { some: frozenNow } },
+    ],
+  };
   switch (filter) {
     case 'active':
       return { subscriptions: { some: activeCovering } };
@@ -78,7 +153,7 @@ export function membershipStatusWhere(filter: string, today: CalendarDate, expir
         AND: [
           { subscriptions: { some: {} } },
           { subscriptions: { none: { status: 'ACTIVE', endDate: { gte: t } } } },
-          { subscriptions: { none: { status: 'SUSPENDED' } } },
+          { subscriptions: { none: suspended } },
         ],
       };
     case 'none':
@@ -91,6 +166,8 @@ export function membershipStatusWhere(filter: string, today: CalendarDate, expir
 /**
  * Member balances from the ledger: total due on non-cancelled subscriptions minus net completed
  * payments (payments − refunds). Positive = owes money, negative = credit.
+ * Subscriptions paid by a billing account (company/group) and payments towards them are left out:
+ * the member does not owe those.
  * Raw SQL: tenantId is filtered explicitly.
  */
 export async function memberBalances(
@@ -105,11 +182,13 @@ export async function memberBalances(
     FROM members m
     LEFT JOIN (
       SELECT "memberId", SUM(price) AS due FROM subscriptions
-      WHERE "tenantId" = ${tenantId}::uuid AND status <> 'CANCELLED' GROUP BY "memberId"
+      WHERE "tenantId" = ${tenantId}::uuid AND status <> 'CANCELLED' AND "billingAccountId" IS NULL GROUP BY "memberId"
     ) d ON d."memberId" = m.id
     LEFT JOIN (
-      SELECT "memberId", SUM(CASE WHEN type = 'PAYMENT' THEN amount ELSE -amount END) AS paid FROM payments
-      WHERE "tenantId" = ${tenantId}::uuid AND status = 'COMPLETED' GROUP BY "memberId"
+      SELECT pay."memberId", SUM(CASE WHEN pay.type = 'PAYMENT' THEN pay.amount ELSE -pay.amount END) AS paid
+      FROM payments pay LEFT JOIN subscriptions s ON s.id = pay."subscriptionId"
+      WHERE pay."tenantId" = ${tenantId}::uuid AND pay.status = 'COMPLETED' AND s."billingAccountId" IS NULL
+      GROUP BY pay."memberId"
     ) p ON p."memberId" = m.id
     WHERE m."tenantId" = ${tenantId}::uuid ${memberFilter}
       AND (d.due IS NOT NULL OR p.paid IS NOT NULL)

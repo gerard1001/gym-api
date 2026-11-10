@@ -68,7 +68,7 @@ export const MEMBERSHIP_STATUS_LABELS: Record<MembershipStatus, string> = {
   ACTIVE: 'Active',
   EXPIRING_SOON: 'Expiring soon',
   UPCOMING: 'Starts soon',
-  SUSPENDED: 'Suspended',
+  SUSPENDED: 'Frozen',
   EXPIRED: 'Expired',
   NONE: 'No membership',
 };

@@ -2025,19 +2025,8 @@
                 }
               ]
             },
-            "description": "Active plans and their active options. `includeArchived=true` returns everything. Each plan has `activeMembers`."
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "if (pm.response.code < 300) { const d = pm.response.json(); const v = d[0] && d[0].id; if (v) pm.collectionVariables.set('planId', v); }"
-                ]
-              }
-            }
-          ]
+            "description": "Active plans and their active options. `includeArchived=true` returns everything. Each plan has `activeMembers`. Does not change {{planId}} — copy the id you want into it, or run \"Create plan\"."
+          }
         },
         {
           "name": "Add starter plans (RWF)",
@@ -2314,7 +2303,7 @@
                 "{{priceOptionId}}"
               ]
             },
-            "description": "The previous default is unset; the plan's legacy price/duration follow this option.",
+            "description": "The previous default is unset; the plan's legacy price/duration follow this option. {{planId}} must be the plan that owns {{priceOptionId}}, otherwise 404 OPTION_NOT_ON_PLAN.",
             "body": {
               "mode": "raw",
               "raw": {
@@ -2623,7 +2612,7 @@
                 "adjust"
               ]
             },
-            "description": "Recorded as EXTEND/SHORTEN (end only) or CORRECT (start changed). Day passes must keep start = end.",
+            "description": "Recorded as EXTEND/SHORTEN (end only) or CORRECT (start changed). Day pass: send just the new day as `endDate` to move it (recorded as CORRECT); two different dates are refused.",
             "body": {
               "mode": "raw",
               "raw": {

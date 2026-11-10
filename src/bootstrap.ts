@@ -14,8 +14,8 @@ export async function createApp(): Promise<INestApplication> {
   app.use(helmet());
   app.use(cookieParser());
   // Every request runs inside its own context store (tenant, user, permissions).
-  app.use((req: { ip?: string }, _res: unknown, next: () => void) =>
-    requestContext.run({ ip: req.ip, permissions: new Set() }, next),
+  app.use((req: { ip?: string; method?: string }, _res: unknown, next: () => void) =>
+    requestContext.run({ ip: req.ip, method: req.method, permissions: new Set() }, next),
   );
   app.useBodyParser('json', { limit: '1mb' });
   app.setGlobalPrefix('api');

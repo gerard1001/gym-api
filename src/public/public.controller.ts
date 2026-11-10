@@ -48,7 +48,7 @@ export class PublicController {
         orderBy: { name: 'asc' },
         skip: (q.page - 1) * q.pageSize,
         take: q.pageSize,
-        include: { plans: { where: { status: 'ACTIVE' }, select: { price: true } } },
+        include: { plans: { where: { status: 'ACTIVE', isPublic: true }, select: { price: true } } },
       }),
       this.prisma.system.tenant.count({ where }),
     ]);
@@ -95,7 +95,13 @@ export class PublicController {
     const t = SLUG_RE.test(slug)
       ? await this.prisma.system.tenant.findFirst({
           where: { ...listed, slug },
-          include: { plans: { where: { status: 'ACTIVE' }, orderBy: { price: 'asc' } } },
+          include: {
+            plans: {
+              where: { status: 'ACTIVE', isPublic: true },
+              orderBy: { price: 'asc' },
+              include: { priceOptions: { where: { status: 'ACTIVE' }, orderBy: [{ sortOrder: 'asc' }, { basePrice: 'asc' }] } },
+            },
+          },
         })
       : null;
     if (!t) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Gym not found' });
@@ -121,6 +127,19 @@ export class PublicController {
             durationUnit: p.durationUnit,
             benefits: p.benefits,
             restrictions: p.restrictions,
+            options: p.priceOptions.map((o) => ({
+              id: o.id,
+              label: o.label,
+              pricingKind: o.pricingKind,
+              durationValue: o.durationValue,
+              durationUnit: o.durationUnit,
+              visitLimit: o.visitLimit,
+              validityDays: o.validityDays,
+              price: o.salePrice ?? o.basePrice,
+              basePrice: o.basePrice,
+              onSale: o.salePrice != null && o.salePrice < o.basePrice,
+              isDefault: o.isDefault,
+            })),
           }))
         : [],
       showPrices: t.showPricesPublicly,

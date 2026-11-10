@@ -6,7 +6,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AuditService, diff } from '../audit/audit.service';
 import { AppError, notFound } from '../common/errors';
 import { ctx, currentTenant, gymToday } from '../common/request-context';
-import { summarize } from '../members/membership.util';
+import { SUBS_FOR_SUMMARY, summarize } from '../members/membership.util';
 
 type GroupInput = z.infer<typeof groupSchema>;
 type GroupUpdate = z.infer<typeof updateGroupSchema>;
@@ -49,17 +49,19 @@ export class GroupsService {
       include: {
         members: {
           where: includeFormer ? {} : { leftAt: null },
-          include: { member: { include: { subscriptions: { orderBy: { endDate: 'desc' }, take: 12 } } } },
+          include: { member: { include: { subscriptions: SUBS_FOR_SUMMARY } } },
           orderBy: [{ leftAt: { sort: 'desc', nulls: 'first' } }, { joinedAt: 'asc' }],
         },
+        billingAccounts: { select: { id: true, name: true, payerType: true, isActive: true } },
       },
     });
     if (!group) throw notFound('Group');
     const today = gymToday();
     const { expiringSoonDays } = currentTenant();
-    const { members, ...g } = group;
+    const { members, billingAccounts, ...g } = group;
     return {
       ...g,
+      billingAccount: billingAccounts[0] ?? null,
       memberCount: members.filter((m) => !m.leftAt).length,
       members: members.map(({ member: m, joinedAt, leftAt }) => ({
         id: m.id,

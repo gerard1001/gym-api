@@ -99,6 +99,34 @@ enum SubscriptionStatus {
   CANCELLED
 }
 
+enum PricingKind {
+  DAY_PASS
+  PERIOD
+  VISIT_PACK
+}
+
+enum AdjustmentType {
+  EXTEND
+  SHORTEN
+  CORRECT
+  FREEZE
+  UNFREEZE
+}
+
+enum FreezeStatus {
+  REQUESTED
+  ACTIVE
+  ENDED
+  CANCELLED
+}
+
+enum PayerType {
+  MEMBER
+  GROUP
+  COMPANY
+  OTHER
+}
+
 enum SubscriptionKind {
   NEW
   RENEWAL
@@ -160,22 +188,26 @@ model Tenant {
   createdAt          DateTime @default(now()) @db.Timestamptz(3)
   updatedAt          DateTime @updatedAt @db.Timestamptz(3)
 
-  staff         StaffMembership[]
-  invitations   Invitation[]
-  members       Member[]
-  plans         MembershipPlan[]
-  subscriptions Subscription[]
-  payments      Payment[]
-  auditLogs     AuditLog[]
-  sessions      Session[]
-  branches      Branch[]
-  branchHours   BranchOperatingHours[]
-  closures      BranchClosure[]
-  staffProfiles StaffProfile[]
-  memberNotes   MemberNote[]
-  memberGroups  MemberGroup[]
-  groupMembers  GroupMember[]
-  memberLinks   MemberUserLink[]
+  staff           StaffMembership[]
+  invitations     Invitation[]
+  members         Member[]
+  plans           MembershipPlan[]
+  subscriptions   Subscription[]
+  payments        Payment[]
+  auditLogs       AuditLog[]
+  sessions        Session[]
+  branches        Branch[]
+  branchHours     BranchOperatingHours[]
+  closures        BranchClosure[]
+  staffProfiles   StaffProfile[]
+  memberNotes     MemberNote[]
+  memberGroups    MemberGroup[]
+  groupMembers    GroupMember[]
+  memberLinks     MemberUserLink[]
+  priceOptions    PlanPriceOption[]
+  adjustments     SubscriptionAdjustment[]
+  freezes         MemberFreeze[]
+  billingAccounts BillingAccount[]
 
   @@index([isListed, status])
   @@map("tenants")
@@ -294,13 +326,14 @@ model Member {
   createdAt             DateTime           @default(now()) @db.Timestamptz(3)
   updatedAt             DateTime           @updatedAt @db.Timestamptz(3)
 
-  tenant        Tenant           @relation(fields: [tenantId], references: [id])
-  branch        Branch?          @relation(fields: [branchId], references: [id])
-  subscriptions Subscription[]
-  payments      Payment[]
-  memberNotes   MemberNote[]
-  groups        GroupMember[]
-  userLinks     MemberUserLink[]
+  tenant          Tenant           @relation(fields: [tenantId], references: [id])
+  branch          Branch?          @relation(fields: [branchId], references: [id])
+  subscriptions   Subscription[]
+  payments        Payment[]
+  memberNotes     MemberNote[]
+  groups          GroupMember[]
+  userLinks       MemberUserLink[]
+  billingAccounts BillingAccount[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, memberNumber])
@@ -323,14 +356,51 @@ model MembershipPlan {
   benefits      String[]     @default([])
   restrictions  String?
   status        PlanStatus   @default(ACTIVE)
+  /// Shown on the gym's public page (when prices are public).
+  isPublic      Boolean      @default(true)
   createdAt     DateTime     @default(now()) @db.Timestamptz(3)
   updatedAt     DateTime     @updatedAt @db.Timestamptz(3)
 
-  tenant        Tenant         @relation(fields: [tenantId], references: [id])
+  tenant        Tenant            @relation(fields: [tenantId], references: [id])
   subscriptions Subscription[]
+  priceOptions  PlanPriceOption[]
 
+  @@unique([tenantId, id])
   @@index([tenantId, status])
   @@map("membership_plans")
+}
+
+/// What a plan can be sold as: a period (1 month, 3 months), a day pass, or a visit pack.
+/// price/durationValue/durationUnit on the plan mirror its default option (legacy compatibility).
+model PlanPriceOption {
+  id            String        @id @default(uuid()) @db.Uuid
+  tenantId      String        @db.Uuid
+  planId        String        @db.Uuid
+  label         String        @db.VarChar(160)
+  pricingKind   PricingKind
+  durationValue Int?
+  durationUnit  DurationUnit?
+  /// Visit packs: number of visits included.
+  visitLimit    Int?
+  /// Visit packs: days the pack stays valid after it starts.
+  validityDays  Int?
+  basePrice     Int
+  /// Optional advertised price lower than basePrice.
+  salePrice     Int?
+  currency      String        @default("RWF") @db.VarChar(3)
+  isDefault     Boolean       @default(false)
+  status        PlanStatus    @default(ACTIVE)
+  sortOrder     Int           @default(0)
+  createdAt     DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime      @updatedAt @db.Timestamptz(3)
+
+  tenant        Tenant         @relation(fields: [tenantId], references: [id])
+  plan          MembershipPlan @relation(fields: [tenantId, planId], references: [tenantId, id])
+  subscriptions Subscription[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, planId, label])
+  @@map("plan_price_options")
 }
 
 model Subscription {
@@ -348,6 +418,20 @@ model Subscription {
   priceOverrideReason    String?
   amountPaid             Int                @default(0)
   previousSubscriptionId String?            @db.Uuid
+  branchId               String?            @db.Uuid
+  priceOptionId          String?            @db.Uuid
+  priceOptionName        String?
+  pricingKind            PricingKind        @default(PERIOD)
+  durationValue          Int?
+  durationUnit           DurationUnit?
+  visitLimit             Int?
+  visitsUsed             Int                @default(0)
+  discountAmount         Int                @default(0)
+  currency               String             @default("RWF") @db.VarChar(3)
+  /// Group the member bought through (e.g. a group rate). Informational.
+  memberGroupId          String?            @db.Uuid
+  /// Who pays. Null = the member pays; set = a company/group account owes this, not the member.
+  billingAccountId       String?            @db.Uuid
   suspendedAt            DateTime?          @db.Date
   suspendedReason        String?
   cancelledAt            DateTime?          @db.Timestamptz(3)
@@ -356,15 +440,96 @@ model Subscription {
   createdAt              DateTime           @default(now()) @db.Timestamptz(3)
   updatedAt              DateTime           @updatedAt @db.Timestamptz(3)
 
-  tenant   Tenant         @relation(fields: [tenantId], references: [id])
-  member   Member         @relation(fields: [memberId], references: [id])
-  plan     MembershipPlan @relation(fields: [planId], references: [id])
-  payments Payment[]
+  tenant         Tenant                   @relation(fields: [tenantId], references: [id])
+  member         Member                   @relation(fields: [memberId], references: [id])
+  plan           MembershipPlan           @relation(fields: [planId], references: [id])
+  payments       Payment[]
+  branch         Branch?                  @relation(fields: [branchId], references: [id])
+  priceOption    PlanPriceOption?         @relation(fields: [priceOptionId], references: [id])
+  memberGroup    MemberGroup?             @relation(fields: [memberGroupId], references: [id])
+  billingAccount BillingAccount?          @relation(fields: [billingAccountId], references: [id])
+  adjustments    SubscriptionAdjustment[]
+  freezes        MemberFreeze[]
 
+  @@unique([tenantId, id])
   @@index([tenantId, memberId])
   @@index([tenantId, status, endDate])
   @@index([tenantId, startDate])
+  @@index([tenantId, billingAccountId])
+  @@index([tenantId, memberGroupId])
   @@map("subscriptions")
+}
+
+/// History of date changes on a subscription (extend, correct, freeze…).
+model SubscriptionAdjustment {
+  id                String         @id @default(uuid()) @db.Uuid
+  tenantId          String         @db.Uuid
+  subscriptionId    String         @db.Uuid
+  adjustmentType    AdjustmentType
+  previousStartDate DateTime?      @db.Date
+  previousEndDate   DateTime?      @db.Date
+  newStartDate      DateTime?      @db.Date
+  newEndDate        DateTime?      @db.Date
+  reason            String
+  adjustedById      String?        @db.Uuid
+  createdAt         DateTime       @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime       @updatedAt @db.Timestamptz(3)
+
+  tenant       Tenant       @relation(fields: [tenantId], references: [id])
+  subscription Subscription @relation(fields: [tenantId, subscriptionId], references: [tenantId, id])
+
+  @@index([tenantId, subscriptionId])
+  @@map("subscription_adjustments")
+}
+
+/// A pause on a subscription. endDate = last frozen day (null = open-ended until ended).
+/// The subscription's end date is pushed out by `extendedDays`, kept in step with the freeze.
+model MemberFreeze {
+  id             String       @id @default(uuid()) @db.Uuid
+  tenantId       String       @db.Uuid
+  subscriptionId String       @db.Uuid
+  startDate      DateTime     @db.Date
+  endDate        DateTime?    @db.Date
+  reason         String?
+  status         FreezeStatus @default(ACTIVE)
+  /// Days currently added to the subscription's end date for this freeze.
+  extendedDays   Int          @default(0)
+  approvedById   String?      @db.Uuid
+  createdAt      DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime     @updatedAt @db.Timestamptz(3)
+
+  tenant       Tenant       @relation(fields: [tenantId], references: [id])
+  subscription Subscription @relation(fields: [tenantId, subscriptionId], references: [tenantId, id])
+
+  @@index([tenantId, subscriptionId])
+  @@map("member_freezes")
+}
+
+/// Who pays for subscriptions other than the member: a company, a group's organiser, a parent…
+model BillingAccount {
+  id           String    @id @default(uuid()) @db.Uuid
+  tenantId     String    @db.Uuid
+  name         String    @db.VarChar(180)
+  payerType    PayerType
+  memberId     String?   @db.Uuid
+  groupId      String?   @db.Uuid
+  contactName  String?   @db.VarChar(180)
+  contactPhone String?
+  contactEmail String?   @db.VarChar(255)
+  address      String?
+  notes        String?
+  isActive     Boolean   @default(true)
+  createdAt    DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime  @updatedAt @db.Timestamptz(3)
+
+  tenant        Tenant         @relation(fields: [tenantId], references: [id])
+  member        Member?        @relation(fields: [tenantId, memberId], references: [tenantId, id])
+  group         MemberGroup?   @relation(fields: [tenantId, groupId], references: [tenantId, id])
+  subscriptions Subscription[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, groupId])
+  @@map("billing_accounts")
 }
 
 model Payment {
@@ -469,12 +634,13 @@ model Branch {
   createdAt DateTime     @default(now()) @db.Timestamptz(3)
   updatedAt DateTime     @updatedAt @db.Timestamptz(3)
 
-  tenant      Tenant                 @relation(fields: [tenantId], references: [id])
-  hours       BranchOperatingHours[]
-  closures    BranchClosure[]
-  staff       StaffMembership[]
-  invitations Invitation[]
-  members     Member[]
+  tenant        Tenant                 @relation(fields: [tenantId], references: [id])
+  hours         BranchOperatingHours[]
+  closures      BranchClosure[]
+  staff         StaffMembership[]
+  invitations   Invitation[]
+  members       Member[]
+  subscriptions Subscription[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, name])
@@ -595,8 +761,10 @@ model MemberGroup {
   createdAt    DateTime    @default(now()) @db.Timestamptz(3)
   updatedAt    DateTime    @updatedAt @db.Timestamptz(3)
 
-  tenant  Tenant        @relation(fields: [tenantId], references: [id])
-  members GroupMember[]
+  tenant          Tenant           @relation(fields: [tenantId], references: [id])
+  members         GroupMember[]
+  subscriptions   Subscription[]
+  billingAccounts BillingAccount[]
 
   @@unique([tenantId, id])
   @@index([tenantId, status])
