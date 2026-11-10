@@ -1,0 +1,24 @@
+import { INestApplication } from '@nestjs/common';
+import { NestFactory } from '@nestjs/core';
+import type { NestExpressApplication } from '@nestjs/platform-express';
+import cookieParser from 'cookie-parser';
+import helmet from 'helmet';
+import { AppModule } from './app.module';
+import { requestContext } from './common/request-context';
+
+export async function createApp(): Promise<INestApplication> {
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
+    logger: process.env.NODE_ENV === 'test' ? ['error'] : ['log', 'warn', 'error'],
+  });
+  app.set('trust proxy', 1);
+  app.use(helmet());
+  app.use(cookieParser());
+  // Every request runs inside its own context store (tenant, user, permissions).
+  app.use((req: { ip?: string }, _res: unknown, next: () => void) =>
+    requestContext.run({ ip: req.ip, permissions: new Set() }, next),
+  );
+  app.useBodyParser('json', { limit: '1mb' });
+  app.setGlobalPrefix('api');
+  app.enableShutdownHooks();
+  return app;
+}

@@ -1,0 +1,529 @@
+// Multi-tenant gym management — Phase 1 schema.
+// Every gym-owned model has `tenantId`; tenant isolation is enforced in
+// src/prisma/tenant-extension.ts, which injects it into every query.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  // url      = env("DATABASE_URL")
+}
+
+enum TenantStatus {
+  ACTIVE
+  SUSPENDED
+  DEACTIVATED
+}
+
+enum RenewalMode {
+  AFTER_CURRENT
+  IMMEDIATE
+}
+
+enum StaffRole {
+  OWNER
+  ADMIN
+  RECEPTIONIST
+  TRAINER
+}
+
+enum StaffStatus {
+  ACTIVE
+  DISABLED
+}
+
+enum UserStatus {
+  ACTIVE
+  PENDING
+  SUSPENDED
+}
+
+enum AuthTokenPurpose {
+  PASSWORD_RESET
+  EMAIL_VERIFY
+  PHONE_OTP
+}
+
+enum BranchStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum Gender {
+  FEMALE
+  MALE
+  OTHER
+}
+
+enum RegistrationSource {
+  MANUAL
+  IMPORT
+  PORTAL
+}
+
+enum PlanStatus {
+  ACTIVE
+  ARCHIVED
+}
+
+enum DurationUnit {
+  DAY
+  WEEK
+  MONTH
+  YEAR
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  SUSPENDED
+  CANCELLED
+}
+
+enum SubscriptionKind {
+  NEW
+  RENEWAL
+  PLAN_CHANGE
+}
+
+enum PaymentMethod {
+  CASH
+  MTN_MOMO
+  AIRTEL_MONEY
+  BANK_TRANSFER
+  CARD
+  OTHER
+}
+
+enum PaymentType {
+  PAYMENT
+  REFUND
+}
+
+enum PaymentStatus {
+  COMPLETED
+  REVERSED
+}
+
+model Tenant {
+  id               String       @id @default(uuid()) @db.Uuid
+  name             String
+  slug             String       @unique
+  address          String?
+  phone            String
+  email            String
+  logoPath         String?
+  coverImagePath   String?
+  currency         String       @default("RWF")
+  timezone         String       @default("Africa/Kigali")
+  status           TenantStatus @default(ACTIVE)
+  statusReason     String?
+  renewalMode      RenewalMode  @default(AFTER_CURRENT)
+  expiringSoonDays Int          @default(7)
+  memberSeq        Int          @default(0)
+  receiptSeq       Int          @default(0)
+  refundSeq        Int          @default(0)
+  invoiceSeq       Int          @default(0)
+
+  // Public profile (gym directory / mini-website). Hidden unless the gym opts in.
+  isListed           Boolean  @default(false)
+  tagline            String?
+  description        String?
+  city               String?
+  district           String?
+  sector             String?
+  countryCode        String?  @default("RW") @db.VarChar(2)
+  latitude           Decimal? @db.Decimal(10, 7)
+  longitude          Decimal? @db.Decimal(10, 7)
+  /// Legacy free-text hours; structured hours live in branch_operating_hours.
+  openingHours       String?
+  showPricesPublicly Boolean  @default(true)
+  createdAt          DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime @updatedAt @db.Timestamptz(3)
+
+  staff         StaffMembership[]
+  invitations   Invitation[]
+  members       Member[]
+  plans         MembershipPlan[]
+  subscriptions Subscription[]
+  payments      Payment[]
+  auditLogs     AuditLog[]
+  sessions      Session[]
+  branches      Branch[]
+  branchHours   BranchOperatingHours[]
+  closures      BranchClosure[]
+  staffProfiles StaffProfile[]
+
+  @@index([isListed, status])
+  @@map("tenants")
+}
+
+model User {
+  id              String     @id @default(uuid()) @db.Uuid
+  email           String     @unique
+  phone           String?
+  passwordHash    String
+  fullName        String
+  isPlatformAdmin Boolean    @default(false)
+  status          UserStatus @default(ACTIVE)
+  emailVerifiedAt DateTime?  @db.Timestamptz(3)
+  phoneVerifiedAt DateTime?  @db.Timestamptz(3)
+  lastLoginAt     DateTime?  @db.Timestamptz(3)
+  createdAt       DateTime   @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime   @updatedAt @db.Timestamptz(3)
+
+  memberships StaffMembership[]
+  sessions    Session[]
+  authTokens  AuthToken[]
+
+  @@index([phone])
+  @@map("users")
+}
+
+model StaffMembership {
+  id        String      @id @default(uuid()) @db.Uuid
+  tenantId  String      @db.Uuid
+  userId    String      @db.Uuid
+  /// Home branch (optional). Same-tenant check is done in the service.
+  branchId  String?     @db.Uuid
+  role      StaffRole
+  grants    String[]    @default([])
+  revokes   String[]    @default([])
+  status    StaffStatus @default(ACTIVE)
+  createdAt DateTime    @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime    @updatedAt @db.Timestamptz(3)
+
+  tenant  Tenant        @relation(fields: [tenantId], references: [id])
+  user    User          @relation(fields: [userId], references: [id])
+  branch  Branch?       @relation(fields: [branchId], references: [id])
+  profile StaffProfile?
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, userId])
+  @@index([userId])
+  @@map("staff_memberships")
+}
+
+model Invitation {
+  id          String    @id @default(uuid()) @db.Uuid
+  tenantId    String    @db.Uuid
+  email       String
+  role        StaffRole
+  branchId    String?   @db.Uuid
+  tokenHash   String    @unique
+  invitedById String    @db.Uuid
+  expiresAt   DateTime  @db.Timestamptz(3)
+  acceptedAt  DateTime? @db.Timestamptz(3)
+  revokedAt   DateTime? @db.Timestamptz(3)
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime  @default(now()) @updatedAt @db.Timestamptz(3)
+
+  tenant Tenant  @relation(fields: [tenantId], references: [id])
+  branch Branch? @relation(fields: [branchId], references: [id])
+
+  @@index([tenantId, email])
+  @@map("invitations")
+}
+
+model Session {
+  id         String    @id @default(uuid()) @db.Uuid
+  tokenHash  String    @unique
+  userId     String    @db.Uuid
+  tenantId   String?   @db.Uuid
+  expiresAt  DateTime  @db.Timestamptz(3)
+  revokedAt  DateTime? @db.Timestamptz(3)
+  lastUsedAt DateTime  @default(now()) @db.Timestamptz(3)
+  ip         String?
+  userAgent  String?
+  createdAt  DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt  DateTime  @default(now()) @updatedAt @db.Timestamptz(3)
+
+  user   User    @relation(fields: [userId], references: [id])
+  tenant Tenant? @relation(fields: [tenantId], references: [id])
+
+  @@index([userId])
+  @@map("sessions")
+}
+
+model Member {
+  id                    String             @id @default(uuid()) @db.Uuid
+  tenantId              String             @db.Uuid
+  memberNumber          String
+  fullName              String
+  phone                 String
+  email                 String?
+  gender                Gender?
+  dateOfBirth           DateTime?          @db.Date
+  address               String?
+  emergencyContactName  String?
+  emergencyContactPhone String?
+  photoPath             String?
+  registrationDate      DateTime           @db.Date
+  registrationSource    RegistrationSource @default(MANUAL)
+  notes                 String?
+  archivedAt            DateTime?          @db.Timestamptz(3)
+  archivedReason        String?
+  mergedIntoId          String?            @db.Uuid
+  createdById           String?            @db.Uuid
+  createdAt             DateTime           @default(now()) @db.Timestamptz(3)
+  updatedAt             DateTime           @updatedAt @db.Timestamptz(3)
+
+  tenant        Tenant         @relation(fields: [tenantId], references: [id])
+  subscriptions Subscription[]
+  payments      Payment[]
+
+  @@unique([tenantId, memberNumber])
+  @@index([tenantId, phone])
+  @@index([tenantId, fullName])
+  @@index([tenantId, registrationDate])
+  @@index([tenantId, archivedAt])
+  @@map("members")
+}
+
+model MembershipPlan {
+  id            String       @id @default(uuid()) @db.Uuid
+  tenantId      String       @db.Uuid
+  name          String
+  description   String?
+  price         Int
+  durationValue Int
+  durationUnit  DurationUnit
+  benefits      String[]     @default([])
+  restrictions  String?
+  status        PlanStatus   @default(ACTIVE)
+  createdAt     DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime     @updatedAt @db.Timestamptz(3)
+
+  tenant        Tenant         @relation(fields: [tenantId], references: [id])
+  subscriptions Subscription[]
+
+  @@index([tenantId, status])
+  @@map("membership_plans")
+}
+
+model Subscription {
+  id                     String             @id @default(uuid()) @db.Uuid
+  tenantId               String             @db.Uuid
+  memberId               String             @db.Uuid
+  planId                 String             @db.Uuid
+  planName               String
+  kind                   SubscriptionKind
+  status                 SubscriptionStatus @default(ACTIVE)
+  startDate              DateTime           @db.Date
+  endDate                DateTime           @db.Date
+  listPrice              Int
+  price                  Int
+  priceOverrideReason    String?
+  amountPaid             Int                @default(0)
+  previousSubscriptionId String?            @db.Uuid
+  suspendedAt            DateTime?          @db.Date
+  suspendedReason        String?
+  cancelledAt            DateTime?          @db.Timestamptz(3)
+  cancelReason           String?
+  createdById            String?            @db.Uuid
+  createdAt              DateTime           @default(now()) @db.Timestamptz(3)
+  updatedAt              DateTime           @updatedAt @db.Timestamptz(3)
+
+  tenant   Tenant         @relation(fields: [tenantId], references: [id])
+  member   Member         @relation(fields: [memberId], references: [id])
+  plan     MembershipPlan @relation(fields: [planId], references: [id])
+  payments Payment[]
+
+  @@index([tenantId, memberId])
+  @@index([tenantId, status, endDate])
+  @@index([tenantId, startDate])
+  @@map("subscriptions")
+}
+
+model Payment {
+  id             String        @id @default(uuid()) @db.Uuid
+  tenantId       String        @db.Uuid
+  memberId       String        @db.Uuid
+  subscriptionId String?       @db.Uuid
+  receiptNumber  String
+  type           PaymentType   @default(PAYMENT)
+  amount         Int
+  currency       String
+  method         PaymentMethod
+  methodOther    String?
+  reference      String?
+  paidAt         DateTime      @db.Timestamptz(3)
+  notes          String?
+  status         PaymentStatus @default(COMPLETED)
+  reversedAt     DateTime?     @db.Timestamptz(3)
+  reversedById   String?       @db.Uuid
+  reversalReason String?
+  refundOfId     String?       @db.Uuid
+  idempotencyKey String?
+  recordedById   String        @db.Uuid
+  createdAt      DateTime      @default(now()) @db.Timestamptz(3)
+
+  tenant       Tenant        @relation(fields: [tenantId], references: [id])
+  member       Member        @relation(fields: [memberId], references: [id])
+  subscription Subscription? @relation(fields: [subscriptionId], references: [id])
+
+  @@unique([tenantId, receiptNumber])
+  @@unique([tenantId, idempotencyKey])
+  @@index([tenantId, paidAt])
+  @@index([tenantId, memberId])
+  @@index([tenantId, subscriptionId])
+  @@map("payments")
+}
+
+model AuditLog {
+  id          String   @id @default(uuid()) @db.Uuid
+  tenantId    String?  @db.Uuid
+  actorUserId String?  @db.Uuid
+  actorName   String?
+  action      String
+  entityType  String
+  entityId    String?  @db.Uuid
+  summary     String
+  before      Json?
+  after       Json?
+  reason      String?
+  ip          String?
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+
+  tenant Tenant? @relation(fields: [tenantId], references: [id])
+
+  @@index([tenantId, createdAt])
+  @@index([tenantId, entityType, entityId])
+  @@map("audit_logs")
+}
+
+enum ContactTopic {
+  GENERAL
+  GYM_SIGNUP
+  SUPPORT
+  PARTNERSHIP
+}
+
+enum ContactStatus {
+  NEW
+  HANDLED
+}
+
+/// Messages sent from the public contact page; read by platform administrators.
+model ContactMessage {
+  id        String        @id @default(uuid()) @db.Uuid
+  name      String
+  email     String
+  phone     String?
+  gymName   String?
+  topic     ContactTopic  @default(GENERAL)
+  message   String
+  status    ContactStatus @default(NEW)
+  ip        String?
+  handledAt DateTime?     @db.Timestamptz(3)
+  createdAt DateTime      @default(now()) @db.Timestamptz(3)
+
+  @@index([status, createdAt])
+  @@map("contact_messages")
+}
+
+// ---------- Section 1: foundation ----------
+
+model Branch {
+  id        String       @id @default(uuid()) @db.Uuid
+  tenantId  String       @db.Uuid
+  name      String       @db.VarChar(160)
+  address   String?
+  phone     String?
+  district  String?
+  latitude  Decimal?     @db.Decimal(10, 7)
+  longitude Decimal?     @db.Decimal(10, 7)
+  status    BranchStatus @default(ACTIVE)
+  createdAt DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime     @updatedAt @db.Timestamptz(3)
+
+  tenant      Tenant                 @relation(fields: [tenantId], references: [id])
+  hours       BranchOperatingHours[]
+  closures    BranchClosure[]
+  staff       StaffMembership[]
+  invitations Invitation[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, name])
+  @@map("branches")
+}
+
+/// One row per weekday. dayOfWeek: 0=Sunday … 6=Saturday (matches JS getDay()).
+model BranchOperatingHours {
+  id        String    @id @default(uuid()) @db.Uuid
+  tenantId  String    @db.Uuid
+  branchId  String    @db.Uuid
+  dayOfWeek Int       @db.SmallInt
+  opensAt   DateTime? @db.Time(0)
+  closesAt  DateTime? @db.Time(0)
+  isClosed  Boolean   @default(false)
+  createdAt DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime  @updatedAt @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+  branch Branch @relation(fields: [tenantId, branchId], references: [tenantId, id], onDelete: Cascade)
+
+  @@unique([tenantId, branchId, dayOfWeek])
+  @@map("branch_operating_hours")
+}
+
+/// Holidays and one-off closures.
+model BranchClosure {
+  id        String   @id @default(uuid()) @db.Uuid
+  tenantId  String   @db.Uuid
+  branchId  String   @db.Uuid
+  name      String   @db.VarChar(160)
+  startsAt  DateTime @db.Timestamptz(3)
+  endsAt    DateTime @db.Timestamptz(3)
+  reason    String?
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+  branch Branch @relation(fields: [tenantId, branchId], references: [tenantId, id])
+
+  @@index([tenantId, branchId, startsAt])
+  @@map("branch_closures")
+}
+
+model StaffProfile {
+  id                    String    @id @default(uuid()) @db.Uuid
+  tenantId              String    @db.Uuid
+  staffMembershipId     String    @db.Uuid
+  jobTitle              String?   @db.VarChar(120)
+  employeeNumber        String?   @db.VarChar(60)
+  startDate             DateTime? @db.Date
+  endDate               DateTime? @db.Date
+  emergencyContactName  String?
+  emergencyContactPhone String?
+  notes                 String?
+  createdAt             DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt             DateTime  @updatedAt @db.Timestamptz(3)
+
+  tenant          Tenant          @relation(fields: [tenantId], references: [id])
+  staffMembership StaffMembership @relation(fields: [tenantId, staffMembershipId], references: [tenantId, id])
+
+  @@unique([tenantId, staffMembershipId])
+  @@map("staff_profiles")
+}
+
+/// Single-use tokens for password reset, email verification and (later) phone OTP. Only the hash is stored.
+model AuthToken {
+  id           String           @id @default(uuid()) @db.Uuid
+  userId       String?          @db.Uuid
+  email        String?
+  phone        String?
+  tokenHash    String           @unique
+  purpose      AuthTokenPurpose
+  expiresAt    DateTime         @db.Timestamptz(3)
+  consumedAt   DateTime?        @db.Timestamptz(3)
+  attemptCount Int              @default(0)
+  createdAt    DateTime         @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime         @updatedAt @db.Timestamptz(3)
+
+  user User? @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, purpose])
+  @@map("auth_tokens")
+}

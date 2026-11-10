@@ -1,0 +1,78 @@
+export const PERMISSIONS = [
+  'members.view',
+  'members.create',
+  'members.edit',
+  'members.archive',
+  'members.merge',
+  'members.export',
+  'plans.manage',
+  'subscriptions.manage',
+  'subscriptions.override_price',
+  'subscriptions.adjust',
+  'payments.view',
+  'payments.record',
+  'payments.reverse',
+  'staff.manage',
+  'settings.manage',
+  'reports.view',
+  'audit.view',
+] as const;
+
+export type Permission = (typeof PERMISSIONS)[number];
+
+export const STAFF_ROLES = ['OWNER', 'ADMIN', 'RECEPTIONIST', 'TRAINER'] as const;
+export type StaffRole = (typeof STAFF_ROLES)[number];
+
+/** Roles an owner/admin may assign through invitations or role changes. */
+export const ASSIGNABLE_ROLES = ['ADMIN', 'RECEPTIONIST', 'TRAINER'] as const;
+
+export const ROLE_DEFAULT_PERMISSIONS: Record<StaffRole, readonly Permission[]> = {
+  OWNER: PERMISSIONS,
+  ADMIN: PERMISSIONS,
+  RECEPTIONIST: [
+    'members.view',
+    'members.create',
+    'members.edit',
+    'subscriptions.manage',
+    'payments.view',
+    'payments.record',
+    'reports.view',
+  ],
+  TRAINER: ['members.view'],
+};
+
+export const PERMISSION_LABELS: Record<Permission, string> = {
+  'members.view': 'View members',
+  'members.create': 'Register members',
+  'members.edit': 'Edit member details',
+  'members.archive': 'Archive / restore members',
+  'members.merge': 'Merge duplicate members',
+  'members.export': 'Export member lists',
+  'plans.manage': 'Manage membership plans',
+  'subscriptions.manage': 'Activate & renew memberships',
+  'subscriptions.override_price': 'Give special prices',
+  'subscriptions.adjust': 'Adjust dates, suspend & cancel memberships',
+  'payments.view': 'View payments',
+  'payments.record': 'Record payments',
+  'payments.reverse': 'Reverse & refund payments',
+  'staff.manage': 'Manage staff & permissions',
+  'settings.manage': 'Change gym settings',
+  'reports.view': 'View dashboard figures & reports',
+  'audit.view': 'View audit log',
+};
+
+/**
+ * Effective permissions = role defaults + grants − revokes.
+ * Owners always have every permission (cannot be locked out of their own gym).
+ */
+export function effectivePermissions(
+  role: StaffRole,
+  grants: readonly string[] = [],
+  revokes: readonly string[] = [],
+): Permission[] {
+  if (role === 'OWNER') return [...PERMISSIONS];
+  const set = new Set<Permission>(ROLE_DEFAULT_PERMISSIONS[role]);
+  for (const g of grants) if ((PERMISSIONS as readonly string[]).includes(g)) set.add(g as Permission);
+  for (const r of revokes) set.delete(r as Permission);
+  return PERMISSIONS.filter((p) => set.has(p));
+}

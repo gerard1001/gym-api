@@ -1,0 +1,72 @@
+import { Module } from '@nestjs/common';
+import { APP_FILTER, APP_GUARD } from '@nestjs/core';
+import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { PrismaModule } from './prisma/prisma.module';
+import { AuditModule } from './audit/audit.module';
+import { FilesModule } from './files/files.module';
+import { AuthGuard } from './common/auth.guard';
+import { CsrfGuard } from './common/csrf.guard';
+import { AllExceptionsFilter } from './common/exception.filter';
+import { AuthController } from './auth/auth.controller';
+import { AuthService } from './auth/auth.service';
+import { SessionService } from './auth/session.service';
+import { AuthTokensService } from './auth/auth-tokens.service';
+import { BranchesController } from './branches/branches.controller';
+import { BranchesService } from './branches/branches.service';
+import { StaffController, InvitationsController } from './staff/staff.controller';
+import { StaffService } from './staff/staff.service';
+import { TenantController } from './tenant/tenant.controller';
+import { PlansController } from './plans/plans.controller';
+import { MembersController } from './members/members.controller';
+import { MembersService } from './members/members.service';
+import { SubscriptionsController } from './subscriptions/subscriptions.controller';
+import { SubscriptionsService } from './subscriptions/subscriptions.service';
+import { PaymentsController } from './payments/payments.controller';
+import { PaymentsService } from './payments/payments.service';
+import { DashboardController } from './dashboard/dashboard.controller';
+import { AdminController } from './admin/admin.controller';
+import { HealthController } from './health.controller';
+import { PublicController } from './public/public.controller';
+
+@Module({
+  imports: [
+    ThrottlerModule.forRoot({
+      throttlers: [{ name: 'default', ttl: 60_000, limit: Number(process.env.RATE_LIMIT_PER_MINUTE ?? 300) }],
+      skipIf: () => process.env.DISABLE_RATE_LIMIT === 'true',
+    }),
+    PrismaModule,
+    AuditModule,
+    FilesModule,
+  ],
+  controllers: [
+    HealthController,
+    PublicController,
+    AuthController,
+    InvitationsController,
+    StaffController,
+    TenantController,
+    BranchesController,
+    PlansController,
+    MembersController,
+    SubscriptionsController,
+    PaymentsController,
+    DashboardController,
+    AdminController,
+  ],
+  providers: [
+    AuthService,
+    SessionService,
+    AuthTokensService,
+    BranchesService,
+    StaffService,
+    MembersService,
+    SubscriptionsService,
+    PaymentsService,
+    // Order matters: rate limit → CSRF → authentication/authorization.
+    { provide: APP_GUARD, useClass: ThrottlerGuard },
+    { provide: APP_GUARD, useClass: CsrfGuard },
+    { provide: APP_GUARD, useClass: AuthGuard },
+    { provide: APP_FILTER, useClass: AllExceptionsFilter },
+  ],
+})
+export class AppModule {}

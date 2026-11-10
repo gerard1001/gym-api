@@ -1,0 +1,67 @@
+import { Injectable } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import { PrismaService, type ScopedTx } from '../prisma/prisma.service';
+import { ctx } from '../common/request-context';
+
+export interface AuditEntry {
+  action: string;
+  entityType: string;
+  entityId?: string | null;
+  summary: string;
+  before?: unknown;
+  after?: unknown;
+  reason?: string | null;
+  /** Override the tenant (platform admin actions on a gym). Defaults to the current gym. */
+  tenantId?: string | null;
+}
+
+@Injectable()
+export class AuditService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  /** Write an audit record — pass the transaction so the record commits with the change. */
+  async log(entry: AuditEntry, tx?: ScopedTx | Prisma.TransactionClient) {
+    const c = ctx();
+    const client = (tx ?? this.prisma.system) as Prisma.TransactionClient;
+    await client.auditLog.create({
+      data: {
+        tenantId: entry.tenantId !== undefined ? entry.tenantId : (c.tenant?.id ?? null),
+        actorUserId: c.userId ?? null,
+        actorName: c.userName ?? null,
+        action: entry.action,
+        entityType: entry.entityType,
+        entityId: entry.entityId ?? null,
+        summary: entry.summary,
+        before: toJson(entry.before),
+        after: toJson(entry.after),
+        reason: entry.reason ?? null,
+        ip: c.ip ?? null,
+      },
+    });
+  }
+}
+
+function toJson(v: unknown): Prisma.InputJsonValue | typeof Prisma.JsonNull {
+  if (v === undefined || v === null) return Prisma.JsonNull;
+  return JSON.parse(JSON.stringify(v)) as Prisma.InputJsonValue;
+}
+
+/** Only the fields that changed, for compact before/after audit records. */
+export function diff<T extends Record<string, any>>(before: T, after: Partial<T>) {
+  const b: Record<string, unknown> = {};
+  const a: Record<string, unknown> = {};
+  for (const key of Object.keys(after)) {
+    const x = normalize(before[key]);
+    const y = normalize(after[key]);
+    if (JSON.stringify(x) !== JSON.stringify(y)) {
+      b[key] = x;
+      a[key] = y;
+    }
+  }
+  return { before: b, after: a, changed: Object.keys(a) };
+}
+
+function normalize(v: unknown) {
+  if (v instanceof Date) return v.toISOString();
+  return v ?? null;
+}
