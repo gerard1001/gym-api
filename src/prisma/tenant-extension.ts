@@ -23,6 +23,10 @@ export const TENANT_MODELS = new Set<string>([
   'BranchOperatingHours',
   'BranchClosure',
   'StaffProfile',
+  'MemberNote',
+  'MemberGroup',
+  'GroupMember',
+  'MemberUserLink',
 ]);
 
 export const tenantIsolation = Prisma.defineExtension({

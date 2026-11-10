@@ -15,6 +15,7 @@ import { AuditService, diff } from '../audit/audit.service';
 import { AppError, notFound } from '../common/errors';
 import { currentTenant } from '../common/request-context';
 import { decimalToNumber, fromDbTime, toDbTime } from '../common/db-values';
+import { toZonedIso } from '../common/tz';
 
 type BranchInput = z.infer<typeof branchSchema>;
 type BranchUpdate = z.infer<typeof updateBranchSchema>;
@@ -51,8 +52,19 @@ export class BranchesService {
     });
   }
 
+  /** Closure times are returned in the gym's timezone (with offset), e.g. "2026-12-25T00:00:00+02:00". */
   presentClosure(c: BranchClosure) {
-    return { id: c.id, branchId: c.branchId, name: c.name, startsAt: c.startsAt, endsAt: c.endsAt, reason: c.reason, createdAt: c.createdAt };
+    const { timezone } = currentTenant();
+    return {
+      id: c.id,
+      branchId: c.branchId,
+      name: c.name,
+      startsAt: toZonedIso(c.startsAt, timezone),
+      endsAt: toZonedIso(c.endsAt, timezone),
+      timezone,
+      reason: c.reason,
+      createdAt: c.createdAt,
+    };
   }
 
   // ---------- Branches ----------

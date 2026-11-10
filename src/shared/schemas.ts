@@ -5,6 +5,8 @@ import {
   COMMON_TIMEZONES,
   DURATION_UNITS,
   GENDERS,
+  GROUP_STATUSES,
+  GROUP_TYPES,
   PAYMENT_METHODS,
   RENEWAL_MODES,
   SUPPORTED_CURRENCIES,
@@ -180,6 +182,8 @@ const memberFields = {
   emergencyContactPhone: optionalPhone,
   registrationDate: optionalDate,
   notes: optionalText(2000),
+  /** Home branch. Omit on create to use the creator's branch (or the gym's only branch). */
+  branchId: z.string().uuid().nullable().optional(),
 };
 
 export const createMemberSchema = z.object({
@@ -198,6 +202,9 @@ export const memberListQuerySchema = z.object({
   planId: z.string().uuid().optional(),
   registeredFrom: calendarDate.optional(),
   registeredTo: calendarDate.optional(),
+  branchId: z.string().uuid().optional(),
+  /** Members currently in this group. */
+  groupId: z.string().uuid().optional(),
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(25),
 });
@@ -400,3 +407,49 @@ export const staffProfileSchema = z.object({
   emergencyContactPhone: optionalPhone,
   notes: optionalText(2000),
 }).refine((p) => !p.startDate || !p.endDate || p.endDate >= p.startDate, { path: ['endDate'], message: 'End date cannot be before start date' });
+
+// ---------- Member notes ----------
+export const memberNoteSchema = z.object({
+  note: trimmed(5000).min(1, 'Write a note'),
+  /** Private notes are visible to their author and to staff who can manage notes. */
+  isPrivate: z.boolean().default(true),
+});
+export const updateMemberNoteSchema = z
+  .object({ note: trimmed(5000).min(1, 'Write a note'), isPrivate: z.boolean() })
+  .partial();
+export const memberNotesQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(20),
+});
+
+// ---------- Member groups ----------
+export const groupSchema = z.object({
+  name: trimmed(160).min(2, 'Group name is required'),
+  groupType: z.enum(GROUP_TYPES).default('OTHER'),
+  description: optionalText(1000),
+  contactName: optionalText(180),
+  contactPhone: optionalPhone,
+});
+export const updateGroupSchema = groupSchema.partial().extend({ status: z.enum(GROUP_STATUSES).optional() });
+
+export const groupListQuerySchema = z.object({
+  q: z.string().trim().max(100).optional(),
+  status: z.enum([...GROUP_STATUSES, 'all']).default('ACTIVE'),
+  groupType: z.enum(GROUP_TYPES).optional(),
+});
+
+export const groupDetailQuerySchema = z.object({
+  /** Also list people who have left the group. */
+  includeFormer: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((v) => v === 'true'),
+});
+
+export const addGroupMembersSchema = z.object({
+  memberIds: z
+    .array(z.string().uuid())
+    .min(1, 'Choose at least one member')
+    .max(200)
+    .transform((ids) => [...new Set(ids)]),
+});
