@@ -19,6 +19,10 @@ import { TenantController } from './tenant/tenant.controller';
 import { PlansController } from './plans/plans.controller';
 import { MembersController } from './members/members.controller';
 import { MembersService } from './members/members.service';
+import { MemberNotesController } from './members/member-notes.controller';
+import { MemberNotesService } from './members/member-notes.service';
+import { GroupsController } from './groups/groups.controller';
+import { GroupsService } from './groups/groups.service';
 import { SubscriptionsController } from './subscriptions/subscriptions.controller';
 import { SubscriptionsService } from './subscriptions/subscriptions.service';
 import { PaymentsController } from './payments/payments.controller';
@@ -48,6 +52,8 @@ import { PublicController } from './public/public.controller';
     BranchesController,
     PlansController,
     MembersController,
+    MemberNotesController,
+    GroupsController,
     SubscriptionsController,
     PaymentsController,
     DashboardController,
@@ -60,6 +66,8 @@ import { PublicController } from './public/public.controller';
     BranchesService,
     StaffService,
     MembersService,
+    MemberNotesService,
+    GroupsService,
     SubscriptionsService,
     PaymentsService,
     // Order matters: rate limit → CSRF → authentication/authorization.

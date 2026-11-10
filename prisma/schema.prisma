@@ -51,6 +51,24 @@ enum BranchStatus {
   INACTIVE
 }
 
+enum GroupType {
+  FAMILY
+  COMPANY
+  SCHOOL
+  CLUB
+  OTHER
+}
+
+enum GroupStatus {
+  ACTIVE
+  ARCHIVED
+}
+
+enum MemberLinkStatus {
+  ACTIVE
+  REVOKED
+}
+
 enum Gender {
   FEMALE
   MALE
@@ -154,6 +172,10 @@ model Tenant {
   branchHours   BranchOperatingHours[]
   closures      BranchClosure[]
   staffProfiles StaffProfile[]
+  memberNotes   MemberNote[]
+  memberGroups  MemberGroup[]
+  groupMembers  GroupMember[]
+  memberLinks   MemberUserLink[]
 
   @@index([isListed, status])
   @@map("tenants")
@@ -176,6 +198,7 @@ model User {
   memberships StaffMembership[]
   sessions    Session[]
   authTokens  AuthToken[]
+  memberLinks MemberUserLink[]
 
   @@index([phone])
   @@map("users")
@@ -249,6 +272,8 @@ model Session {
 model Member {
   id                    String             @id @default(uuid()) @db.Uuid
   tenantId              String             @db.Uuid
+  /// Home branch (optional). Same-tenant check is done in the service.
+  branchId              String?            @db.Uuid
   memberNumber          String
   fullName              String
   phone                 String
@@ -269,11 +294,17 @@ model Member {
   createdAt             DateTime           @default(now()) @db.Timestamptz(3)
   updatedAt             DateTime           @updatedAt @db.Timestamptz(3)
 
-  tenant        Tenant         @relation(fields: [tenantId], references: [id])
+  tenant        Tenant           @relation(fields: [tenantId], references: [id])
+  branch        Branch?          @relation(fields: [branchId], references: [id])
   subscriptions Subscription[]
   payments      Payment[]
+  memberNotes   MemberNote[]
+  groups        GroupMember[]
+  userLinks     MemberUserLink[]
 
+  @@unique([tenantId, id])
   @@unique([tenantId, memberNumber])
+  @@index([tenantId, branchId])
   @@index([tenantId, phone])
   @@index([tenantId, fullName])
   @@index([tenantId, registrationDate])
@@ -443,6 +474,7 @@ model Branch {
   closures    BranchClosure[]
   staff       StaffMembership[]
   invitations Invitation[]
+  members     Member[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, name])
@@ -526,4 +558,87 @@ model AuthToken {
 
   @@index([userId, purpose])
   @@map("auth_tokens")
+}
+
+// ---------- Section 2: members ----------
+
+/// Timeline notes on a member. Private notes are visible to their author and to staff with
+/// `members.notes_manage`; shared notes to everyone who can view the member.
+model MemberNote {
+  id           String   @id @default(uuid()) @db.Uuid
+  tenantId     String   @db.Uuid
+  memberId     String   @db.Uuid
+  authorUserId String?  @db.Uuid
+  note         String
+  isPrivate    Boolean  @default(true)
+  createdAt    DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime @updatedAt @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+  member Member @relation(fields: [tenantId, memberId], references: [tenantId, id])
+
+  @@index([tenantId, memberId, createdAt])
+  @@map("member_notes")
+}
+
+/// Families, companies, schools, clubs… Group discounts arrive with Section 4 (defaultDiscountId).
+model MemberGroup {
+  id           String      @id @default(uuid()) @db.Uuid
+  tenantId     String      @db.Uuid
+  name         String      @db.VarChar(160)
+  groupType    GroupType   @default(OTHER)
+  description  String?
+  contactName  String?     @db.VarChar(180)
+  contactPhone String?
+  status       GroupStatus @default(ACTIVE)
+  createdById  String?     @db.Uuid
+  createdAt    DateTime    @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime    @updatedAt @db.Timestamptz(3)
+
+  tenant  Tenant        @relation(fields: [tenantId], references: [id])
+  members GroupMember[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, status])
+  @@map("member_groups")
+}
+
+/// One row per member per group. Leaving sets leftAt; re-joining clears it on the same row.
+model GroupMember {
+  id        String    @id @default(uuid()) @db.Uuid
+  tenantId  String    @db.Uuid
+  groupId   String    @db.Uuid
+  memberId  String    @db.Uuid
+  joinedAt  DateTime  @default(now()) @db.Timestamptz(3)
+  leftAt    DateTime? @db.Timestamptz(3)
+  createdAt DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime  @updatedAt @db.Timestamptz(3)
+
+  tenant Tenant      @relation(fields: [tenantId], references: [id])
+  group  MemberGroup @relation(fields: [tenantId, groupId], references: [tenantId, id])
+  member Member      @relation(fields: [tenantId, memberId], references: [tenantId, id])
+
+  @@unique([tenantId, groupId, memberId])
+  @@index([tenantId, memberId])
+  @@map("group_members")
+}
+
+/// Links a gym's member record to a platform user account (member portal, later milestone).
+model MemberUserLink {
+  id        String           @id @default(uuid()) @db.Uuid
+  tenantId  String           @db.Uuid
+  memberId  String           @db.Uuid
+  userId    String           @db.Uuid
+  status    MemberLinkStatus @default(ACTIVE)
+  linkedAt  DateTime         @default(now()) @db.Timestamptz(3)
+  createdAt DateTime         @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime         @updatedAt @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+  member Member @relation(fields: [tenantId, memberId], references: [tenantId, id])
+  user   User   @relation(fields: [userId], references: [id])
+
+  @@unique([tenantId, memberId, userId])
+  @@index([userId])
+  @@map("member_user_links")
 }

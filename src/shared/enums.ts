@@ -50,3 +50,9 @@ export type UserStatus = (typeof USER_STATUSES)[number];
 
 /** 0=Sunday … 6=Saturday, matching JS Date#getDay(). */
 export const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as const;
+
+export const GROUP_TYPES = ['FAMILY', 'COMPANY', 'SCHOOL', 'CLUB', 'OTHER'] as const;
+export type GroupType = (typeof GROUP_TYPES)[number];
+
+export const GROUP_STATUSES = ['ACTIVE', 'ARCHIVED'] as const;
+export type GroupStatus = (typeof GROUP_STATUSES)[number];

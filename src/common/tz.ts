@@ -25,3 +25,20 @@ export function zonedDayStart(date: CalendarDate, timeZone: string): Date {
   result = guess - tzOffset(result, timeZone);
   return new Date(result);
 }
+
+/**
+ * Formats an instant as ISO 8601 in the given timezone, with its offset:
+ * 2026-12-24T22:00:00Z in Africa/Kigali → "2026-12-25T00:00:00+02:00".
+ * Same moment as the UTC form (any ISO parser reads it correctly), but shows the gym's local
+ * wall-clock time — used for things people think of locally, like branch closures.
+ */
+export function toZonedIso(instant: Date, timeZone: string): string {
+  const ms = instant.getTime();
+  const offsetMin = Math.round(tzOffset(ms, timeZone) / 60_000);
+  const local = new Date(ms + offsetMin * 60_000).toISOString().slice(0, 19);
+  const sign = offsetMin < 0 ? '-' : '+';
+  const abs = Math.abs(offsetMin);
+  const hh = String(Math.floor(abs / 60)).padStart(2, '0');
+  const mm = String(abs % 60).padStart(2, '0');
+  return `${local}${sign}${hh}:${mm}`;
+}

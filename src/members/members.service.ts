@@ -9,10 +9,11 @@ import {
   type MemberListQuery,
   type updateMemberSchema,
 } from '../shared';
-import { PrismaService } from '../prisma/prisma.service';
+import { PrismaService, type ScopedTx } from '../prisma/prisma.service';
 import { AuditService, diff } from '../audit/audit.service';
 import { AppError, notFound } from '../common/errors';
-import { ctx, currentTenant, gymToday } from '../common/request-context';
+import { ctx, currentTenant, gymToday, hasPermission } from '../common/request-context';
+import { BranchesService } from '../branches/branches.service';
 import { fromDbDate, toDbDate } from '../common/db-dates';
 import { StorageService } from '../files/storage.service';
 import { memberBalances, membersOwing, membershipStatusWhere, presentSubscription, summarize } from './membership.util';
@@ -20,6 +21,7 @@ import { memberBalances, membersOwing, membershipStatusWhere, presentSubscriptio
 type CreateInput = z.infer<typeof createMemberSchema>;
 type UpdateInput = z.infer<typeof updateMemberSchema>;
 
+const NIL_UUID = '00000000-0000-0000-0000-000000000000';
 const SUBS_FOR_SUMMARY = { orderBy: { endDate: 'desc' as const }, take: 12 };
 
 @Injectable()
@@ -28,6 +30,7 @@ export class MembersService {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly storage: StorageService,
+    private readonly branches: BranchesService,
   ) {}
 
   // ---------- Queries ----------
@@ -58,7 +61,7 @@ export class MembersService {
     const [rows, total] = await Promise.all([
       this.prisma.db.member.findMany({
         where,
-        include: { subscriptions: SUBS_FOR_SUMMARY },
+        include: { subscriptions: SUBS_FOR_SUMMARY, branch: { select: { id: true, name: true } } },
         orderBy: query.q ? [{ fullName: 'asc' }] : [{ createdAt: 'desc' }],
         skip: (query.page - 1) * query.pageSize,
         take: query.pageSize,
@@ -93,11 +96,13 @@ export class MembersService {
     }
     if (query.registeredFrom) and.push({ registrationDate: { gte: toDbDate(query.registeredFrom) } });
     if (query.registeredTo) and.push({ registrationDate: { lte: toDbDate(query.registeredTo) } });
+    if (query.branchId) and.push({ branchId: query.branchId });
+    if (query.groupId) and.push({ groups: { some: { groupId: query.groupId, leftAt: null } } });
     return { AND: and };
   }
 
   private presentListItem(
-    m: Member & { subscriptions: Parameters<typeof summarize>[0] },
+    m: Member & { subscriptions: Parameters<typeof summarize>[0]; branch?: { id: string; name: string } | null },
     today: string,
     expiringSoonDays: number,
     balance: number,
@@ -110,6 +115,7 @@ export class MembersService {
       email: m.email,
       photoUrl: m.photoPath ? `/api/files/${m.photoPath}` : null,
       registrationDate: fromDbDate(m.registrationDate),
+      branch: m.branch ?? null,
       archivedAt: m.archivedAt,
       membership: summarize(m.subscriptions, today, expiringSoonDays),
       balance,
@@ -138,9 +144,16 @@ export class MembersService {
       include: {
         subscriptions: { orderBy: [{ startDate: 'desc' }, { createdAt: 'desc' }] },
         payments: { orderBy: { paidAt: 'desc' }, take: 100 },
+        branch: { select: { id: true, name: true } },
+        groups: {
+          where: { leftAt: null },
+          include: { group: { select: { id: true, name: true, groupType: true, status: true } } },
+          orderBy: { joinedAt: 'asc' },
+        },
       },
     });
     if (!m) throw notFound('Member');
+    const notesCount = await this.prisma.db.memberNote.count({ where: { memberId: m.id, ...visibleNotesWhere() } });
     const balance = (await memberBalances(this.prisma.db, tenant.id, [m.id])).get(m.id) ?? 0;
     const staffIds = [...new Set(m.payments.map((p) => p.recordedById))];
     const staff = await this.prisma.system.user.findMany({ where: { id: { in: staffIds } }, select: { id: true, fullName: true } });
@@ -163,6 +176,9 @@ export class MembersService {
       photoUrl: m.photoPath ? `/api/files/${m.photoPath}` : null,
       registrationDate: fromDbDate(m.registrationDate),
       registrationSource: m.registrationSource,
+      branch: m.branch,
+      groups: m.groups.map((g) => ({ ...g.group, joinedAt: g.joinedAt })),
+      notesCount,
       notes: m.notes,
       archivedAt: m.archivedAt,
       archivedReason: m.archivedReason,
@@ -214,6 +230,8 @@ export class MembersService {
       });
     }
     const tenant = currentTenant();
+    const branchId = data.branchId !== undefined ? data.branchId : await this.defaultBranchId();
+    if (branchId) await this.branches.assertBranch(branchId);
     return this.prisma.db.$transaction(async (tx) => {
       const { memberSeq } = await tx.tenant.update({
         where: { id: tenant.id },
@@ -225,6 +243,7 @@ export class MembersService {
           tenantId: tenant.id,
           memberNumber: `M${String(memberSeq).padStart(5, '0')}`,
           ...data,
+          branchId,
           dateOfBirth: data.dateOfBirth ? toDbDate(data.dateOfBirth) : null,
           registrationDate: toDbDate(data.registrationDate ?? gymToday()),
           registrationSource: 'MANUAL',
@@ -252,6 +271,7 @@ export class MembersService {
     const data: Prisma.MemberUncheckedUpdateInput = { ...plain };
     if (dateOfBirth !== undefined) data.dateOfBirth = dateOfBirth ? toDbDate(dateOfBirth) : null;
     if (registrationDate) data.registrationDate = toDbDate(registrationDate);
+    if (rest.branchId && rest.branchId !== member.branchId) await this.branches.assertBranch(rest.branchId);
     if (rest.phone && rest.phone !== member.phone) {
       const duplicates = await this.findDuplicates(rest.phone, id);
       if (duplicates.length && !confirmDuplicate) {
@@ -310,11 +330,15 @@ export class MembersService {
     const fillable = ['email', 'gender', 'dateOfBirth', 'address', 'emergencyContactName', 'emergencyContactPhone', 'photoPath', 'notes'] as const;
     const fill: Record<string, unknown> = {};
     for (const f of fillable) if (keep[f] == null && dup[f] != null) fill[f] = dup[f];
+    if (!keep.branchId && dup.branchId) fill.branchId = dup.branchId;
     if (dup.registrationDate < keep.registrationDate) fill.registrationDate = dup.registrationDate;
 
     await this.prisma.db.$transaction(async (tx) => {
       const subs = await tx.subscription.updateMany({ where: { memberId: dup.id }, data: { memberId: keep.id } });
       const pays = await tx.payment.updateMany({ where: { memberId: dup.id }, data: { memberId: keep.id } });
+      const notes = await tx.memberNote.updateMany({ where: { memberId: dup.id }, data: { memberId: keep.id } });
+      const groups = await this.mergeGroupMemberships(tx, dup.id, keep.id);
+      await this.mergeUserLinks(tx, dup.id, keep.id);
       if (Object.keys(fill).length) await tx.member.update({ where: { id: keep.id }, data: fill });
       await tx.member.update({
         where: { id: dup.id },
@@ -325,7 +349,7 @@ export class MembersService {
           action: 'member.merged',
           entityType: 'Member',
           entityId: keep.id,
-          summary: `Merged ${dup.fullName} (${dup.memberNumber}) into ${keep.fullName} (${keep.memberNumber}) — ${subs.count} memberships, ${pays.count} payments moved`,
+          summary: `Merged ${dup.fullName} (${dup.memberNumber}) into ${keep.fullName} (${keep.memberNumber}) — ${subs.count} memberships, ${pays.count} payments, ${notes.count} notes, ${groups} group memberships moved`,
           before: { duplicateId: dup.id },
           after: { filledFields: Object.keys(fill) },
           reason,
@@ -334,6 +358,51 @@ export class MembersService {
       );
     });
     return { id: keep.id };
+  }
+
+  /** Group rows of the duplicate move to the kept member; where both were in a group, keep one row. */
+  private async mergeGroupMemberships(tx: ScopedTx, dupId: string, keepId: string): Promise<number> {
+    const [dupRows, keepRows] = await Promise.all([
+      tx.groupMember.findMany({ where: { memberId: dupId } }),
+      tx.groupMember.findMany({ where: { memberId: keepId } }),
+    ]);
+    const keepByGroup = new Map(keepRows.map((r) => [r.groupId, r]));
+    for (const d of dupRows) {
+      const k = keepByGroup.get(d.groupId);
+      if (!k) {
+        await tx.groupMember.update({ where: { id: d.id }, data: { memberId: keepId } });
+        continue;
+      }
+      // Same group on both records: earliest join, and still a member if either one still was.
+      const leftAt = !k.leftAt || !d.leftAt ? null : k.leftAt > d.leftAt ? k.leftAt : d.leftAt;
+      const joinedAt = d.joinedAt < k.joinedAt ? d.joinedAt : k.joinedAt;
+      await tx.groupMember.update({ where: { id: k.id }, data: { joinedAt, leftAt } });
+      await tx.groupMember.delete({ where: { id: d.id } });
+    }
+    return dupRows.length;
+  }
+
+  private async mergeUserLinks(tx: ScopedTx, dupId: string, keepId: string) {
+    const [dupLinks, keepLinks] = await Promise.all([
+      tx.memberUserLink.findMany({ where: { memberId: dupId } }),
+      tx.memberUserLink.findMany({ where: { memberId: keepId }, select: { userId: true } }),
+    ]);
+    const linked = new Set(keepLinks.map((l) => l.userId));
+    for (const l of dupLinks) {
+      if (linked.has(l.userId)) await tx.memberUserLink.delete({ where: { id: l.id } });
+      else await tx.memberUserLink.update({ where: { id: l.id }, data: { memberId: keepId } });
+    }
+  }
+
+  /** Creator's home branch if active, else the gym's only active branch, else none. */
+  private async defaultBranchId(): Promise<string | null> {
+    const staffId = ctx().staffMembershipId;
+    if (staffId) {
+      const staff = await this.prisma.db.staffMembership.findUnique({ where: { id: staffId }, include: { branch: true } });
+      if (staff?.branch?.status === 'ACTIVE') return staff.branch.id;
+    }
+    const active = await this.prisma.db.branch.findMany({ where: { status: 'ACTIVE' }, select: { id: true }, take: 2 });
+    return active.length === 1 ? active[0].id : null;
   }
 
   async setPhoto(id: string, file: Express.Multer.File) {
@@ -354,7 +423,7 @@ export class MembersService {
     const where = await this.buildWhere(query, today);
     const rows = await this.prisma.db.member.findMany({
       where,
-      include: { subscriptions: SUBS_FOR_SUMMARY },
+      include: { subscriptions: SUBS_FOR_SUMMARY, branch: { select: { name: true } } },
       orderBy: { memberNumber: 'asc' },
       take: 20_000,
     });
@@ -362,14 +431,14 @@ export class MembersService {
     const header = [
       'Member ID', 'Full name', 'Phone', 'Email', 'Gender', 'Date of birth', 'Address',
       'Emergency contact', 'Emergency phone', 'Registration date', 'Membership status',
-      'Current plan', 'Valid until', `Balance (${tenant.currency})`, 'Archived',
+      'Current plan', 'Valid until', `Balance (${tenant.currency})`, 'Branch', 'Archived',
     ];
     const lines = rows.map((m) => {
       const s = summarize(m.subscriptions, today, tenant.expiringSoonDays);
       return [
         m.memberNumber, m.fullName, formatPhone(m.phone), m.email, m.gender, fromDbDate(m.dateOfBirth), m.address,
         m.emergencyContactName, formatPhone(m.emergencyContactPhone), fromDbDate(m.registrationDate),
-        MEMBERSHIP_STATUS_LABELS[s.status], s.currentPlan, s.validUntil, balances.get(m.id) ?? 0, m.archivedAt ? 'Yes' : 'No',
+        MEMBERSHIP_STATUS_LABELS[s.status], s.currentPlan, s.validUntil, balances.get(m.id) ?? 0, m.branch?.name ?? '', m.archivedAt ? 'Yes' : 'No',
       ];
     });
     await this.audit.log({
@@ -379,6 +448,12 @@ export class MembersService {
     });
     return toCsv([header, ...lines]);
   }
+}
+
+/** Notes the current staff member may see: shared ones, their own, or all with members.notes_manage. */
+export function visibleNotesWhere(): Prisma.MemberNoteWhereInput {
+  if (hasPermission('members.notes_manage')) return {};
+  return { OR: [{ isPrivate: false }, { authorUserId: ctx().userId ?? NIL_UUID }] };
 }
 
 function toCsv(rows: unknown[][]): string {
