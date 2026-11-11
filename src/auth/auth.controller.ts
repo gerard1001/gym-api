@@ -35,9 +35,10 @@ import { SessionService } from "./session.service";
 const STRICT = { default: { limit: 10, ttl: 60_000 } };
 
 /**
- * Sign-in endpoints set an httpOnly session cookie (web) AND return the same token in the body
- * (`token`, `tokenType: "Bearer"`, `expiresAt`). API clients send it as
- * `Authorization: Bearer <token>`; the global AuthGuard accepts either.
+ * Sign-in endpoints set an httpOnly session cookie (web). Non-browser clients that send
+ * `X-Client: mobile` or `X-Client: api` also get the token in the body (`token`,
+ * `tokenType: "Bearer"`) and send it as `Authorization: Bearer <token>`; the global AuthGuard
+ * accepts either. `expiresAt` and `sessionId` are always returned.
  */
 @Controller("auth")
 export class AuthController {

@@ -1,7 +1,7 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import type { Prisma, Promotion } from '@prisma/client';
 import type { z } from 'zod';
-import type { promotionListQuerySchema, promotionSchema, updatePromotionSchema, validatePromotionCodeSchema } from '../shared';
+import type { PromotionState, promotionListQuerySchema, promotionSchema, updatePromotionSchema, validatePromotionCodeSchema } from '../shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService, diff } from '../audit/audit.service';
 import { AppError, notFound } from '../common/errors';
@@ -16,7 +16,7 @@ type UpdateInput = z.infer<typeof updatePromotionSchema>;
 const WITH_DISCOUNT = { discount: { include: DISCOUNT_TARGETS } } as const;
 
 /** DRAFT / PAUSED as set; otherwise SCHEDULED, EXPIRED or USED_UP from dates and usage, else ACTIVE. */
-export function promotionState(p: Pick<Promotion, 'status' | 'validFrom' | 'validUntil' | 'usageLimit' | 'usageCount'>, today: string) {
+export function promotionState(p: Pick<Promotion, 'status' | 'validFrom' | 'validUntil' | 'usageLimit' | 'usageCount'>, today: string): PromotionState {
   if (p.status !== 'ACTIVE') return p.status === 'EXPIRED' ? 'EXPIRED' : p.status;
   const from = fromDbDate(p.validFrom);
   const until = fromDbDate(p.validUntil);

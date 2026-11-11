@@ -50,6 +50,7 @@ export type UserStatus = (typeof USER_STATUSES)[number];
 
 /** 0=Sunday … 6=Saturday, matching JS Date#getDay(). */
 export const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as const;
+export type Weekday = (typeof WEEKDAYS)[number];
 
 export const GROUP_TYPES = ['FAMILY', 'COMPANY', 'SCHOOL', 'CLUB', 'OTHER'] as const;
 export type GroupType = (typeof GROUP_TYPES)[number];
@@ -86,8 +87,80 @@ export type DiscountStatus = (typeof DISCOUNT_STATUSES)[number];
 
 /** Statuses staff set; SCHEDULED / EXPIRED / USED_UP are derived from dates and usage. */
 export const PROMOTION_STATUSES = ['DRAFT', 'ACTIVE', 'PAUSED'] as const;
+/** Discount as shown: SCHEDULED / EXPIRED / USED_UP are derived from dates and usage. */
+export const DISCOUNT_STATES = ['ACTIVE', 'INACTIVE', 'ARCHIVED', 'SCHEDULED', 'EXPIRED', 'USED_UP'] as const;
+export type DiscountState = (typeof DISCOUNT_STATES)[number];
+
+/** Stored promotion status: what staff set, plus EXPIRED. */
+export type PromotionStatus = (typeof PROMOTION_STATUSES)[number] | 'EXPIRED';
+
 export const PROMOTION_STATES = ['DRAFT', 'PAUSED', 'SCHEDULED', 'ACTIVE', 'EXPIRED', 'USED_UP'] as const;
 export type PromotionState = (typeof PROMOTION_STATES)[number];
 
 export const PROMOTION_AUDIENCES = ['ALL', 'NEW_MEMBERS', 'RETURNING'] as const;
 export type PromotionAudience = (typeof PROMOTION_AUDIENCES)[number];
+
+export const REGISTRATION_SOURCES = ['MANUAL', 'IMPORT', 'PORTAL'] as const;
+export type RegistrationSource = (typeof REGISTRATION_SOURCES)[number];
+
+export const SUBSCRIPTION_STATUSES = ['ACTIVE', 'SUSPENDED', 'CANCELLED'] as const;
+export type SubscriptionStatus = (typeof SUBSCRIPTION_STATUSES)[number];
+/** Subscription status as shown: adds date-derived UPCOMING / EXPIRED, and FROZEN (suspended or in a freeze). */
+export const SUBSCRIPTION_STATES = ['ACTIVE', 'UPCOMING', 'EXPIRED', 'FROZEN', 'CANCELLED'] as const;
+export type SubscriptionState = (typeof SUBSCRIPTION_STATES)[number];
+
+export const SUBSCRIPTION_KINDS = ['NEW', 'RENEWAL', 'PLAN_CHANGE'] as const;
+export type SubscriptionKind = (typeof SUBSCRIPTION_KINDS)[number];
+
+/** A subscription's payment status, or CANCELLED for a cancelled subscription. */
+export type SubscriptionPaymentState = SubscriptionPaymentStatus | 'CANCELLED';
+
+/** Freeze state: SCHEDULED / CURRENT / PAST for active freezes, else the status. */
+export const FREEZE_STATES = ['REQUESTED', 'SCHEDULED', 'CURRENT', 'PAST', 'ENDED', 'CANCELLED'] as const;
+export type FreezeState = (typeof FREEZE_STATES)[number] | 'ACTIVE';
+
+/** A recorded payment (not to be confused with a subscription's payment status). */
+export const PAYMENT_RECORD_STATUSES = ['COMPLETED', 'REVERSED'] as const;
+export type PaymentRecordStatus = (typeof PAYMENT_RECORD_STATUSES)[number];
+
+export const REFUND_STATUSES = ['REQUESTED', 'REJECTED', 'COMPLETED'] as const;
+export type RefundStatus = (typeof REFUND_STATUSES)[number];
+
+export const INVOICE_STATUSES = ['DRAFT', 'ISSUED', 'PARTIALLY_PAID', 'PAID', 'VOID'] as const;
+export type InvoiceStatus = (typeof INVOICE_STATUSES)[number];
+/** Invoice status as shown: OVERDUE is derived from the due date, never stored. */
+export type InvoiceState = InvoiceStatus | 'OVERDUE';
+
+export const STAFF_STATUSES = ['ACTIVE', 'DISABLED'] as const;
+export type StaffStatus = (typeof STAFF_STATUSES)[number];
+
+export const PLAN_STATUSES = ['ACTIVE', 'ARCHIVED'] as const;
+export type PlanStatus = (typeof PLAN_STATUSES)[number];
+
+/** Where a discount on a sale came from: picked by staff, the group's default, or a promotion. */
+export const DISCOUNT_SOURCES = ['MANUAL', 'GROUP', 'PROMOTION'] as const;
+export type DiscountSource = (typeof DISCOUNT_SOURCES)[number];
+
+/** Why a discount or promotion did not apply to a sale (pricing `notApplied[].reason`). */
+export const DISCOUNT_SKIP_REASONS = [
+  'BETTER_DISCOUNT_APPLIED',
+  'DISCOUNT_INACTIVE',
+  'NOT_STARTED',
+  'EXPIRED',
+  'USED_UP',
+  'WRONG_PLAN',
+  'WRONG_OPTION',
+  'TOO_SHORT',
+  'GROUP_ONLY',
+  'GROUP_TOO_SMALL',
+  'NEW_MEMBERS_ONLY',
+  'RETURNING_ONLY',
+  /** A special price was given, so no discount applies. */
+  'SPECIAL_PRICE',
+  'PROMOTION_NOT_ACTIVE',
+  'PROMOTION_NOT_STARTED',
+  'PROMOTION_EXPIRED',
+  'PROMOTION_USED_UP',
+  'PROMOTION_MEMBER_LIMIT',
+] as const;
+export type DiscountSkipReason = (typeof DISCOUNT_SKIP_REASONS)[number];

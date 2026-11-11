@@ -107,7 +107,7 @@ export class AuthService {
       if (!usable.some((m) => m.tenantId === input.tenantId)) throw new ForbiddenException('You do not have access to that gym');
       tenantId = input.tenantId;
     } else {
-      tenantId = usable[0]?.tenantId ?? null;
+      tenantId = usable.length ? usable[0].tenantId : null;
     }
     if (!tenantId && !user.isPlatformAdmin) {
       const suspended = memberships.find((m) => m.tenant.status !== 'ACTIVE');

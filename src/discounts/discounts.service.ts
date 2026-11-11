@@ -1,7 +1,7 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import type { z } from 'zod';
-import { discountIssues, type discountListQuerySchema, type discountSchema, type updateDiscountSchema } from '../shared';
+import { discountIssues, type DiscountState, type discountListQuerySchema, type discountSchema, type updateDiscountSchema } from '../shared';
 import { PrismaService, type ScopedTx } from '../prisma/prisma.service';
 import { AuditService, diff } from '../audit/audit.service';
 import { AppError, notFound } from '../common/errors';
@@ -38,7 +38,7 @@ export class DiscountsService {
 
   // ---------- Presenting ----------
 
-  state(d: Pick<DiscountWithTargets, 'status' | 'validFrom' | 'validUntil' | 'usageLimit' | 'usageCount'>, today = gymToday()) {
+  state(d: Pick<DiscountWithTargets, 'status' | 'validFrom' | 'validUntil' | 'usageLimit' | 'usageCount'>, today = gymToday()): DiscountState {
     if (d.status !== 'ACTIVE') return d.status;
     const from = fromDbDate(d.validFrom);
     const until = fromDbDate(d.validUntil);
@@ -91,7 +91,13 @@ export class DiscountsService {
       include: DISCOUNT_TARGETS,
       orderBy: [{ status: 'asc' }, { name: 'asc' }],
     });
-    return rows.map((d) => this.present(d));
+    const items = rows.map((d) => this.present(d));
+    return items.filter(
+      (d) =>
+        (!query.forSale || d.state === 'ACTIVE') &&
+        (!query.planId ||
+          (d.scope === 'PLAN' ? d.plans.some((p) => p.id === query.planId) : d.scope === 'PRICE_OPTION' ? d.priceOptions.some((o) => o.planId === query.planId) : true)),
+    );
   }
 
   async get(id: string) {

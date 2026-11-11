@@ -20,16 +20,23 @@ export function fromMinorUnits(minor: number, currency: string): number {
   return minor / 10 ** currencyDecimals(currency);
 }
 
+/**
+ * "RWF 30,000", "USD 12.50": the ISO code, not a symbol (Intl shows RWF as "RF", which people do
+ * not read as the currency). The space after the code is non-breaking, so it never wraps.
+ */
 export function formatMoney(minor: number, currency: string, locale = 'en-RW'): string {
   const decimals = currencyDecimals(currency);
+  const amount = fromMinorUnits(minor, currency);
   try {
     return new Intl.NumberFormat(locale, {
       style: 'currency',
       currency,
+      currencyDisplay: 'code',
       minimumFractionDigits: decimals,
       maximumFractionDigits: decimals,
-    }).format(fromMinorUnits(minor, currency));
+    }).format(amount);
   } catch {
-    return `${currency} ${fromMinorUnits(minor, currency).toFixed(decimals)}`;
+    const digits = Math.abs(amount).toLocaleString('en', { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+    return `${amount < 0 ? '-' : ''}${currency}\u00a0${digits}`;
   }
 }

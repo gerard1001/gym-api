@@ -1,11 +1,11 @@
 import type { Discount, DiscountPlan, PlanPriceDiscount, PlanPriceOption, Promotion } from '@prisma/client';
-import { formatMoney, type CalendarDate } from '../shared';
+import { formatMoney, type CalendarDate, type DiscountSkipReason, type DiscountSource } from '../shared';
 import { fromDbDate } from '../common/db-dates';
 
 export type DiscountWithTargets = Discount & { plans: DiscountPlan[]; priceOptions: PlanPriceDiscount[] };
 
 /** Where a discount came from: picked by staff, the group's default, or a promotion. */
-export type DiscountSource = 'MANUAL' | 'GROUP' | 'PROMOTION';
+export type { DiscountSource };
 
 export interface Candidate {
   source: DiscountSource;
@@ -43,7 +43,7 @@ export interface AppliedLine {
 
 export interface SkippedLine {
   candidate: Candidate;
-  reason: string;
+  reason: DiscountSkipReason;
   message: string;
 }
 
@@ -64,9 +64,9 @@ export function discountLabel(d: Pick<Discount, 'valueType' | 'value'>, currency
 }
 
 /** Why a discount (or its promotion) cannot be used here, or null. */
-export function ineligibility(c: Candidate, ctx: PricingContext): { reason: string; message: string } | null {
+export function ineligibility(c: Candidate, ctx: PricingContext): { reason: DiscountSkipReason; message: string } | null {
   const d = c.discount;
-  const no = (reason: string, message: string) => ({ reason, message });
+  const no = (reason: DiscountSkipReason, message: string) => ({ reason, message });
   if (d.status !== 'ACTIVE') return no('DISCOUNT_INACTIVE', `"${d.name}" is not active`);
   const from = fromDbDate(d.validFrom);
   const until = fromDbDate(d.validUntil);

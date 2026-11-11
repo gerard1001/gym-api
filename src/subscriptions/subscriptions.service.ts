@@ -122,7 +122,7 @@ export class SubscriptionsService {
     const { plan, option } = sale;
     const summary = summarize(member.subscriptions, today, tenant.expiringSoonDays);
     const live = member.subscriptions.filter((s) => s.status !== 'CANCELLED');
-    const latest = live[0] ?? null; // ordered by endDate desc
+    const latest = live.at(0) ?? null; // ordered by endDate desc
 
     // Day passes are for today unless a date is chosen.
     const fallback = option.pricingKind === 'DAY_PASS' ? 'IMMEDIATE' : tenant.renewalMode;
@@ -158,7 +158,7 @@ export class SubscriptionsService {
           })
         : {
             applied: [],
-            skipped: pricing.candidates.map((c) => ({ candidate: c, reason: 'SPECIAL_PRICE', message: 'A special price was given instead' })),
+            skipped: pricing.candidates.map((c) => ({ candidate: c, reason: 'SPECIAL_PRICE' as const, message: 'A special price was given instead' })),
             total: 0,
             price: offerPrice,
           };
@@ -234,7 +234,7 @@ export class SubscriptionsService {
       planName: plan.name,
       priceOption: { id: option.id, label: option.label, pricingKind: option.pricingKind },
       billingAccount: account ? { id: account.id, name: account.name, payerType: account.payerType } : null,
-      payer: account ? 'ACCOUNT' : 'MEMBER',
+      payer: account ? ('ACCOUNT' as const) : ('MEMBER' as const),
     };
   }
 

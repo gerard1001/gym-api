@@ -5,10 +5,23 @@ import { config } from '../common/config';
 import { newToken, sha256 } from '../common/crypto';
 
 export interface SessionToken {
-  token: string;
-  tokenType: 'Bearer';
+  /** Only for non-browser clients that ask for it (see `wantsToken`). */
+  token?: string;
+  tokenType?: 'Bearer';
   expiresAt: Date;
   sessionId: string;
+}
+
+/** Clients that send `X-Client: mobile` or `X-Client: api` (app, Postman, scripts). */
+const TOKEN_CLIENTS = new Set(['mobile', 'api']);
+
+/**
+ * Browsers get only the httpOnly cookie, so page scripts can never read the session token. A
+ * non-browser client opts in to receiving the raw token with the `X-Client` header.
+ */
+export function wantsToken(req: Request): boolean {
+  const v = req.headers['x-client'];
+  return typeof v === 'string' && TOKEN_CLIENTS.has(v.trim().toLowerCase());
 }
 
 @Injectable()
@@ -16,8 +29,9 @@ export class SessionService {
   constructor(private readonly prisma: PrismaService) {}
 
   /**
-   * Creates a session and sets the httpOnly cookie (web). The raw token is also returned so API
-   * clients (mobile app, Postman, scripts) can send it as `Authorization: Bearer <token>`.
+   * Creates a session and sets the httpOnly cookie (web). The raw token is returned in the body
+   * only when the client asks for it (`X-Client: mobile|api`), so API clients can send it as
+   * `Authorization: Bearer <token>`.
    * Only its SHA-256 hash is stored, so a database leak does not expose usable tokens.
    */
   async start(res: Response, req: Request, userId: string, tenantId: string | null): Promise<SessionToken> {
@@ -41,7 +55,7 @@ export class SessionService {
       expires: expiresAt,
       path: '/',
     });
-    return { token, tokenType: 'Bearer', expiresAt, sessionId: session.id };
+    return wantsToken(req) ? { token, tokenType: 'Bearer', expiresAt, sessionId: session.id } : { expiresAt, sessionId: session.id };
   }
 
   /** The signed-in user's active (not revoked, not expired) sessions, newest activity first. */

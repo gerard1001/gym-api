@@ -114,8 +114,9 @@ export const loginSchema = z.object({
 
 export const switchTenantSchema = z.object({ tenantId: z.string().uuid() });
 
+/** `fullName` is needed only when the invited email has no account yet (see `hasAccount`). */
 export const acceptInvitationSchema = z.object({
-  fullName: trimmed(120).min(2, 'Your name is required'),
+  fullName: trimmed(120).min(2, 'Your name is required').optional(),
   password: password.optional(),
 });
 
@@ -652,6 +653,18 @@ export type ContactInput = z.input<typeof contactSchema>;
 export const publicGymsQuerySchema = z.object({
   q: z.string().trim().max(100).optional(),
   city: z.string().trim().max(80).optional(),
+  /** `lat,lng` of the visitor: only gyms within `radiusKm`, nearest first, with `distanceKm`. */
+  near: z
+    .string()
+    .trim()
+    .regex(/^-?\d{1,2}(\.\d+)?,\s*-?\d{1,3}(\.\d+)?$/, 'Use "lat,lng"')
+    .transform((v) => {
+      const [lat, lng] = v.split(',').map(Number);
+      return { lat, lng };
+    })
+    .refine((p) => Math.abs(p.lat) <= 90 && Math.abs(p.lng) <= 180, 'Coordinates out of range')
+    .optional(),
+  radiusKm: z.coerce.number().min(0.5).max(500).default(25),
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(48).default(12),
 });
@@ -874,6 +887,13 @@ export const discountListQuerySchema = z.object({
   q: z.string().trim().max(100).optional(),
   status: z.enum([...DISCOUNT_STATUSES, 'all']).default('ACTIVE'),
   scope: z.enum(DISCOUNT_SCOPES).optional(),
+  /** Only discounts usable today (state ACTIVE: started, not expired, uses left) — the sale picker. */
+  forSale: z
+    .enum(['true', 'false'])
+    .optional()
+    .transform((v) => v === 'true'),
+  /** Drop plan / price-option discounts that do not target this plan. */
+  planId: z.string().uuid().optional(),
 });
 
 const promotionCode = z

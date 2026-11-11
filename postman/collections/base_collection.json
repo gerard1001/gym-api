@@ -137,6 +137,11 @@
               {
                 "key": "X-Requested-With",
                 "value": "postman"
+              },
+              {
+                "key": "X-Client",
+                "value": "api",
+                "description": "Non-browser client: return the session token in the body"
               }
             ],
             "url": {
@@ -197,6 +202,11 @@
               {
                 "key": "X-Requested-With",
                 "value": "postman"
+              },
+              {
+                "key": "X-Client",
+                "value": "api",
+                "description": "Non-browser client: return the session token in the body"
               }
             ],
             "url": {
@@ -1254,6 +1264,11 @@
               {
                 "key": "X-Requested-With",
                 "value": "postman"
+              },
+              {
+                "key": "X-Client",
+                "value": "api",
+                "description": "Non-browser client: return the session token in the body"
               }
             ],
             "url": {
