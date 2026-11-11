@@ -7,6 +7,7 @@ import { contactSchema, publicGymsQuerySchema, todayInTimezone } from '../shared
 import { promotionState } from '../discounts/promotions.service';
 import { discountLabel } from '../discounts/pricing';
 import { fromDbDate } from '../common/db-dates';
+import { decimalToNumber } from '../common/db-values';
 import { Public } from '../common/decorators';
 import { ZodPipe } from '../common/zod.pipe';
 import { PrismaService } from '../prisma/prisma.service';
@@ -21,6 +22,28 @@ import { StorageService } from '../files/storage.service';
 const listed: Prisma.TenantWhereInput = { isListed: true, status: 'ACTIVE' };
 const SLUG_RE = /^[a-z0-9-]{1,80}$/;
 
+const EARTH_KM = 6371;
+const rad = (d: number) => (d * Math.PI) / 180;
+
+/** Great-circle distance in km (Haversine). */
+export function distanceKm(a: { lat: number; lng: number }, b: { lat: number; lng: number }): number {
+  const h = Math.sin(rad(b.lat - a.lat) / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(rad(b.lng - a.lng) / 2) ** 2;
+  return 2 * EARTH_KM * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+/** Box around a point that contains every point within `km` (pre-filter before Haversine). */
+function boundingBox(p: { lat: number; lng: number }, km: number) {
+  const dLat = (km / EARTH_KM) * (180 / Math.PI);
+  const dLng = dLat / Math.max(Math.cos(rad(p.lat)), 0.01);
+  return { minLat: p.lat - dLat, maxLat: p.lat + dLat, minLng: p.lng - dLng, maxLng: p.lng + dLng };
+}
+
+const coords = (t: { latitude: Prisma.Decimal | null; longitude: Prisma.Decimal | null }): { latitude: number | null; longitude: number | null } => {
+  const lat = decimalToNumber(t.latitude);
+  const lng = decimalToNumber(t.longitude);
+  return lat != null && lng != null ? { latitude: lat, longitude: lng } : { latitude: null, longitude: null };
+};
+
 @Controller('public')
 @Public()
 export class PublicController {
@@ -29,11 +52,17 @@ export class PublicController {
     private readonly storage: StorageService,
   ) {}
 
+  /**
+   * Listed gyms. With `near=lat,lng` only gyms that have a location within `radiusKm` are returned,
+   * nearest first, each with `distanceKm`; otherwise all matches by name.
+   */
   @Get('gyms')
   async gyms(@Query(new ZodPipe(publicGymsQuerySchema)) q: z.infer<typeof publicGymsQuerySchema>) {
+    const box = q.near ? boundingBox(q.near, q.radiusKm) : null;
     const where: Prisma.TenantWhereInput = {
       ...listed,
       ...(q.city ? { city: { equals: q.city, mode: 'insensitive' } } : {}),
+      ...(box ? { latitude: { gte: box.minLat, lte: box.maxLat }, longitude: { gte: box.minLng, lte: box.maxLng } } : {}),
       ...(q.q
         ? {
             OR: [
@@ -41,36 +70,50 @@ export class PublicController {
               { tagline: { contains: q.q, mode: 'insensitive' } },
               { address: { contains: q.q, mode: 'insensitive' } },
               { city: { contains: q.q, mode: 'insensitive' } },
+              { district: { contains: q.q, mode: 'insensitive' } },
             ],
           }
         : {}),
     };
+    const include = { plans: { where: { status: 'ACTIVE' as const, isPublic: true }, select: { price: true } } };
+    const toItem = (t: Prisma.TenantGetPayload<{ include: typeof include }>, distance: number | null) => ({
+      slug: t.slug,
+      name: t.name,
+      tagline: t.tagline,
+      city: t.city,
+      district: t.district,
+      sector: t.sector,
+      address: t.address,
+      ...coords(t),
+      distanceKm: distance == null ? null : Math.round(distance * 10) / 10,
+      currency: t.currency,
+      logoUrl: t.logoPath ? `/api/public/gyms/${t.slug}/logo` : null,
+      planCount: t.plans.length,
+      priceFrom: t.showPricesPublicly && t.plans.length ? Math.min(...t.plans.map((p) => p.price)) : null,
+    });
+
+    if (q.near) {
+      // The box keeps this small; exact distance, radius and order are done here.
+      const near = q.near;
+      const rows = await this.prisma.system.tenant.findMany({ where, include });
+      const hits = rows
+        .map((t) => ({ t, d: distanceKm(near, { lat: Number(t.latitude), lng: Number(t.longitude) }) }))
+        .filter((x) => x.d <= q.radiusKm)
+        .sort((a, b) => a.d - b.d || a.t.name.localeCompare(b.t.name));
+      const start = (q.page - 1) * q.pageSize;
+      return {
+        items: hits.slice(start, start + q.pageSize).map((x) => toItem(x.t, x.d)),
+        total: hits.length,
+        page: q.page,
+        pageSize: q.pageSize,
+      };
+    }
+
     const [rows, total] = await Promise.all([
-      this.prisma.system.tenant.findMany({
-        where,
-        orderBy: { name: 'asc' },
-        skip: (q.page - 1) * q.pageSize,
-        take: q.pageSize,
-        include: { plans: { where: { status: 'ACTIVE', isPublic: true }, select: { price: true } } },
-      }),
+      this.prisma.system.tenant.findMany({ where, orderBy: { name: 'asc' }, skip: (q.page - 1) * q.pageSize, take: q.pageSize, include }),
       this.prisma.system.tenant.count({ where }),
     ]);
-    return {
-      items: rows.map((t) => ({
-        slug: t.slug,
-        name: t.name,
-        tagline: t.tagline,
-        city: t.city,
-        address: t.address,
-        currency: t.currency,
-        logoUrl: t.logoPath ? `/api/public/gyms/${t.slug}/logo` : null,
-        planCount: t.plans.length,
-        priceFrom: t.showPricesPublicly && t.plans.length ? Math.min(...t.plans.map((p) => p.price)) : null,
-      })),
-      total,
-      page: q.page,
-      pageSize: q.pageSize,
-    };
+    return { items: rows.map((t) => toItem(t, null)), total, page: q.page, pageSize: q.pageSize };
   }
 
   @Get('cities')
@@ -99,6 +142,11 @@ export class PublicController {
       ? await this.prisma.system.tenant.findFirst({
           where: { ...listed, slug },
           include: {
+            branches: {
+              where: { status: 'ACTIVE' },
+              orderBy: [{ createdAt: 'asc' }],
+              select: { id: true, name: true, address: true, phone: true, district: true, latitude: true, longitude: true },
+            },
             plans: {
               where: { status: 'ACTIVE', isPublic: true },
               orderBy: { price: 'asc' },
@@ -114,7 +162,11 @@ export class PublicController {
       tagline: t.tagline,
       description: t.description,
       city: t.city,
+      district: t.district,
+      sector: t.sector,
       address: t.address,
+      ...coords(t),
+      branches: t.branches.map((b) => ({ id: b.id, name: b.name, address: b.address, phone: b.phone, district: b.district, ...coords(b) })),
       phone: t.phone,
       email: t.email,
       openingHours: t.openingHours,

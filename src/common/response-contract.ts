@@ -1,0 +1,123 @@
+/**
+ * Compile-time contract between the handlers and the response types in src/shared/responses.ts
+ * (which the frontend copies). Nothing here runs: `pnpm typecheck` fails when a handler's JSON
+ * shape and its shared type stop matching in either direction (field added, removed or retyped).
+ * When it fails, update the shared type (and tell the frontend) or fix the handler.
+ */
+import type { AuthController } from '../auth/auth.controller';
+import type { AuthService } from '../auth/auth.service';
+import type { SessionService } from '../auth/session.service';
+import type { DashboardController } from '../dashboard/dashboard.controller';
+import type { InvoicesService } from '../invoices/invoices.service';
+import type { StatementsService } from '../invoices/statements.service';
+import type { MembersService } from '../members/members.service';
+import type { MembersController } from '../members/members.controller';
+import type { MemberNotesController } from '../members/member-notes.controller';
+import type { SubscriptionsController } from '../subscriptions/subscriptions.controller';
+import type { PaymentsService } from '../payments/payments.service';
+import type { PublicController } from '../public/public.controller';
+import type { SubscriptionsService } from '../subscriptions/subscriptions.service';
+import type { TenantController } from '../tenant/tenant.controller';
+import type { AuditController } from '../audit/audit.controller';
+import type { BillingAccountsController } from '../billing/billing-accounts.controller';
+import type { BranchesController } from '../branches/branches.controller';
+import type { DiscountsController, PromotionsController } from '../discounts/discounts.controller';
+import type { GroupsController } from '../groups/groups.controller';
+import type { PaymentsController, RefundsController } from '../payments/payments.controller';
+import type { PlansController } from '../plans/plans.controller';
+import type { InvitationsController, StaffController } from '../staff/staff.controller';
+import type * as S from '../shared/responses';
+
+/** What JSON.stringify makes of a value: Dates become strings, undefined fields become optional. */
+type JsonValue<T> = T extends Date ? string : T extends readonly (infer U)[] ? JsonValue<U>[] : T extends object ? Jsonify<T> : T;
+type UndefinedKeys<T> = { [K in keyof T]-?: undefined extends T[K] ? K : never }[keyof T];
+type Flat<T> = { [K in keyof T]: T[K] };
+export type Jsonify<T> = T extends unknown
+  ? Flat<{ [K in Exclude<keyof T, UndefinedKeys<T>>]: JsonValue<T[K]> } & { [K in UndefinedKeys<T>]?: JsonValue<Exclude<T[K], undefined>> }>
+  : never;
+
+type Returns<F extends (...args: never[]) => unknown> = JsonValue<Awaited<ReturnType<F>>>;
+type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+type Expect<T extends true> = T;
+/** One-way check, for handlers that return a union of shapes the shared type merges (dry run vs real). */
+type Fits<A, B> = [A] extends [B] ? true : false;
+
+export type Contract = [
+  Expect<Same<Returns<AuthController['login']>, S.LoginResponse>>,
+  Expect<Same<Returns<AuthController['registerGym']>, S.RegisterGymResponse>>,
+  Expect<Same<Returns<AuthService['me']>, S.MeResponse>>,
+  Expect<Same<Returns<SessionService['listForUser']>, S.SessionListItem[]>>,
+  Expect<Same<Returns<TenantController['get']>, S.TenantSettings>>,
+  Expect<Same<Returns<PublicController['gyms']>, S.Paginated<S.PublicGymListItem>>>,
+  Expect<Same<Returns<PublicController['gym']>, S.PublicGymDetail>>,
+  Expect<Same<Returns<PublicController['promotions']>, S.PublicPromotion[]>>,
+  Expect<Same<Returns<MembersService['list']>, S.Paginated<S.MemberListItem>>>,
+  Expect<Same<Returns<MembersService['get']>, S.MemberDetail>>,
+  Expect<Same<Returns<SubscriptionsService['get']>, S.SubscriptionDetail>>,
+  Expect<Same<Returns<PaymentsService['get']>, S.PaymentDetail>>,
+  Expect<Same<Returns<PaymentsService['list']>, S.PaymentList>>,
+  Expect<Same<Returns<InvoicesService['get']>, S.InvoiceDetail>>,
+  Expect<Same<Returns<InvoicesService['list']>, S.InvoiceList>>,
+  Expect<Same<Returns<StatementsService['forMember']>, S.MemberStatement>>,
+  Expect<Same<Returns<StatementsService['forAccount']>, S.AccountStatement>>,
+  Expect<Same<Returns<DashboardController['get']>, S.DashboardResponse>>,
+
+  Expect<Same<Returns<InvitationsController['describe']>, S.InvitationDescription>>,
+  Expect<Same<Returns<InvitationsController['accept']>, S.AcceptInvitationResponse>>,
+  Expect<Same<Returns<StaffController['list']>, S.StaffListResponse>>,
+  Expect<Same<Returns<StaffController['invite']>, S.InvitationCreated>>,
+  Expect<Same<Returns<StaffController['update']>, S.StaffUpdated>>,
+  Expect<Same<Returns<StaffController['profile']>, S.StaffProfile>>,
+  Expect<Same<Returns<StaffController['putProfile']>, S.StaffProfile>>,
+
+  Expect<Same<Returns<PlansController['list']>, S.Plan[]>>,
+  Expect<Same<Returns<PlansController['get']>, S.Plan>>,
+  Expect<Same<Returns<PlansController['create']>, S.Plan>>,
+  Expect<Same<Returns<PlansController['update']>, S.Plan>>,
+  Expect<Same<Returns<PlansController['starterSet']>, S.Plan[]>>,
+  Expect<Same<Returns<PlansController['addOption']>, S.PriceOption>>,
+  Expect<Same<Returns<PlansController['updateOption']>, S.PriceOption>>,
+
+  Expect<Same<Returns<BranchesController['list']>, S.BranchListItem[]>>,
+  Expect<Same<Returns<BranchesController['get']>, S.BranchDetail>>,
+  Expect<Same<Returns<BranchesController['create']>, S.Branch>>,
+  Expect<Same<Returns<BranchesController['update']>, S.Branch>>,
+  Expect<Same<Returns<BranchesController['hours']>, S.BranchHoursDay[]>>,
+  Expect<Same<Returns<BranchesController['replaceHours']>, S.BranchHoursDay[]>>,
+  Expect<Same<Returns<BranchesController['closures']>, S.BranchClosure[]>>,
+  Expect<Same<Returns<BranchesController['createClosure']>, S.BranchClosure>>,
+  Expect<Same<Returns<BranchesController['updateClosure']>, S.BranchClosure>>,
+
+  Expect<Same<Returns<GroupsController['list']>, S.Group[]>>,
+  Expect<Same<Returns<GroupsController['get']>, S.GroupDetail>>,
+  Expect<Same<Returns<GroupsController['create']>, S.Group>>,
+  Expect<Same<Returns<GroupsController['update']>, S.GroupUpdated>>,
+  Expect<Same<Returns<GroupsController['addMembers']>, S.GroupMembersAdded>>,
+  Expect<Fits<Returns<GroupsController['createSubscriptions']>, S.GroupSaleResponse>>,
+
+  Expect<Same<Returns<DiscountsController['list']>, S.Discount[]>>,
+  Expect<Same<Returns<DiscountsController['get']>, S.DiscountDetail>>,
+  Expect<Same<Returns<DiscountsController['create']>, S.Discount>>,
+  Expect<Same<Returns<DiscountsController['update']>, S.Discount>>,
+  Expect<Same<Returns<PromotionsController['list']>, S.Promotion[]>>,
+  Expect<Same<Returns<PromotionsController['get']>, S.PromotionDetail>>,
+  Expect<Same<Returns<PromotionsController['create']>, S.Promotion>>,
+  Expect<Same<Returns<PromotionsController['update']>, S.Promotion>>,
+  Expect<Same<Returns<PromotionsController['active']>, S.ActivePromotion[]>>,
+  Expect<Same<Returns<PromotionsController['validateCode']>, S.PromotionCodeCheck>>,
+
+  Expect<Same<Returns<BillingAccountsController['list']>, S.BillingAccountListItem[]>>,
+  Expect<Same<Returns<BillingAccountsController['get']>, S.BillingAccountDetail>>,
+  Expect<Same<Returns<BillingAccountsController['create']>, S.BillingAccount>>,
+  Expect<Same<Returns<BillingAccountsController['update']>, S.BillingAccount>>,
+
+  Expect<Same<Returns<RefundsController['list']>, S.Paginated<S.Refund>>>,
+  Expect<Same<Returns<RefundsController['get']>, S.Refund>>,
+  Expect<Same<Returns<RefundsController['approve']>, S.Refund>>,
+  Expect<Same<Returns<RefundsController['reject']>, S.Refund>>,
+  Expect<Same<Returns<PaymentsController['refund']>, S.RefundCreated>>,
+
+  // before/after are free-form JSON (Prisma JsonValue), too recursive to compare; the rest must match.
+  Expect<Same<Omit<Returns<AuditController['list']>['items'][number], 'before' | 'after'>, Omit<S.AuditEntry, 'before' | 'after'>>>,
+  Expect<Same<Omit<Returns<AuditController['list']>, 'items'>, Omit<S.Paginated<S.AuditEntry>, 'items'>>>,
+];

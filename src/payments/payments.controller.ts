@@ -98,17 +98,6 @@ export class PaymentsController {
   ) {
     return this.refunds.create(id, body, key);
   }
-
-  /** Old path, kept for existing clients. */
-  @Post(':id/refund')
-  @RequirePermissions('payments.record')
-  refundLegacy(
-    @Param('id', ParseUUIDPipe) id: string,
-    @Body(new ZodPipe(refundPaymentSchema)) body: z.infer<typeof refundPaymentSchema>,
-    @Headers('idempotency-key') key?: string,
-  ) {
-    return this.refunds.create(id, body, key);
-  }
 }
 
 @Controller('refunds')

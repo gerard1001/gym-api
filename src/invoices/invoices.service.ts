@@ -5,6 +5,8 @@ import {
   addDays,
   formatMoney,
   type CalendarDate,
+  type InvoiceState,
+  type InvoiceStatus,
   type createInvoiceSchema,
   type invoiceListQuerySchema,
   type payInvoiceSchema,
@@ -46,7 +48,7 @@ const FULL = {
 type FullInvoice = Prisma.InvoiceGetPayload<{ include: typeof FULL }>;
 
 /** Status as staff read it: OVERDUE is derived from the due date, never stored. */
-export function invoiceState(i: { status: string; dueDate: Date | null }, today: CalendarDate) {
+export function invoiceState(i: { status: InvoiceStatus; dueDate: Date | null }, today: CalendarDate): InvoiceState {
   const due = fromDbDate(i.dueDate);
   if ((i.status === 'ISSUED' || i.status === 'PARTIALLY_PAID') && due && due < today) return 'OVERDUE';
   return i.status;

@@ -42,7 +42,6 @@ export const ROLE_DEFAULT_PERMISSIONS: Record<StaffRole, readonly Permission[]> 
     'subscriptions.manage',
     'payments.view',
     'payments.record',
-    'reports.view',
   ],
   TRAINER: ['members.view'],
 };
@@ -68,7 +67,7 @@ export const PERMISSION_LABELS: Record<Permission, string> = {
   'payments.reverse': 'Reverse & refund payments',
   'staff.manage': 'Manage staff & permissions',
   'settings.manage': 'Change gym settings',
-  'reports.view': 'View dashboard figures & reports',
+  'reports.view': 'View revenue figures & reports',
   'audit.view': 'View audit log',
 };
 

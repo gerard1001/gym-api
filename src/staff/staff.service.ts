@@ -233,20 +233,27 @@ export class StaffService {
   async acceptInvitation(token: string, input: z.infer<typeof acceptInvitationSchema>) {
     const inv = await this.findValidInvitation(token);
     const existing = await this.prisma.system.user.findUnique({ where: { email: inv.email } });
-    if (!input.password) throw new AppError('VALIDATION_FAILED', 'Password is required', 400, { fieldErrors: { password: 'Password is required' } });
-    if (existing && !(await verifyPassword(input.password, existing.passwordHash))) {
+    // Existing users join with their password only; a new account also needs a name.
+    const { fullName, password } = input;
+    const needsName = !existing && !fullName;
+    if (!password || needsName) {
+      throw new AppError('VALIDATION_FAILED', 'Please correct the highlighted fields', 400, {
+        fieldErrors: { ...(needsName ? { fullName: 'Your name is required' } : {}), ...(!password ? { password: 'Password is required' } : {}) },
+      });
+    }
+    if (existing && !(await verifyPassword(password, existing.passwordHash))) {
       throw new AppError('INVALID_CREDENTIALS', 'You already have an account — enter its password to join this gym', HttpStatus.UNAUTHORIZED, {
         fieldErrors: { password: 'Incorrect password for your existing account' },
       });
     }
-    const passwordHash = existing ? null : await hashPassword(input.password);
+    const passwordHash = existing ? null : await hashPassword(password);
     const tenant = inv.tenant;
     return runAsTenant(
       { id: tenant.id, name: tenant.name, currency: tenant.currency, timezone: tenant.timezone, renewalMode: tenant.renewalMode, expiringSoonDays: tenant.expiringSoonDays },
       () =>
         this.prisma.db.$transaction(async (tx) => {
           const user =
-            existing ?? (await tx.user.create({ data: { email: inv.email, fullName: input.fullName, passwordHash: passwordHash! } }));
+            existing ?? (await tx.user.create({ data: { email: inv.email, fullName: fullName!, passwordHash: passwordHash! } }));
           const already = await tx.staffMembership.findFirst({ where: { userId: user.id } });
           if (already) throw new AppError('ALREADY_STAFF', 'You are already on this gym’s staff', HttpStatus.CONFLICT);
           await tx.staffMembership.create({ data: { tenantId: tenant.id, userId: user.id, role: inv.role, branchId: inv.branchId } });

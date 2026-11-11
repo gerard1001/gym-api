@@ -15,7 +15,7 @@ import {
 import { PrismaService, type ScopedTx } from '../prisma/prisma.service';
 import { AuditService, diff } from '../audit/audit.service';
 import { AppError, notFound } from '../common/errors';
-import { ctx, currentTenant } from '../common/request-context';
+import { ctx, currentTenant, gymToday, hasPermission } from '../common/request-context';
 import { fromDbDate } from '../common/db-dates';
 import { zonedDayStart } from '../common/tz';
 import { BranchesService } from '../branches/branches.service';
@@ -516,12 +516,21 @@ export class PaymentsService {
       ...(q.hasCredit !== undefined ? { id: q.hasCredit ? { in: await this.idsWithCredit() } : { notIn: await this.idsWithCredit() } } : {}),
     };
     const where: Prisma.PaymentWhereInput = { ...base, ...(q.includeReversed ? {} : { status: 'COMPLETED' }), ...(range ? { paidAt: range } : {}) };
+    // Totals over a range are revenue (reports.view). Without it staff get today's totals only (the
+    // cash drawer), with the same filters. One payer's own history is not revenue, so it keeps the range.
+    const onePayer = !!(q.memberId || q.billingAccountId || q.subscriptionId);
+    const scope: 'range' | 'today' = hasPermission('reports.view') || onePayer ? 'range' : 'today';
+    const today = gymToday();
+    const totalsRange = scope === 'today' ? { gte: zonedDayStart(today, tz), lt: zonedDayStart(addDays(today, 1), tz) } : range;
     const [rows, total, received, refunded] = await Promise.all([
       this.prisma.db.payment.findMany({ where, include: FULL, orderBy: { paidAt: 'desc' }, skip: (q.page - 1) * q.pageSize, take: q.pageSize }),
       this.prisma.db.payment.count({ where }),
-      this.prisma.db.payment.aggregate({ where: { ...where, status: 'COMPLETED' }, _sum: { amount: true } }),
+      this.prisma.db.payment.aggregate({ where: { ...base, status: 'COMPLETED', ...(totalsRange ? { paidAt: totalsRange } : {}) }, _sum: { amount: true } }),
       // Refunds count on the day the money went back.
-      this.prisma.db.paymentRefund.aggregate({ where: { status: 'COMPLETED', payment: base, ...(range ? { refundedAt: range } : {}) }, _sum: { amount: true } }),
+      this.prisma.db.paymentRefund.aggregate({
+        where: { status: 'COMPLETED', payment: base, ...(totalsRange ? { refundedAt: totalsRange } : {}) },
+        _sum: { amount: true },
+      }),
     ]);
     const names = await this.staffNames(rows.flatMap((r) => [r.recordedById, r.reversedById]));
     const r = received._sum.amount ?? 0;
@@ -534,7 +543,15 @@ export class PaymentsService {
       total,
       page: q.page,
       pageSize: q.pageSize,
-      totals: { received: r, refunded: f, net: r - f },
+      totals: {
+        received: r,
+        refunded: f,
+        net: r - f,
+        scope,
+        /** Days the totals cover; null = open-ended (no from / to). */
+        from: scope === 'today' ? today : (q.from ?? null),
+        to: scope === 'today' ? today : (q.to ?? null),
+      },
     };
   }
 }

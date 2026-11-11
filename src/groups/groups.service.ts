@@ -68,7 +68,7 @@ export class GroupsService {
       defaultDiscount: defaultDiscount
         ? { id: defaultDiscount.id, name: defaultDiscount.name, label: discountLabel(defaultDiscount, currentTenant().currency), status: defaultDiscount.status }
         : null,
-      billingAccount: billingAccounts[0] ?? null,
+      billingAccount: billingAccounts.at(0) ?? null,
       memberCount: members.filter((m) => !m.leftAt).length,
       members: members.map(({ member: m, joinedAt, leftAt }) => ({
         id: m.id,

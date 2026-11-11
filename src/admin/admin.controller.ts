@@ -56,7 +56,7 @@ export class AdminController {
       status: t.status,
       statusReason: t.statusReason,
       createdAt: t.createdAt,
-      owner: t.staff[0]?.user ?? null,
+      owner: t.staff.at(0)?.user ?? null,
       counts: t._count,
     }));
   }

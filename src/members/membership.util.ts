@@ -1,5 +1,5 @@
 import { Prisma, type MemberFreeze, type Subscription } from '@prisma/client';
-import { addDays, subscriptionPaymentStatus, summarizeMembership, type CalendarDate } from '../shared';
+import { addDays, subscriptionPaymentStatus, summarizeMembership, type CalendarDate, type FreezeState, type SubscriptionState } from '../shared';
 import { fromDbDate, toDbDate } from '../common/db-dates';
 
 /** Subscription rows as loaded for display; `freezes` should hold the ACTIVE freezes when present. */
@@ -19,7 +19,7 @@ export function freezeOn(freezes: MemberFreeze[] | undefined, day: CalendarDate)
 export function presentFreeze(f: MemberFreeze, today?: CalendarDate) {
   const startDate = fromDbDate(f.startDate);
   const endDate = fromDbDate(f.endDate);
-  let state: string = f.status;
+  let state: FreezeState = f.status;
   if (today && f.status === 'ACTIVE') state = startDate > today ? 'SCHEDULED' : endDate && endDate < today ? 'PAST' : 'CURRENT';
   return {
     id: f.id,
@@ -44,8 +44,7 @@ export function presentSubscription(s: SubscriptionRow, today?: CalendarDate) {
   const startDate = fromDbDate(s.startDate);
   const endDate = fromDbDate(s.endDate);
   const frozen = today ? freezeOn(s.freezes, today) : null;
-  let state: string = s.status;
-  if (s.status === 'SUSPENDED') state = 'FROZEN';
+  let state: SubscriptionState = s.status === 'SUSPENDED' ? 'FROZEN' : s.status;
   if (today && s.status === 'ACTIVE') {
     state = frozen ? 'FROZEN' : endDate < today ? 'EXPIRED' : startDate > today ? 'UPCOMING' : 'ACTIVE';
   }
@@ -74,7 +73,7 @@ export function presentSubscription(s: SubscriptionRow, today?: CalendarDate) {
     priceOverrideReason: s.priceOverrideReason,
     amountPaid: s.amountPaid,
     balance: s.status === 'CANCELLED' ? 0 : s.price - s.amountPaid,
-    paymentStatus: s.status === 'CANCELLED' ? 'CANCELLED' : subscriptionPaymentStatus(s.price, s.amountPaid),
+    paymentStatus: s.status === 'CANCELLED' ? ('CANCELLED' as const) : subscriptionPaymentStatus(s.price, s.amountPaid),
     /** MEMBER when the member pays; ACCOUNT when a billing account (company/group) does. */
     payer: s.billingAccountId ? ('ACCOUNT' as const) : ('MEMBER' as const),
     billingAccountId: s.billingAccountId,

@@ -78,8 +78,61 @@ export class DashboardController {
       setup: await this.setup(),
     };
 
-    if (!hasPermission('reports.view')) return { ...base, finance: null };
-    return { ...base, finance: await this.finance(from, to, today) };
+    // Desk money (who owes, today's payments) needs payments.view; revenue figures need reports.view.
+    const [ops, finance] = await Promise.all([
+      hasPermission('payments.view') ? this.ops(today) : null,
+      hasPermission('reports.view') ? this.finance(from, to, today) : null,
+    ]);
+    return { ...base, ops, finance };
+  }
+
+  /** What the desk works from: who owes, refunds waiting, unpaid invoices, today's payments. */
+  private async ops(today: CalendarDate) {
+    const tenant = currentTenant();
+    const tz = tenant.timezone;
+    const db = this.prisma.db;
+    const todayRange = { gte: zonedDayStart(today, tz), lt: zonedDayStart(addDays(today, 1), tz) };
+    const unpaidInvoices = { status: { in: ['ISSUED', 'PARTIALLY_PAID'] as ('ISSUED' | 'PARTIALLY_PAID')[] } };
+    const [openInvoices, overdueInvoices, pendingRefunds, balances, todayPayments] = await Promise.all([
+      db.invoice.aggregate({ where: unpaidInvoices, _sum: { total: true, amountPaid: true }, _count: { _all: true } }),
+      db.invoice.aggregate({ where: { ...unpaidInvoices, dueDate: { lt: toDbDate(today) } }, _sum: { total: true, amountPaid: true }, _count: { _all: true } }),
+      db.paymentRefund.aggregate({ where: { status: 'REQUESTED' }, _sum: { amount: true }, _count: { _all: true } }),
+      memberBalances(db, tenant.id),
+      db.payment.findMany({
+        where: { paidAt: todayRange },
+        orderBy: { paidAt: 'desc' },
+        take: 6,
+        include: { member: { select: { id: true, fullName: true, memberNumber: true } }, billingAccount: { select: { id: true, name: true } } },
+      }),
+    ]);
+    const invoiceSum = (a: typeof openInvoices) => ({ count: a._count._all, amount: (a._sum.total ?? 0) - (a._sum.amountPaid ?? 0) });
+    const owing = [...balances].filter(([, b]) => b > 0);
+    const outstanding = owing.reduce((s, [, b]) => s + b, 0);
+    const topOwingIds = owing.sort((a, b) => b[1] - a[1]).slice(0, 10);
+    const owingMembers = await db.member.findMany({
+      where: { id: { in: topOwingIds.map(([id]) => id) } },
+      select: { id: true, fullName: true, memberNumber: true, phone: true },
+    });
+    const owingById = new Map(owingMembers.map((m) => [m.id, m]));
+    return {
+      currency: tenant.currency,
+      outstanding: { total: outstanding, members: owing.length },
+      owing: topOwingIds.map(([id, balance]) => ({ ...owingById.get(id)!, balance })).filter((m) => m.id),
+      refundRequests: { count: pendingRefunds._count._all, amount: pendingRefunds._sum.amount ?? 0 },
+      /** Issued, not fully paid (amount = what is still due), and those past their due date. */
+      invoices: { open: invoiceSum(openInvoices), overdue: invoiceSum(overdueInvoices) },
+      /** Latest payments taken today (gym timezone). */
+      recentPayments: todayPayments.map((p) => ({
+        id: p.id,
+        receiptNumber: p.receiptNumber,
+        amount: p.amount,
+        method: p.method,
+        status: p.status,
+        paidAt: p.paidAt,
+        member: p.member,
+        billingAccount: p.billingAccount,
+      })),
+    };
   }
 
   /** Promotions running today; endsSoon when they finish within 3 days. */
@@ -118,26 +171,13 @@ export class DashboardController {
     // Refunds count on the day the money went back.
     const refundsDone = { status: 'COMPLETED' as const, refundedAt: range };
 
-    const unpaidInvoices = { status: { in: ['ISSUED', 'PARTIALLY_PAID'] as ('ISSUED' | 'PARTIALLY_PAID')[] } };
-    const [openInvoices, overdueInvoices] = await Promise.all([
-      db.invoice.aggregate({ where: unpaidInvoices, _sum: { total: true, amountPaid: true }, _count: { _all: true } }),
-      db.invoice.aggregate({ where: { ...unpaidInvoices, dueDate: { lt: toDbDate(today) } }, _sum: { total: true, amountPaid: true }, _count: { _all: true } }),
-    ]);
-    const invoiceSum = (a: typeof openInvoices) => ({ count: a._count._all, amount: (a._sum.total ?? 0) - (a._sum.amountPaid ?? 0) });
-    const [paid, byMethod, refunds, refundsByMethod, pendingRefunds, renewals, balances, recentPayments, recentRenewals, distribution] = await Promise.all([
+    const [paid, byMethod, refunds, refundsByMethod, renewals, recentRenewals, distribution] = await Promise.all([
       db.payment.aggregate({ where: completed, _sum: { amount: true } }),
       db.payment.groupBy({ by: ['method'], where: completed, _sum: { amount: true }, _count: { _all: true } }),
       db.paymentRefund.aggregate({ where: refundsDone, _sum: { amount: true } }),
       db.paymentRefund.groupBy({ by: ['method'], where: refundsDone, _sum: { amount: true } }),
-      db.paymentRefund.aggregate({ where: { status: 'REQUESTED' }, _sum: { amount: true }, _count: { _all: true } }),
       db.subscription.count({
         where: { kind: { in: ['RENEWAL', 'PLAN_CHANGE'] }, status: { not: 'CANCELLED' }, createdAt: range },
-      }),
-      memberBalances(db, tenant.id),
-      db.payment.findMany({
-        orderBy: { createdAt: 'desc' },
-        take: 6,
-        include: { member: { select: { id: true, fullName: true, memberNumber: true } }, billingAccount: { select: { id: true, name: true } } },
       }),
       db.subscription.findMany({
         where: { kind: { in: ['RENEWAL', 'PLAN_CHANGE'] } },
@@ -161,15 +201,6 @@ export class DashboardController {
       m.amount -= row._sum.amount ?? 0;
       methods.set(row.method, m);
     }
-    const owing = [...balances].filter(([, b]) => b > 0);
-    const outstanding = owing.reduce((s, [, b]) => s + b, 0);
-    const topOwingIds = owing.sort((a, b) => b[1] - a[1]).slice(0, 10);
-    const owingMembers = await db.member.findMany({
-      where: { id: { in: topOwingIds.map(([id]) => id) } },
-      select: { id: true, fullName: true, memberNumber: true, phone: true },
-    });
-    const owingById = new Map(owingMembers.map((m) => [m.id, m]));
-
     // Monthly revenue for the last 6 months, bucketed in the gym's timezone. Explicit tenant filter (raw SQL).
     const sixMonthsAgo = zonedDayStart(`${addMonthsStart(today, -5)}`, tz);
     const monthly = await this.prisma.system.$queryRaw<{ month: string; net: bigint }[]>(Prisma.sql`
@@ -210,25 +241,10 @@ export class DashboardController {
       currency: tenant.currency,
       revenue: { received, refunded, net: received - refunded },
       renewals,
-      outstanding: { total: outstanding, members: owing.length },
-      owing: topOwingIds.map(([id, balance]) => ({ ...owingById.get(id)!, balance })).filter((m) => m.id),
       paymentMethods: [...methods.values()].sort((a, b) => b.amount - a.amount),
       revenueByMonth: months,
       revenueByPlan: revenueByPlan.map((r) => ({ planName: r.planName ?? 'Credit (not linked to a membership)', net: r.net })),
-      refundRequests: { count: pendingRefunds._count._all, amount: pendingRefunds._sum.amount ?? 0 },
-      /** Issued, not fully paid (amount = what is still due), and those past their due date. */
-      invoices: { open: invoiceSum(openInvoices), overdue: invoiceSum(overdueInvoices) },
       planDistribution: distribution.map((d) => ({ planName: d.planName, count: d._count._all })).sort((a, b) => b.count - a.count),
-      recentPayments: recentPayments.map((p) => ({
-        id: p.id,
-        receiptNumber: p.receiptNumber,
-        amount: p.amount,
-        method: p.method,
-        status: p.status,
-        paidAt: p.paidAt,
-        member: p.member,
-        billingAccount: p.billingAccount,
-      })),
       recentRenewals: recentRenewals.map((s) => ({ id: s.id, kind: s.kind, planName: s.planName, createdAt: s.createdAt, member: s.member })),
     };
   }
