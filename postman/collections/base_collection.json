@@ -111,6 +111,14 @@
     {
       "key": "refundId",
       "value": ""
+    },
+    {
+      "key": "invoiceId",
+      "value": ""
+    },
+    {
+      "key": "invoiceLineId",
+      "value": ""
     }
   ],
   "item": [
@@ -1516,6 +1524,30 @@
             },
             "description": "Moves memberships, payments, notes and group memberships from the duplicate (`duplicateId`) to `memberId`, then archives the duplicate."
           }
+        },
+        {
+          "name": "Member statement",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/members/{{memberId}}/statement?from=2026-11-01",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "members",
+                "{{memberId}}",
+                "statement"
+              ],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "2026-11-01"
+                }
+              ]
+            }
+          }
         }
       ]
     },
@@ -2044,6 +2076,57 @@
             },
             "description": "Archived groups keep their members but cannot get new ones. Send `\"status\": \"ACTIVE\"` to restore."
           }
+        },
+        {
+          "name": "Group sale + invoice",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/groups/{{groupId}}/subscriptions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "groups",
+                "{{groupId}}",
+                "subscriptions"
+              ]
+            },
+            "description": "The monthly list plus one invoice to the group's billing account in the same step.",
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "planId": "{{planId}}",
+                "invoice": {
+                  "issue": true,
+                  "periodStart": "2026-12-01",
+                  "periodEnd": "2026-12-31"
+                }
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300) { const d = pm.response.json(); const v = d.invoice && d.invoice.id; if (v) pm.collectionVariables.set('invoiceId', v); }"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
@@ -3280,6 +3363,35 @@
               }
             }
           }
+        },
+        {
+          "name": "Account statement",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/billing-accounts/{{billingAccountId}}/statement?from=2026-11-01&to=2026-11-30",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "billing-accounts",
+                "{{billingAccountId}}",
+                "statement"
+              ],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "2026-11-01"
+                },
+                {
+                  "key": "to",
+                  "value": "2026-11-30"
+                }
+              ]
+            },
+            "description": "Charges (memberships, on the sale date), payments, refunds with a running balance (positive = owes), opening/closing balance and open invoices. Default: this month."
+          }
         }
       ]
     },
@@ -4453,6 +4565,403 @@
                   "language": "json"
                 }
               }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Invoices",
+      "description": "Bills for memberships, to a billing account (company / group organiser) or a member. DRAFT (editable, no number) → issue (number INV000001, due date default +7 days) → ISSUED / PARTIALLY_PAID / PAID, which follow the payments on its memberships automatically (any payment counts, not only ones made on the invoice). `state` adds OVERDUE. Issued invoices don't change: void and issue a new one. A membership is on at most one live invoice. Reading: `payments.view`; create/issue/void: `billing.manage`; paying: `payments.record`.",
+      "item": [
+        {
+          "name": "List invoices",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/invoices?open=true",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "invoices"
+              ],
+              "query": [
+                {
+                  "key": "open",
+                  "value": "true"
+                }
+              ]
+            },
+            "description": "Filters: status, open=true, overdue=true, billingAccountId, memberId, q (number), from/to (issue date). `totals`: open and overdue amounts across all invoices."
+          }
+        },
+        {
+          "name": "Draft invoice for an account",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/invoices",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "invoices"
+              ]
+            },
+            "description": "Without subscriptionIds: the account's unpaid memberships not already invoiced (starting in the period, if given).",
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "billingAccountId": "{{billingAccountId}}",
+                "periodStart": "2026-12-01",
+                "periodEnd": "2026-12-31",
+                "notes": "December memberships"
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300) { const d = pm.response.json(); const v = d.id; if (v) pm.collectionVariables.set('invoiceId', v); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Issue invoice for a member now",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/invoices",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "invoices"
+              ]
+            },
+            "description": "E.g. a member whose employer reimburses them. Pass subscriptionIds to choose; a paid membership gives an invoice that is already PAID.",
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "memberId": "{{memberId}}",
+                "issue": true,
+                "dueDate": "2026-12-07"
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300) { const d = pm.response.json(); const v = d.id; if (v) pm.collectionVariables.set('invoiceId', v); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get invoice",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/invoices/{{invoiceId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "invoices",
+                "{{invoiceId}}"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300) { const l = pm.response.json().lines; if (l && l.length) pm.collectionVariables.set('invoiceLineId', l[l.length - 1].id); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Invoice document",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/invoices/{{invoiceId}}/document",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "invoices",
+                "{{invoiceId}}",
+                "document"
+              ]
+            },
+            "description": "Gym details, bill-to, lines, totals with labels — for printing / PDF / WhatsApp. Issued invoices only."
+          }
+        },
+        {
+          "name": "Add memberships to draft",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/invoices/{{invoiceId}}/lines",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "invoices",
+                "{{invoiceId}}",
+                "lines"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "subscriptionIds": [
+                  "{{subscriptionId}}"
+                ]
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Remove line from draft",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/invoices/{{invoiceId}}/lines/{{invoiceLineId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "invoices",
+                "{{invoiceId}}",
+                "lines",
+                "{{invoiceLineId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Update invoice",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/invoices/{{invoiceId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "invoices",
+                "{{invoiceId}}"
+              ]
+            },
+            "description": "Drafts: period, due date, notes, branch. Issued: due date and notes only.",
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "dueDate": "2026-12-10",
+                "notes": "Pay by bank transfer"
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Issue draft",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/invoices/{{invoiceId}}/issue",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "invoices",
+                "{{invoiceId}}",
+                "issue"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "dueDate": "2026-12-07"
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Pay invoice",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/invoices/{{invoiceId}}/payments",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "invoices",
+                "{{invoiceId}}",
+                "payments"
+              ]
+            },
+            "description": "Payment from the invoice's payer, spread over its memberships in order; anything above the balance is kept as credit.",
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "amount": 90000,
+                "method": "BANK_TRANSFER",
+                "reference": "TRF 2026-12-05"
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300) { const d = pm.response.json(); const v = d.payment.id; if (v) pm.collectionVariables.set('paymentId', v); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Void invoice",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/invoices/{{invoiceId}}/void",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "invoices",
+                "{{invoiceId}}",
+                "void"
+              ]
+            },
+            "description": "Payments stay on the memberships; they can go on a new invoice.",
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "reason": "Wrong list — reissued"
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Delete draft",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/invoices/{{invoiceId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "invoices",
+                "{{invoiceId}}"
+              ]
             }
           }
         }

@@ -357,6 +357,16 @@ export const groupSubscriptionsSchema = z
     allowStacking: z.boolean().default(false),
     /** Return what would happen without saving anything. */
     dryRun: z.boolean().default(false),
+    /** Also bill the created memberships on one invoice to the paying account. */
+    invoice: z
+      .object({
+        issue: z.boolean().default(true),
+        dueDate: calendarDate.optional(),
+        periodStart: calendarDate.optional(),
+        periodEnd: calendarDate.optional(),
+        notes: optionalText(2000),
+      })
+      .optional(),
   })
   .superRefine(refineSale);
 
@@ -535,6 +545,82 @@ export const paymentListQuerySchema = z.object({
     .transform((v) => v === 'true'),
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(25),
+});
+
+// ---------- Invoices ----------
+const invoiceFields = {
+  /** Billing period shown on the invoice (e.g. the month). Also limits which memberships are picked. */
+  periodStart: calendarDate.nullable().optional(),
+  periodEnd: calendarDate.nullable().optional(),
+  /** Pay by. Default when issued: 7 days after issue. */
+  dueDate: calendarDate.nullable().optional(),
+  notes: optionalText(2000),
+  branchId: z.string().uuid().nullable().optional(),
+};
+function refinePeriod(v: { periodStart?: string | null; periodEnd?: string | null }, ctx: z.RefinementCtx) {
+  if (v.periodStart && v.periodEnd && v.periodEnd < v.periodStart) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['periodEnd'], message: 'End must be on or after the start' });
+  }
+}
+const subscriptionIdList = z
+  .array(z.string().uuid())
+  .min(1)
+  .max(500)
+  .transform((ids) => [...new Set(ids)]);
+
+export const createInvoiceSchema = z
+  .object({
+    /** Bill to: a billing account (company / group organiser) or a member. Exactly one. */
+    billingAccountId: z.string().uuid().optional(),
+    memberId: z.string().uuid().optional(),
+    /** Memberships to bill. Default: the payer's unpaid memberships not on another invoice
+     *  (starting within the period, if one is given). */
+    subscriptionIds: subscriptionIdList.optional(),
+    /** Issue straight away instead of saving a draft. */
+    issue: z.boolean().default(false),
+    ...invoiceFields,
+  })
+  .superRefine((v, ctx) => {
+    if (!!v.billingAccountId === !!v.memberId) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['billingAccountId'], message: 'Bill a billing account or a member' });
+    }
+    refinePeriod(v, ctx);
+  });
+
+export const updateInvoiceSchema = z.object(invoiceFields).partial().superRefine(refinePeriod);
+export const addInvoiceLinesSchema = z.object({ subscriptionIds: subscriptionIdList });
+export const issueInvoiceSchema = z.object({ dueDate: calendarDate.optional() });
+
+export const payInvoiceSchema = z
+  .object({
+    amount: z.number().int().min(1, 'Amount must be greater than zero'),
+    ...paymentMethodFields,
+    paidAt: z.string().datetime({ offset: true }).optional(),
+    notes: optionalText(1000),
+  })
+  .superRefine(refineMethod);
+
+export const invoiceListQuerySchema = z.object({
+  status: z.enum(['DRAFT', 'ISSUED', 'PARTIALLY_PAID', 'PAID', 'VOID']).optional(),
+  /** Issued, not fully paid, past the due date. */
+  overdue: z.enum(['true', 'false']).optional().transform((v) => (v == null ? undefined : v === 'true')),
+  /** Issued and not fully paid. */
+  open: z.enum(['true', 'false']).optional().transform((v) => (v == null ? undefined : v === 'true')),
+  billingAccountId: z.string().uuid().optional(),
+  memberId: z.string().uuid().optional(),
+  /** Invoice number. */
+  q: z.string().trim().max(50).optional(),
+  from: calendarDate.optional(),
+  to: calendarDate.optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(25),
+});
+
+export const statementQuerySchema = z.object({
+  /** Default: first day of the current month. */
+  from: calendarDate.optional(),
+  /** Default: today. */
+  to: calendarDate.optional(),
 });
 
 export const auditListQuerySchema = z.object({

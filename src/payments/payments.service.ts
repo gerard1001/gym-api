@@ -30,6 +30,8 @@ export type AllocationMode =
   | { mode: 'subscription'; subscriptionId: string }
   /** Oldest unpaid memberships of the payer first. */
   | { mode: 'auto' }
+  /** The invoice's memberships in line order (allocations remember the invoice). */
+  | { mode: 'invoice'; invoiceId: string }
   | { mode: 'none' };
 
 export interface RecordInput {
@@ -49,6 +51,7 @@ const FULL = {
   allocations: {
     include: {
       refundAllocations: true,
+      invoice: { select: { id: true, invoiceNumber: true } },
       subscription: {
         select: {
           id: true,
@@ -121,6 +124,7 @@ export class PaymentsService {
           startDate: fromDbDate(a.subscription.startDate),
           endDate: fromDbDate(a.subscription.endDate),
           member: a.subscription.member,
+          invoice: a.invoice,
           amount: money.allocNet(a),
           refunded: a.amount - money.allocNet(a),
         }))
@@ -246,6 +250,21 @@ export class PaymentsService {
         allocated = [{ subscriptionId: sub.id, amount }];
         await this.ledger.allocate(tx, loaded, allocated);
       }
+    } else if (allocation.mode === 'invoice') {
+      const lines = await tx.invoiceLine.findMany({ where: { invoiceId: allocation.invoiceId, active: true, subscriptionId: { not: null } }, orderBy: { sortOrder: 'asc' } });
+      const ids = lines.map((l) => l.subscriptionId!);
+      await this.ledger.lockSubscriptions(tx, ids);
+      const subs = await tx.subscription.findMany({ where: { id: { in: ids } } });
+      let left = input.amount;
+      for (const id of ids) {
+        const owed = owedOn(subs.find((x) => x.id === id)!);
+        if (left <= 0) break;
+        if (owed <= 0) continue;
+        const amount = Math.min(owed, left);
+        allocated.push({ subscriptionId: id, amount });
+        left -= amount;
+      }
+      if (allocated.length) await this.ledger.allocate(tx, loaded, allocated, allocation.invoiceId);
     } else if (allocation.mode === 'auto') {
       allocated = await this.ledger.autoAllocate(tx, input.payer, [payment.id]);
     }

@@ -40,6 +40,8 @@ export const TENANT_MODELS = new Set<string>([
   'PaymentAllocation',
   'PaymentRefund',
   'PaymentRefundAllocation',
+  'Invoice',
+  'InvoiceLine',
 ]);
 
 export const tenantIsolation = Prisma.defineExtension({
