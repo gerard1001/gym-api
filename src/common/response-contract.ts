@@ -9,6 +9,7 @@ import type { AuthService } from '../auth/auth.service';
 import type { SessionService } from '../auth/session.service';
 import type { DashboardController } from '../dashboard/dashboard.controller';
 import type { InvoicesService } from '../invoices/invoices.service';
+import type { InvoicesController } from '../invoices/invoices.controller';
 import type { StatementsService } from '../invoices/statements.service';
 import type { MembersService } from '../members/members.service';
 import type { MembersController } from '../members/members.controller';
@@ -58,6 +59,15 @@ export type Contract = [
   Expect<Same<Returns<PaymentsService['list']>, S.PaymentList>>,
   Expect<Same<Returns<InvoicesService['get']>, S.InvoiceDetail>>,
   Expect<Same<Returns<InvoicesService['list']>, S.InvoiceList>>,
+  Expect<Same<Returns<InvoicesController['create']>, S.InvoiceDetail>>,
+  Expect<Same<Returns<InvoicesController['update']>, S.InvoiceDetail>>,
+  Expect<Same<Returns<InvoicesController['addLines']>, S.InvoiceDetail>>,
+  Expect<Same<Returns<InvoicesController['removeLine']>, S.InvoiceDetail>>,
+  Expect<Same<Returns<InvoicesController['issue']>, S.InvoiceDetail>>,
+  Expect<Same<Returns<InvoicesController['void']>, S.InvoiceDetail>>,
+  Expect<Same<Returns<InvoicesController['remove']>, S.InvoiceDeleted>>,
+  Expect<Same<Returns<InvoicesController['document']>, S.InvoiceDocument>>,
+  Expect<Same<Returns<InvoicesController['pay']>, S.InvoicePaid>>,
   Expect<Same<Returns<StatementsService['forMember']>, S.MemberStatement>>,
   Expect<Same<Returns<StatementsService['forAccount']>, S.AccountStatement>>,
   Expect<Same<Returns<DashboardController['get']>, S.DashboardResponse>>,

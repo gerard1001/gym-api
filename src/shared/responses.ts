@@ -586,6 +586,45 @@ export interface InvoiceDetail extends InvoiceBase {
   lines: InvoiceLine[];
 }
 
+/** DELETE /invoices/:id (drafts only). */
+export interface InvoiceDeleted {
+  deleted: boolean;
+}
+
+/**
+ * POST /invoices/:id/payments: records one payment against the invoice's memberships.
+ * `replayed` = the Idempotency-Key matched an earlier request; nothing new was recorded.
+ */
+export interface InvoicePaid {
+  invoice: InvoiceDetail;
+  payment: PaymentDetail;
+  replayed: boolean;
+}
+
+/** GET /invoices/:id/document: ready-to-print invoice; `*Label` fields are formatted money ("RWF 30,000"). */
+export interface InvoiceDocument {
+  gym: { name: string; address: string | null; phone: string; email: string; logoUrl: string | null };
+  /** Null while DRAFT (print as "Draft"). */
+  invoiceNumber: string | null;
+  state: InvoiceState;
+  /** Day issued, in the gym's timezone. */
+  issuedOn: CalendarDate | null;
+  dueDate: CalendarDate | null;
+  period: { start: CalendarDate | null; end: CalendarDate | null } | null;
+  billTo: { name: string; contactName: string | null; phone: string | null; email: string | null; address: string | null };
+  lines: (Omit<InvoiceLine, 'member'> & { member: MemberRef | null; unitPriceLabel: string; lineTotalLabel: string })[];
+  subtotal: number;
+  discountTotal: number;
+  taxTotal: number;
+  total: number;
+  amountPaid: number;
+  balance: number;
+  labels: { subtotal: string; discountTotal: string; total: string; amountPaid: string; balance: string };
+  currency: string;
+  notes: string | null;
+  voidReason: string | null;
+}
+
 export interface InvoiceListItem extends InvoiceBase {
   lineCount: number;
 }
