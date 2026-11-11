@@ -9,6 +9,7 @@ import {
   type MemberListQuery,
   type updateMemberSchema,
 } from '../shared';
+import { toCsv } from '../common/csv';
 import { PrismaService, type ScopedTx } from '../prisma/prisma.service';
 import { AuditService, diff } from '../audit/audit.service';
 import { AppError, notFound } from '../common/errors';
@@ -119,6 +120,7 @@ export class MembersService {
       registrationDate: fromDbDate(m.registrationDate),
       branch: m.branch ?? null,
       archivedAt: m.archivedAt,
+      lastVisitAt: m.lastVisitAt,
       membership: summarize(m.subscriptions, today, expiringSoonDays),
       balance,
     };
@@ -187,6 +189,7 @@ export class MembersService {
       notesCount,
       notes: m.notes,
       archivedAt: m.archivedAt,
+      lastVisitAt: m.lastVisitAt,
       archivedReason: m.archivedReason,
       mergedInto,
       createdAt: m.createdAt,
@@ -355,6 +358,13 @@ export class MembersService {
       const pays = await tx.payment.updateMany({ where: { memberId: dup.id }, data: { memberId: keep.id } });
       const notes = await tx.memberNote.updateMany({ where: { memberId: dup.id }, data: { memberId: keep.id } });
       await tx.billingAccount.updateMany({ where: { memberId: dup.id }, data: { memberId: keep.id } });
+      // Visits move with them; the duplicate's QR code stops working (the kept member's stays).
+      await tx.attendanceRecord.updateMany({ where: { memberId: dup.id }, data: { memberId: keep.id } });
+      await tx.memberQrCode.updateMany({ where: { memberId: dup.id, revokedAt: null }, data: { revokedAt: new Date() } });
+      await tx.memberQrCode.updateMany({ where: { memberId: dup.id }, data: { memberId: keep.id } });
+      if (dup.lastVisitAt && (!keep.lastVisitAt || dup.lastVisitAt > keep.lastVisitAt)) {
+        await tx.member.update({ where: { id: keep.id }, data: { lastVisitAt: dup.lastVisitAt } });
+      }
       const groups = await this.mergeGroupMemberships(tx, dup.id, keep.id);
       await this.mergeUserLinks(tx, dup.id, keep.id);
       if (Object.keys(fill).length) await tx.member.update({ where: { id: keep.id }, data: fill });
@@ -472,16 +482,4 @@ export class MembersService {
 export function visibleNotesWhere(): Prisma.MemberNoteWhereInput {
   if (hasPermission('members.notes_manage')) return {};
   return { OR: [{ isPrivate: false }, { authorUserId: ctx().userId ?? NIL_UUID }] };
-}
-
-function toCsv(rows: unknown[][]): string {
-  const cell = (v: unknown) => {
-    if (v === null || v === undefined) return '';
-    let s = String(v);
-    // Prevent formula injection when opened in Excel.
-    if (/^[=+\-@\t\r]/.test(s) && !/^[+-]?\d/.test(s)) s = `'${s}`;
-    return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-  };
-  // BOM so Excel opens UTF-8 correctly.
-  return '﻿' + rows.map((r) => r.map(cell).join(',')).join('\r\n');
 }

@@ -13,6 +13,11 @@ import { requestContext } from '../common/request-context';
  *  - raw SQL must filter by tenant explicitly.
  */
 export const TENANT_MODELS = new Set<string>([
+  'AttendanceRecord',
+  'GymClass',
+  'ClassSession',
+  'ClassBooking',
+  'MemberQrCode',
   'StaffMembership',
   'Invitation',
   'Member',

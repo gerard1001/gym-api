@@ -40,6 +40,13 @@ import { InvoicesController, StatementsController } from './invoices/invoices.co
 import { InvoicesService } from './invoices/invoices.service';
 import { StatementsService } from './invoices/statements.service';
 import { DashboardController } from './dashboard/dashboard.controller';
+import { ReportsController } from './reports/reports.controller';
+import { AttendanceController } from './attendance/attendance.controller';
+import { AttendanceService } from './attendance/attendance.service';
+import { MemberQrService } from './attendance/member-qr.service';
+import { ClassesController } from './classes/classes.controller';
+import { ClassesService } from './classes/classes.service';
+import { ReportsService } from './reports/reports.service';
 import { AdminController } from './admin/admin.controller';
 import { HealthController } from './health.controller';
 import { PublicController } from './public/public.controller';
@@ -75,9 +82,16 @@ import { PublicController } from './public/public.controller';
     InvoicesController,
     StatementsController,
     DashboardController,
+    ReportsController,
+    AttendanceController,
+    ClassesController,
     AdminController,
   ],
   providers: [
+    ReportsService,
+    AttendanceService,
+    MemberQrService,
+    ClassesService,
     AuthService,
     SessionService,
     AuthTokensService,

@@ -164,3 +164,23 @@ export const DISCOUNT_SKIP_REASONS = [
   'PROMOTION_MEMBER_LIMIT',
 ] as const;
 export type DiscountSkipReason = (typeof DISCOUNT_SKIP_REASONS)[number];
+
+/** What the door does when a member is not covered or owes money (gym setting). */
+export const DOOR_POLICIES = ['ALLOW', 'WARN', 'BLOCK'] as const;
+export type DoorPolicy = (typeof DOOR_POLICIES)[number];
+
+export const ATTENDANCE_METHODS = ['MANUAL', 'QR', 'KIOSK'] as const;
+export type AttendanceMethod = (typeof ATTENDANCE_METHODS)[number];
+
+/** Why a check-in got the result it did. */
+export const DOOR_STATUSES = ['ACTIVE', 'EXPIRING_SOON', 'EXPIRED', 'NO_MEMBERSHIP', 'UPCOMING', 'FROZEN', 'VISITS_USED_UP', 'OWING'] as const;
+export type DoorStatus = (typeof DOOR_STATUSES)[number];
+
+export const CLASS_STATUSES = ['ACTIVE', 'ARCHIVED'] as const;
+export type ClassStatus = (typeof CLASS_STATUSES)[number];
+
+export const CLASS_SESSION_STATUSES = ['SCHEDULED', 'CANCELLED'] as const;
+export type ClassSessionStatus = (typeof CLASS_SESSION_STATUSES)[number];
+
+export const BOOKING_STATUSES = ['BOOKED', 'WAITLISTED', 'CANCELLED', 'ATTENDED', 'NO_SHOW'] as const;
+export type BookingStatus = (typeof BOOKING_STATUSES)[number];

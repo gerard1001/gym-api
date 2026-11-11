@@ -1,0 +1,73 @@
+import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
+import type { z } from 'zod';
+import { attendanceListQuerySchema, checkInSchema, doorStatusQuerySchema, reasonSchema } from '../shared';
+import { RequirePermissions } from '../common/decorators';
+import { ZodPipe } from '../common/zod.pipe';
+import { AttendanceService } from './attendance.service';
+import { MemberQrService } from './member-qr.service';
+
+@Controller()
+export class AttendanceController {
+  constructor(
+    private readonly attendance: AttendanceService,
+    private readonly qr: MemberQrService,
+  ) {}
+
+  /** What the door would say for a member or a scanned code, without checking in. */
+  @Get('attendance/status')
+  @RequirePermissions('attendance.checkin')
+  status(@Query(new ZodPipe(doorStatusQuerySchema)) q: z.infer<typeof doorStatusQuerySchema>) {
+    return this.attendance.status(q);
+  }
+
+  /** Check a member in (search or QR). Always 200: outcome CHECKED_IN, ALREADY_IN or REFUSED. */
+  @Post('attendance/check-in')
+  @HttpCode(200)
+  @RequirePermissions('attendance.checkin')
+  checkIn(@Body(new ZodPipe(checkInSchema)) body: z.infer<typeof checkInSchema>) {
+    return this.attendance.checkIn(body);
+  }
+
+  @Get('attendance')
+  @RequirePermissions('members.view')
+  list(@Query(new ZodPipe(attendanceListQuerySchema)) q: z.infer<typeof attendanceListQuerySchema>) {
+    return this.attendance.list(q);
+  }
+
+  /** Undo a mistaken check-in (a visit-pack visit is given back). */
+  @Post('attendance/:id/void')
+  @HttpCode(200)
+  @RequirePermissions('attendance.checkin')
+  void(@Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(reasonSchema)) body: z.infer<typeof reasonSchema>) {
+    return this.attendance.void(id, body.reason);
+  }
+
+  @Post('attendance/:id/check-out')
+  @HttpCode(200)
+  @RequirePermissions('attendance.checkin')
+  checkOut(@Param('id', ParseUUIDPipe) id: string) {
+    return this.attendance.checkOut(id);
+  }
+
+  // ---------- Member QR code ----------
+
+  @Get('members/:id/qr-code')
+  @RequirePermissions('members.view')
+  qrStatus(@Param('id', ParseUUIDPipe) id: string) {
+    return this.qr.get(id);
+  }
+
+  /** Make a new code (replaces the old one). The code is in the response only this once. */
+  @Post('members/:id/qr-code')
+  @RequirePermissions('members.edit')
+  issueQr(@Param('id', ParseUUIDPipe) id: string) {
+    return this.qr.issue(id);
+  }
+
+  @Delete('members/:id/qr-code')
+  @HttpCode(200)
+  @RequirePermissions('members.edit')
+  revokeQr(@Param('id', ParseUUIDPipe) id: string) {
+    return this.qr.revoke(id);
+  }
+}

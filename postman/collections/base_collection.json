@@ -119,6 +119,26 @@
     {
       "key": "invoiceLineId",
       "value": ""
+    },
+    {
+      "key": "attendanceId",
+      "value": ""
+    },
+    {
+      "key": "memberQr",
+      "value": ""
+    },
+    {
+      "key": "classId",
+      "value": ""
+    },
+    {
+      "key": "classSessionId",
+      "value": ""
+    },
+    {
+      "key": "classBookingId",
+      "value": ""
     }
   ],
   "item": [
@@ -5138,6 +5158,1006 @@
                 "{{invoiceId}}"
               ]
             }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Reports",
+      "description": "Owner / manager reports (reports.view).",
+      "item": [
+        {
+          "name": "Revenue by day",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/reports/revenue?groupBy=day&from=2026-11-01&to=2026-11-30",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "reports",
+                "revenue"
+              ],
+              "query": [
+                {
+                  "key": "groupBy",
+                  "value": "day"
+                },
+                {
+                  "key": "from",
+                  "value": "2026-11-01"
+                },
+                {
+                  "key": "to",
+                  "value": "2026-11-30"
+                }
+              ]
+            },
+            "description": "Money in and out per day (every day listed). groupBy: day | month | branch | method | staff. Optional branchId. Day grouping: up to 366 days."
+          }
+        },
+        {
+          "name": "Revenue by branch",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/reports/revenue?groupBy=branch",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "reports",
+                "revenue"
+              ],
+              "query": [
+                {
+                  "key": "groupBy",
+                  "value": "branch"
+                }
+              ]
+            },
+            "description": "This month so far, per branch; key null = no branch."
+          }
+        },
+        {
+          "name": "Revenue by staff",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/reports/revenue?groupBy=staff",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "reports",
+                "revenue"
+              ],
+              "query": [
+                {
+                  "key": "groupBy",
+                  "value": "staff"
+                }
+              ]
+            },
+            "description": "Payments by who recorded them, refunds by who handed the money back."
+          }
+        },
+        {
+          "name": "Retention",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/reports/retention?from=2026-10-01&to=2026-11-30&graceDays=7",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "reports",
+                "retention"
+              ],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "2026-10-01"
+                },
+                {
+                  "key": "to",
+                  "value": "2026-11-30"
+                },
+                {
+                  "key": "graceDays",
+                  "value": "7"
+                }
+              ]
+            },
+            "description": "Memberships that ended in the period: on time / within grace / later / pending / lapsed, renewal rate, by plan, and members not back yet."
+          }
+        },
+        {
+          "name": "Payments export (CSV)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/payments/export.csv?from=2026-11-01&to=2026-11-30",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "payments",
+                "export.csv"
+              ],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "2026-11-01"
+                },
+                {
+                  "key": "to",
+                  "value": "2026-11-30"
+                }
+              ]
+            },
+            "description": "Same filters as GET /payments. Needs payments.view and reports.view."
+          }
+        },
+        {
+          "name": "Attendance (busiest hours)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/reports/attendance?from=2026-11-01&to=2026-11-30",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "reports",
+                "attendance"
+              ],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "2026-11-01"
+                },
+                {
+                  "key": "to",
+                  "value": "2026-11-30"
+                }
+              ]
+            },
+            "description": "Visits per day, hour (0–23) and weekday, gym time. reports.view."
+          }
+        },
+        {
+          "name": "Inactive members",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/reports/inactive-members?days=14",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "reports",
+                "inactive-members"
+              ],
+              "query": [
+                {
+                  "key": "days",
+                  "value": "14"
+                }
+              ]
+            },
+            "description": "Covered today but no visit for N days, or never. members.view."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Attendance",
+      "description": "Check-in at the door (attendance.checkin), member QR codes, attendance history.",
+      "item": [
+        {
+          "name": "Door status (member)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/attendance/status?memberId={{memberId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "attendance",
+                "status"
+              ],
+              "query": [
+                {
+                  "key": "memberId",
+                  "value": "{{memberId}}"
+                }
+              ]
+            },
+            "description": "What the door would say, without checking in."
+          }
+        },
+        {
+          "name": "Door status (QR)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/attendance/status?qr={{memberQr}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "attendance",
+                "status"
+              ],
+              "query": [
+                {
+                  "key": "qr",
+                  "value": "{{memberQr}}"
+                }
+              ]
+            },
+            "description": "Same, from a scanned QR code."
+          }
+        },
+        {
+          "name": "Check in (search)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/attendance/check-in",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "attendance",
+                "check-in"
+              ],
+              "query": []
+            },
+            "description": "Always 200: outcome CHECKED_IN, ALREADY_IN (within 10 min) or REFUSED (gym rule blocks).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"memberId\": \"{{memberId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) { const b = pm.response.json(); if (b.record) pm.collectionVariables.set('attendanceId', b.record.id); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Check in (QR)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/attendance/check-in",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "attendance",
+                "check-in"
+              ],
+              "query": []
+            },
+            "description": "Scanned code.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"qr\": \"{{memberQr}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) { const b = pm.response.json(); if (b.record) pm.collectionVariables.set('attendanceId', b.record.id); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Check in with override",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/attendance/check-in",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "attendance",
+                "check-in"
+              ],
+              "query": []
+            },
+            "description": "Let in although the rules block. Needs attendance.override.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"memberId\": \"{{memberId}}\",\n  \"override\": {\n    \"reason\": \"Paying tomorrow\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) { const b = pm.response.json(); if (b.record) pm.collectionVariables.set('attendanceId', b.record.id); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Check-ins today",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/attendance?result=all",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "attendance"
+              ],
+              "query": [
+                {
+                  "key": "result",
+                  "value": "all"
+                }
+              ]
+            },
+            "description": "from/to (default today), memberId, branchId, result=all|allowed|refused|voided, page."
+          }
+        },
+        {
+          "name": "Undo check-in",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/attendance/{{attendanceId}}/void",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "attendance",
+                "{{attendanceId}}",
+                "void"
+              ],
+              "query": []
+            },
+            "description": "A visit-pack visit is given back.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Checked in the wrong member\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Check out",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/attendance/{{attendanceId}}/check-out",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "attendance",
+                "{{attendanceId}}",
+                "check-out"
+              ],
+              "query": []
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Member QR code status",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/members/{{memberId}}/qr-code",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "members",
+                "{{memberId}}",
+                "qr-code"
+              ],
+              "query": []
+            },
+            "description": "Whether a live code exists (never the code)."
+          }
+        },
+        {
+          "name": "Issue member QR code",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/members/{{memberId}}/qr-code",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "members",
+                "{{memberId}}",
+                "qr-code"
+              ],
+              "query": []
+            },
+            "description": "Replaces the old code. `qr` is returned only now."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) pm.collectionVariables.set('memberQr', pm.response.json().qr);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Revoke member QR code",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/members/{{memberId}}/qr-code",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "members",
+                "{{memberId}}",
+                "qr-code"
+              ],
+              "query": []
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Door rules (gym settings)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/tenant",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tenant"
+              ],
+              "query": []
+            },
+            "description": "ALLOW | WARN | BLOCK for not covered and for owing. settings.manage.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"checkInWhenExpired\": \"WARN\",\n  \"checkInWhenOwing\": \"ALLOW\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Classes",
+      "description": "Classes and the timetable. Read: members.view; plan: classes.manage; book / mark attendance: classes.book (receptionists and trainers).",
+      "item": [
+        {
+          "name": "List classes",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/classes?includeArchived=false",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "classes"
+              ],
+              "query": [
+                {
+                  "key": "includeArchived",
+                  "value": "false"
+                }
+              ]
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Create class",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/classes",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "classes"
+              ],
+              "query": []
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Zumba\",\n  \"description\": \"Dance cardio\",\n  \"defaultCapacity\": 20,\n  \"defaultDurationMinutes\": 45,\n  \"color\": \"#E11D48\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) pm.collectionVariables.set('classId', pm.response.json().id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Update class",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/classes/{{classId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "classes",
+                "{{classId}}"
+              ],
+              "query": []
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"defaultCapacity\": 25\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Schedule weekly sessions",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/classes/{{classId}}/sessions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "classes",
+                "{{classId}}",
+                "sessions"
+              ],
+              "query": []
+            },
+            "description": "Gym time. One session without repeat. Up to 100 at once.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"date\": \"2026-11-16\",\n  \"startTime\": \"18:00\",\n  \"trainerId\": \"{{staffId}}\",\n  \"repeat\": {\n    \"weekdays\": [\n      1,\n      3,\n      5\n    ],\n    \"until\": \"2026-12-31\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) pm.collectionVariables.set('classSessionId', pm.response.json().sessions[0].id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Timetable",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/class-sessions?from=2026-11-16&to=2026-11-22",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "class-sessions"
+              ],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "2026-11-16"
+                },
+                {
+                  "key": "to",
+                  "value": "2026-11-22"
+                }
+              ]
+            },
+            "description": "Default: next 7 days. classId, branchId, trainerId (or me), includeCancelled."
+          }
+        },
+        {
+          "name": "My sessions (trainer)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/class-sessions?trainerId=me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "class-sessions"
+              ],
+              "query": [
+                {
+                  "key": "trainerId",
+                  "value": "me"
+                }
+              ]
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Session detail",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/class-sessions/{{classSessionId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "class-sessions",
+                "{{classSessionId}}"
+              ],
+              "query": []
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Change session",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/class-sessions/{{classSessionId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "class-sessions",
+                "{{classSessionId}}"
+              ],
+              "query": []
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"startTime\": \"19:00\",\n  \"capacity\": 15\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Cancel session",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/class-sessions/{{classSessionId}}/cancel",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "class-sessions",
+                "{{classSessionId}}",
+                "cancel"
+              ],
+              "query": []
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Trainer sick\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Book member",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/class-sessions/{{classSessionId}}/bookings",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "class-sessions",
+                "{{classSessionId}}",
+                "bookings"
+              ],
+              "query": []
+            },
+            "description": "WAITLISTED when full; covered says whether a membership covers that day.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"memberId\": \"{{memberId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) pm.collectionVariables.set('classBookingId', pm.response.json().id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Cancel booking",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/class-sessions/{{classSessionId}}/bookings/{{classBookingId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "class-sessions",
+                "{{classSessionId}}",
+                "bookings",
+                "{{classBookingId}}"
+              ],
+              "query": []
+            },
+            "description": "The first on the waitlist takes the place."
+          }
+        },
+        {
+          "name": "Mark attended",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/class-sessions/{{classSessionId}}/bookings/{{classBookingId}}/attend",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "class-sessions",
+                "{{classSessionId}}",
+                "bookings",
+                "{{classBookingId}}",
+                "attend"
+              ],
+              "query": []
+            },
+            "description": "Checks them in at the door unless already in that day; door rules apply."
+          }
+        },
+        {
+          "name": "Mark no-show",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/class-sessions/{{classSessionId}}/bookings/{{classBookingId}}/no-show",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "class-sessions",
+                "{{classSessionId}}",
+                "bookings",
+                "{{classBookingId}}",
+                "no-show"
+              ],
+              "query": []
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Member's class bookings",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/members/{{memberId}}/class-bookings?past=false",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "members",
+                "{{memberId}}",
+                "class-bookings"
+              ],
+              "query": [
+                {
+                  "key": "past",
+                  "value": "false"
+                }
+              ]
+            },
+            "description": ""
           }
         }
       ]

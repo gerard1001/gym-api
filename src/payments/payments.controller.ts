@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Headers, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Header, Res, Get, Headers, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
 import type { z } from 'zod';
 import {
   allocatePaymentSchema,
@@ -12,7 +12,9 @@ import {
   unallocatePaymentSchema,
   updatePaymentSchema,
 } from '../shared';
+import type { Response } from 'express';
 import { RequirePermissions } from '../common/decorators';
+import { gymToday } from '../common/request-context';
 import { ZodPipe } from '../common/zod.pipe';
 import { PaymentsService } from './payments.service';
 import { RefundsService } from './refunds.service';
@@ -28,6 +30,18 @@ export class PaymentsController {
   @RequirePermissions('payments.view')
   list(@Query(new ZodPipe(paymentListQuerySchema)) q: z.infer<typeof paymentListQuerySchema>) {
     return this.payments.list(q);
+  }
+
+  /**
+   * Spreadsheet of payments, same filters as the list. Needs reports.view too: a download over any
+   * period is revenue (the list's totals for staff without it cover today only).
+   */
+  @Get('export.csv')
+  @RequirePermissions('payments.view', 'reports.view')
+  @Header('Content-Type', 'text/csv; charset=utf-8')
+  async export(@Query(new ZodPipe(paymentListQuerySchema)) q: z.infer<typeof paymentListQuerySchema>, @Res({ passthrough: true }) res: Response) {
+    res.setHeader('Content-Disposition', `attachment; filename="payments-${q.from ?? 'all'}-to-${q.to ?? gymToday()}.csv"`);
+    return this.payments.exportCsv(q);
   }
 
   /** Send an `Idempotency-Key` header so a double-click or retried request records the payment once. */

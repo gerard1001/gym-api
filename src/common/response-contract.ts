@@ -27,6 +27,9 @@ import type { GroupsController } from '../groups/groups.controller';
 import type { PaymentsController, RefundsController } from '../payments/payments.controller';
 import type { PlansController } from '../plans/plans.controller';
 import type { InvitationsController, StaffController } from '../staff/staff.controller';
+import type { ReportsController } from '../reports/reports.controller';
+import type { AttendanceController } from '../attendance/attendance.controller';
+import type { ClassesController } from '../classes/classes.controller';
 import type * as S from '../shared/responses';
 
 /** What JSON.stringify makes of a value: Dates become strings, undefined fields become optional. */
@@ -154,6 +157,32 @@ export type Contract = [
   Expect<Same<Returns<SubscriptionsController['suspend']>, S.FreezeChange>>,
   Expect<Same<Returns<SubscriptionsController['resume']>, S.FreezeChange>>,
   Expect<Same<Returns<SubscriptionsController['overlaps']>, S.MembershipOverlapReport>>,
+  Expect<Same<Returns<ReportsController['revenue']>, S.RevenueReport>>,
+  Expect<Same<Returns<ReportsController['retention']>, S.RetentionReport>>,
+  Expect<Same<Returns<ReportsController['attendance']>, S.AttendanceReport>>,
+  Expect<Same<Returns<ReportsController['inactive']>, S.InactiveMembersReport>>,
+  Expect<Same<Returns<AttendanceController['status']>, S.DoorView>>,
+  Expect<Same<Returns<AttendanceController['checkIn']>, S.CheckInResponse>>,
+  Expect<Same<Returns<AttendanceController['list']>, S.AttendanceList>>,
+  Expect<Same<Returns<AttendanceController['void']>, S.AttendanceItem>>,
+  Expect<Same<Returns<AttendanceController['checkOut']>, S.AttendanceItem>>,
+  Expect<Same<Returns<AttendanceController['qrStatus']>, S.MemberQrStatus>>,
+  Expect<Same<Returns<AttendanceController['issueQr']>, S.MemberQrIssued>>,
+  Expect<Same<Returns<AttendanceController['revokeQr']>, S.MemberQrRevoked>>,
+  Expect<Same<Returns<ClassesController['listClasses']>, S.GymClassListItem[]>>,
+  Expect<Same<Returns<ClassesController['createClass']>, S.GymClass>>,
+  Expect<Same<Returns<ClassesController['getClass']>, S.GymClass>>,
+  Expect<Same<Returns<ClassesController['updateClass']>, S.GymClass>>,
+  Expect<Same<Returns<ClassesController['createSessions']>, S.ClassSessionsCreated>>,
+  Expect<Same<Returns<ClassesController['listSessions']>, S.ClassTimetable>>,
+  Expect<Same<Returns<ClassesController['getSession']>, S.ClassSessionDetail>>,
+  Expect<Same<Returns<ClassesController['updateSession']>, S.ClassSessionDetail>>,
+  Expect<Same<Returns<ClassesController['cancelSession']>, S.ClassSessionDetail>>,
+  Expect<Same<Returns<ClassesController['book']>, S.ClassBookingCreated>>,
+  Expect<Same<Returns<ClassesController['cancelBooking']>, S.ClassSessionDetail>>,
+  Expect<Same<Returns<ClassesController['attend']>, S.ClassAttendResponse>>,
+  Expect<Same<Returns<ClassesController['noShow']>, S.ClassBooking>>,
+  Expect<Same<Returns<ClassesController['memberBookings']>, S.MemberClassBooking[]>>,
 
   // before/after are free-form JSON (Prisma JsonValue), too recursive to compare; the rest must match.
   Expect<Same<Omit<Returns<AuditController['list']>['items'][number], 'before' | 'after'>, Omit<S.AuditEntry, 'before' | 'after'>>>,

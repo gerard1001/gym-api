@@ -194,6 +194,37 @@ enum InvoiceStatus {
 
 /// REQUESTED → COMPLETED (money handed back) or REJECTED. Staff who may approve refunds
 /// record them as COMPLETED directly.
+/// What the door does when a member is not covered (expired, frozen, no visits left) or owes money.
+enum DoorPolicy {
+  ALLOW
+  WARN
+  BLOCK
+}
+
+enum AttendanceMethod {
+  MANUAL
+  QR
+  KIOSK
+}
+
+enum ClassStatus {
+  ACTIVE
+  ARCHIVED
+}
+
+enum ClassSessionStatus {
+  SCHEDULED
+  CANCELLED
+}
+
+enum BookingStatus {
+  BOOKED
+  WAITLISTED
+  CANCELLED
+  ATTENDED
+  NO_SHOW
+}
+
 enum RefundStatus {
   REQUESTED
   REJECTED
@@ -233,8 +264,12 @@ model Tenant {
   /// Legacy free-text hours; structured hours live in branch_operating_hours.
   openingHours       String?
   showPricesPublicly Boolean  @default(true)
-  createdAt          DateTime @default(now()) @db.Timestamptz(3)
-  updatedAt          DateTime @updatedAt @db.Timestamptz(3)
+
+  // Check-in at the door. WARN lets them in with a warning; BLOCK needs attendance.override.
+  checkInWhenExpired DoorPolicy @default(WARN)
+  checkInWhenOwing   DoorPolicy @default(ALLOW)
+  createdAt          DateTime   @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime   @updatedAt @db.Timestamptz(3)
 
   staff                 StaffMembership[]
   invitations           Invitation[]
@@ -267,6 +302,11 @@ model Tenant {
   refundAllocations     PaymentRefundAllocation[]
   invoices              Invoice[]
   invoiceLines          InvoiceLine[]
+  attendance            AttendanceRecord[]
+  memberQrCodes         MemberQrCode[]
+  classes               GymClass[]
+  classSessions         ClassSession[]
+  classBookings         ClassBooking[]
 
   @@index([isListed, status])
   @@map("tenants")
@@ -308,10 +348,11 @@ model StaffMembership {
   createdAt DateTime    @default(now()) @db.Timestamptz(3)
   updatedAt DateTime    @updatedAt @db.Timestamptz(3)
 
-  tenant  Tenant        @relation(fields: [tenantId], references: [id])
-  user    User          @relation(fields: [userId], references: [id])
-  branch  Branch?       @relation(fields: [branchId], references: [id])
-  profile StaffProfile?
+  tenant        Tenant         @relation(fields: [tenantId], references: [id])
+  user          User           @relation(fields: [userId], references: [id])
+  branch        Branch?        @relation(fields: [branchId], references: [id])
+  profile       StaffProfile?
+  classSessions ClassSession[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, userId])
@@ -380,6 +421,8 @@ model Member {
   notes                 String?
   archivedAt            DateTime?          @db.Timestamptz(3)
   archivedReason        String?
+  /// Last check-in that let them in (kept in step with attendance_records).
+  lastVisitAt           DateTime?          @db.Timestamptz(3)
   mergedIntoId          String?            @db.Uuid
   createdById           String?            @db.Uuid
   createdAt             DateTime           @default(now()) @db.Timestamptz(3)
@@ -395,6 +438,9 @@ model Member {
   billingAccounts      BillingAccount[]
   promotionRedemptions PromotionRedemption[]
   invoices             Invoice[]
+  attendance           AttendanceRecord[]
+  qrCodes              MemberQrCode[]
+  classBookings        ClassBooking[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, memberNumber])
@@ -519,6 +565,7 @@ model Subscription {
   billingAccount BillingAccount?          @relation(fields: [billingAccountId], references: [id])
   adjustments    SubscriptionAdjustment[]
   freezes        MemberFreeze[]
+  attendance     AttendanceRecord[]
   discounts      SubscriptionDiscount[]
   redemptions    PromotionRedemption[]
 
@@ -876,6 +923,9 @@ model Branch {
   subscriptions Subscription[]
   payments      Payment[]
   invoices      Invoice[]
+  attendance    AttendanceRecord[]
+  classes       GymClass[]
+  classSessions ClassSession[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, name])
@@ -1200,4 +1250,155 @@ model PromotionRedemption {
   @@unique([tenantId, promotionId, subscriptionId])
   @@index([tenantId, promotionId, memberId])
   @@map("promotion_redemptions")
+}
+
+// ---------- Section 8: attendance ----------
+
+/**
+ * One check-in attempt at the door. `allowed` = they went in (counts as a visit); refused attempts
+ * are kept too. Voided rows (undo) never count; a voided visit-pack visit is given back.
+ */
+model AttendanceRecord {
+  id             String           @id @default(uuid()) @db.Uuid
+  tenantId       String           @db.Uuid
+  branchId       String?          @db.Uuid
+  memberId       String           @db.Uuid
+  /// The membership the visit was counted on (null when not covered).
+  subscriptionId String?          @db.Uuid
+  checkedInAt    DateTime         @default(now()) @db.Timestamptz(3)
+  checkedOutAt   DateTime?        @db.Timestamptz(3)
+  method         AttendanceMethod @default(MANUAL)
+  allowed        Boolean
+  /// ACTIVE, EXPIRING_SOON, EXPIRED, NO_MEMBERSHIP, UPCOMING, FROZEN, VISITS_USED_UP, OWING.
+  status         String           @db.VarChar(40)
+  /// Shown at the door, e.g. "Expired 5 days ago".
+  message        String
+  /// Let in although the gym's policy blocks (needs attendance.override and a reason).
+  overrideReason String?
+  /// A visit-pack visit was used by this check-in.
+  visitCounted   Boolean          @default(false)
+  recordedById   String?          @db.Uuid
+  voidedAt       DateTime?        @db.Timestamptz(3)
+  voidedById     String?          @db.Uuid
+  voidReason     String?
+  createdAt      DateTime         @default(now()) @db.Timestamptz(3)
+
+  tenant       Tenant        @relation(fields: [tenantId], references: [id])
+  member       Member        @relation(fields: [tenantId, memberId], references: [tenantId, id])
+  subscription Subscription? @relation(fields: [subscriptionId], references: [id])
+  branch       Branch?       @relation(fields: [branchId], references: [id])
+
+  @@index([tenantId, checkedInAt])
+  @@index([tenantId, memberId, checkedInAt])
+  @@index([subscriptionId])
+  @@map("attendance_records")
+}
+
+/**
+ * A member's QR code for check-in. Only the token's hash is kept; one live code per member.
+ */
+model MemberQrCode {
+  id         String    @id @default(uuid()) @db.Uuid
+  tenantId   String    @db.Uuid
+  memberId   String    @db.Uuid
+  tokenHash  String    @unique
+  issuedAt   DateTime  @default(now()) @db.Timestamptz(3)
+  issuedById String?   @db.Uuid
+  revokedAt  DateTime? @db.Timestamptz(3)
+  lastUsedAt DateTime? @db.Timestamptz(3)
+  createdAt  DateTime  @default(now()) @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+  member Member @relation(fields: [tenantId, memberId], references: [tenantId, id])
+
+  @@index([tenantId, memberId])
+  @@map("member_qr_codes")
+}
+
+// ---------- Section 8: classes ----------
+
+/**
+ * A kind of class the gym runs (Zumba, Spinning, Boxing basics…).
+ */
+model GymClass {
+  id                     String      @id @default(uuid()) @db.Uuid
+  tenantId               String      @db.Uuid
+  branchId               String?     @db.Uuid
+  name                   String      @db.VarChar(160)
+  description            String?
+  /// Places per session unless the session sets its own; null = no limit.
+  defaultCapacity        Int?
+  defaultDurationMinutes Int         @default(60)
+  /// Hex colour for the timetable, e.g. "#E11D48".
+  color                  String?     @db.VarChar(7)
+  status                 ClassStatus @default(ACTIVE)
+  createdAt              DateTime    @default(now()) @db.Timestamptz(3)
+  updatedAt              DateTime    @updatedAt @db.Timestamptz(3)
+
+  tenant   Tenant         @relation(fields: [tenantId], references: [id])
+  branch   Branch?        @relation(fields: [branchId], references: [id])
+  sessions ClassSession[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, name])
+  @@map("classes")
+}
+
+/**
+ * One occurrence of a class on the timetable.
+ */
+model ClassSession {
+  id           String             @id @default(uuid()) @db.Uuid
+  tenantId     String             @db.Uuid
+  classId      String             @db.Uuid
+  branchId     String?            @db.Uuid
+  startsAt     DateTime           @db.Timestamptz(3)
+  endsAt       DateTime           @db.Timestamptz(3)
+  /// null = no limit.
+  capacity     Int?
+  /// Staff member leading it (staff_memberships.id).
+  trainerId    String?            @db.Uuid
+  status       ClassSessionStatus @default(SCHEDULED)
+  cancelReason String?
+  notes        String?
+  createdById  String?            @db.Uuid
+  createdAt    DateTime           @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime           @updatedAt @db.Timestamptz(3)
+
+  tenant   Tenant           @relation(fields: [tenantId], references: [id])
+  class    GymClass         @relation(fields: [tenantId, classId], references: [tenantId, id])
+  branch   Branch?          @relation(fields: [branchId], references: [id])
+  trainer  StaffMembership? @relation(fields: [trainerId], references: [id])
+  bookings ClassBooking[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, startsAt])
+  @@index([tenantId, classId, startsAt])
+  @@map("class_sessions")
+}
+
+/**
+ * A member's place in a session (or on its waitlist).
+ */
+model ClassBooking {
+  id           String        @id @default(uuid()) @db.Uuid
+  tenantId     String        @db.Uuid
+  sessionId    String        @db.Uuid
+  memberId     String        @db.Uuid
+  status       BookingStatus @default(BOOKED)
+  bookedAt     DateTime      @default(now()) @db.Timestamptz(3)
+  cancelledAt  DateTime?     @db.Timestamptz(3)
+  /// The check-in that marked them attended.
+  attendanceId String?       @db.Uuid
+  bookedById   String?       @db.Uuid
+  createdAt    DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime      @updatedAt @db.Timestamptz(3)
+
+  tenant  Tenant       @relation(fields: [tenantId], references: [id])
+  session ClassSession @relation(fields: [tenantId, sessionId], references: [tenantId, id])
+  member  Member       @relation(fields: [tenantId, memberId], references: [tenantId, id])
+
+  @@unique([sessionId, memberId])
+  @@index([tenantId, memberId])
+  @@map("class_bookings")
 }

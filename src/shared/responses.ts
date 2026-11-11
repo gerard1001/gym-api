@@ -8,6 +8,12 @@
  */
 import type { CalendarDate } from './dates';
 import type {
+  AttendanceMethod,
+  BookingStatus,
+  ClassSessionStatus,
+  ClassStatus,
+  DoorPolicy,
+  DoorStatus,
   DiscountSkipReason,
   DiscountSource,
   DiscountScope,
@@ -46,7 +52,7 @@ import type {
   UserStatus,
 } from './enums';
 import type { Permission, StaffRole } from './permissions';
-import type { OverlapResolution } from './schemas';
+import type { OverlapResolution, RevenueGrouping } from './schemas';
 
 /** ISO 8601 timestamp, e.g. "2026-11-11T08:30:00.000Z". */
 export type IsoDateTime = string;
@@ -162,6 +168,10 @@ export interface TenantSettings {
   longitude: number | null;
   openingHours: string | null;
   showPricesPublicly: boolean;
+  /** Door rule when the member is not covered (expired, frozen, no visits left). Default WARN. */
+  checkInWhenExpired: DoorPolicy;
+  /** Door rule when the member owes money. Default ALLOW. */
+  checkInWhenOwing: DoorPolicy;
   logoUrl: string | null;
   coverImageUrl: string | null;
   createdAt: IsoDateTime;
@@ -285,6 +295,8 @@ export interface MemberListItem {
   registrationDate: CalendarDate;
   branch: Ref | null;
   archivedAt: IsoDateTime | null;
+  /** Last check-in that let them in. */
+  lastVisitAt: IsoDateTime | null;
   membership: MembershipInfo;
   /** What the member owes on their own memberships (positive = owes). */
   balance: number;
@@ -400,6 +412,8 @@ export interface MemberDetail {
   notes: string | null;
   archivedAt: IsoDateTime | null;
   archivedReason: string | null;
+  /** Last check-in that let them in. */
+  lastVisitAt: IsoDateTime | null;
   mergedInto: MemberRef | null;
   createdAt: IsoDateTime;
   membership: MembershipInfo;
@@ -1392,4 +1406,290 @@ export interface MembershipOverlapReport {
   members: number;
   pairs: number;
   items: { member: MemberRef & { phone: string; archivedAt: IsoDateTime | null }; overlaps: MembershipOverlap[] }[];
+}
+
+// ---------- Reports (reports.view) ----------
+
+/**
+ * GET /reports/revenue?from&to&groupBy=day|month|branch|method|staff&branchId. Default period:
+ * this month so far; day grouping allows up to 366 days. Payments count when paid, refunds when the
+ * money went back. Days / months are all listed (zeros included); other groupings by net, largest first.
+ * - branch: key null = payments with no branch ("No branch").
+ * - method: refunds count against the method the money went back by.
+ * - staff: payments by who recorded them, refunds by who handed the money back.
+ */
+export interface RevenueReport {
+  from: CalendarDate;
+  to: CalendarDate;
+  currency: string;
+  groupBy: RevenueGrouping;
+  branchId: string | null;
+  totals: { received: number; refunded: number; net: number; payments: number; refunds: number };
+  /** key: day "YYYY-MM-DD", month "YYYY-MM", branch / staff id, or method code. */
+  items: { key: string | null; label: string; received: number; refunded: number; net: number; payments: number; refunds: number }[];
+}
+
+export interface RetentionSummary {
+  /** Memberships that ended in the period (day passes left out). */
+  ended: number;
+  /** Next membership starts by the day after. */
+  onTime: number;
+  /** Starts within graceDays after the end. */
+  withinGrace: number;
+  /** Came back, but after the grace days. */
+  later: number;
+  /** Not back yet, still inside the grace days. */
+  pending: number;
+  /** Not back, grace days over. */
+  lapsed: number;
+  /** % renewed (on time + within grace) of those decided (ended − pending); null when none are. */
+  renewalRate: number | null;
+}
+
+/** GET /reports/retention?from&to&graceDays=7&planId */
+export interface RetentionReport {
+  from: CalendarDate;
+  to: CalendarDate;
+  graceDays: number;
+  planId: string | null;
+  currency: string;
+  totals: RetentionSummary;
+  byPlan: (RetentionSummary & { planName: string })[];
+  /** Lapsed first, then pending; most recent end first (up to 200). Use for win-back calls. */
+  notRenewed: {
+    member: MemberRef & { phone: string; archivedAt: IsoDateTime | null };
+    subscriptionId: string;
+    planName: string;
+    endDate: CalendarDate;
+    outcome: 'LAPSED' | 'PENDING';
+    daysSinceEnd: number;
+  }[];
+}
+
+// ---------- Attendance ----------
+
+/**
+ * What the door shows for a member (GET /attendance/status and inside a check-in answer).
+ * - allowed: the gym's rules let them in; warning: show amber (not covered, owing, expiring, or a
+ *   rule that warns); blocked: a rule blocks — `canOverride` says whether this staff member may
+ *   let them in anyway (send `override.reason`).
+ * - status: the reason that decided it (OWING only when owing is the stricter problem).
+ */
+export interface DoorView {
+  member: MemberRef & { phone: string; photoUrl: string | null; archivedAt: IsoDateTime | null };
+  status: DoorStatus;
+  allowed: boolean;
+  warning: boolean;
+  blocked: boolean;
+  canOverride: boolean;
+  /** e.g. "Gold: 12 days left", "Expired 5 days ago (Gold) · Owes RWF 10,000". */
+  message: string;
+  membership: {
+    status: MembershipStatus;
+    validUntil: CalendarDate | null;
+    daysLeft: number | null;
+    currentPlan: string | null;
+    /** The membership the visit counts on (null when not covered). */
+    subscriptionId: string | null;
+    planName: string | null;
+    /** Visit packs only. */
+    visitsLeft: number | null;
+  };
+  /** Positive = owes on their own memberships. */
+  balance: number;
+  lastVisitAt: IsoDateTime | null;
+}
+
+/** GET /attendance (items), and inside check-in / void / check-out answers. */
+export interface AttendanceItem {
+  id: string;
+  member: MemberRef;
+  branchId: string | null;
+  subscriptionId: string | null;
+  checkedInAt: IsoDateTime;
+  checkedOutAt: IsoDateTime | null;
+  method: AttendanceMethod;
+  /** Went in (a counted visit unless voided). */
+  allowed: boolean;
+  status: DoorStatus;
+  message: string;
+  /** Let in although the rules blocked. */
+  overrideReason: string | null;
+  /** A visit-pack visit was used (given back if voided). */
+  visitCounted: boolean;
+  recordedBy: string | null;
+  voidedAt: IsoDateTime | null;
+  voidedBy: string | null;
+  voidReason: string | null;
+}
+
+/**
+ * POST /attendance/check-in (always 200). CHECKED_IN: let in (status/message are what the door
+ * said before the visit was used; membership.visitsLeft is after). ALREADY_IN: an allowed check-in
+ * in the last 10 minutes — `record` is that one, nothing new recorded. REFUSED: blocked; the attempt
+ * is recorded. Errors: 404 QR_INVALID, 409 MEMBER_ARCHIVED, 403 when sending override without
+ * attendance.override.
+ */
+export interface CheckInResponse extends DoorView {
+  outcome: 'CHECKED_IN' | 'ALREADY_IN' | 'REFUSED';
+  record: AttendanceItem;
+}
+
+/** GET /attendance?from&to&memberId&branchId&result (default: today). */
+export interface AttendanceList extends Paginated<AttendanceItem> {
+  from: CalendarDate;
+  to: CalendarDate;
+  /** Over the whole filter: counted visits, different members, refused attempts. */
+  totals: { visits: number; members: number; refused: number };
+}
+
+/** GET /members/:id/qr-code (never the code itself). */
+export interface MemberQrStatus {
+  active: boolean;
+  issuedAt: IsoDateTime | null;
+  lastUsedAt: IsoDateTime | null;
+}
+
+/** POST /members/:id/qr-code: `qr` is the text to encode in the QR image — shown only now. */
+export interface MemberQrIssued {
+  qr: string;
+  member: MemberRef;
+  issuedAt: IsoDateTime;
+}
+
+/** DELETE /members/:id/qr-code */
+export interface MemberQrRevoked {
+  ok: boolean;
+  revoked: boolean;
+}
+
+/** GET /reports/attendance?from&to&branchId (reports.view; default this month, up to 366 days). Gym time. */
+export interface AttendanceReport {
+  from: CalendarDate;
+  to: CalendarDate;
+  branchId: string | null;
+  totals: { visits: number; members: number; refused: number; averagePerDay: number; busiestHour: number | null };
+  /** Every day in the period, zeros included. */
+  byDay: { date: CalendarDate; visits: number; members: number }[];
+  /** 24 entries, hour 0–23. */
+  byHour: { hour: number; visits: number }[];
+  /** Monday first. */
+  byWeekday: { day: string; visits: number }[];
+}
+
+/** GET /reports/inactive-members?days=14 (members.view): covered today, no visit for `days` days or never. */
+export interface InactiveMembersReport {
+  days: number;
+  total: number;
+  /** Never came first, then longest absence. */
+  items: {
+    member: MemberRef & { phone: string };
+    lastVisitAt: IsoDateTime | null;
+    daysSinceVisit: number | null;
+    membership: { status: MembershipStatus; currentPlan: string | null; validUntil: CalendarDate | null; daysLeft: number | null };
+  }[];
+}
+
+// ---------- Classes ----------
+
+/** POST /classes, PATCH /classes/:id, GET /classes/:id. */
+export interface GymClass {
+  id: string;
+  name: string;
+  description: string | null;
+  branchId: string | null;
+  /** null = no limit. */
+  defaultCapacity: number | null;
+  defaultDurationMinutes: number;
+  /** "#RRGGBB" for the timetable. */
+  color: string | null;
+  status: ClassStatus;
+  createdAt: IsoDateTime;
+  updatedAt: IsoDateTime;
+}
+
+/** GET /classes (items). */
+export interface GymClassListItem extends GymClass {
+  upcomingSessions: number;
+}
+
+/** A session on the timetable. Times are gym time with offset ("2026-11-20T18:00:00+02:00"). */
+export interface ClassSession {
+  id: string;
+  class: { id: string; name: string; color: string | null };
+  branchId: string | null;
+  startsAt: string;
+  endsAt: string;
+  /** Gym-time day of the start. */
+  date: CalendarDate;
+  durationMinutes: number;
+  /** null = no limit. */
+  capacity: number | null;
+  /** Holding a place: booked + attended + no-show. */
+  booked: number;
+  waitlisted: number;
+  attended: number;
+  /** null = no limit. */
+  spotsLeft: number | null;
+  /** id is a staff id (GET /staff). */
+  trainer: { id: string; name: string | null } | null;
+  status: ClassSessionStatus;
+  cancelReason: string | null;
+  notes: string | null;
+}
+
+/** GET /class-sessions?from&to&classId&branchId&trainerId(=me)&includeCancelled (default next 7 days). */
+export interface ClassTimetable {
+  from: CalendarDate;
+  to: CalendarDate;
+  items: ClassSession[];
+}
+
+/** POST /classes/:id/sessions */
+export interface ClassSessionsCreated {
+  created: number;
+  sessions: ClassSession[];
+}
+
+export interface ClassBooking {
+  id: string;
+  sessionId: string;
+  member: MemberRef & { phone: string };
+  status: BookingStatus;
+  bookedAt: IsoDateTime;
+  cancelledAt: IsoDateTime | null;
+  /** The check-in that marked them attended. */
+  attendanceId: string | null;
+}
+
+/**
+ * GET /class-sessions/:id; also PATCH, /cancel and DELETE …/bookings/:bookingId (the session
+ * after the change). Bookings in booking order; waitlistPosition 1 = next in.
+ */
+export interface ClassSessionDetail extends ClassSession {
+  bookings: (ClassBooking & { waitlistPosition: number | null })[];
+}
+
+/**
+ * POST /class-sessions/:id/bookings. WAITLISTED when full. `covered` = a membership covers the
+ * session day (not enforced here — the door rules apply at check-in). Errors: 409 ALREADY_BOOKED,
+ * SESSION_CANCELLED, SESSION_OVER, MEMBER_ARCHIVED.
+ */
+export interface ClassBookingCreated extends ClassBooking {
+  covered: boolean;
+}
+
+/**
+ * POST …/bookings/:bookingId/attend. `checkIn` is null when they were already let in that day (or
+ * already marked attended); otherwise the door answer. When the door REFUSED, the booking is
+ * unchanged — act on the door message (override at the door, renew…) and try again.
+ */
+export interface ClassAttendResponse {
+  booking: ClassBooking;
+  checkIn: CheckInResponse | null;
+}
+
+/** GET /members/:id/class-bookings (`?past=true` for earlier ones). */
+export interface MemberClassBooking extends ClassBooking {
+  session: { id: string; className: string; startsAt: string; endsAt: string; status: ClassSessionStatus };
 }

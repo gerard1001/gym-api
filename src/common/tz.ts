@@ -42,3 +42,11 @@ export function toZonedIso(instant: Date, timeZone: string): string {
   const mm = String(abs % 60).padStart(2, '0');
   return `${local}${sign}${hh}:${mm}`;
 }
+
+/** The UTC instant of a wall-clock time ("HH:mm") on a calendar day in the given timezone. */
+export function zonedDateTime(date: CalendarDate, time: string, timeZone: string): Date {
+  const guess = Date.parse(`${date}T${time}:00Z`);
+  let result = guess - tzOffset(guess, timeZone);
+  result = guess - tzOffset(result, timeZone);
+  return new Date(result);
+}

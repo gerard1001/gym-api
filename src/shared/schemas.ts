@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import { ASSIGNABLE_ROLES, PERMISSIONS } from './permissions';
 import {
+  CLASS_STATUSES,
+  DOOR_POLICIES,
   BRANCH_STATUSES,
   COMMON_TIMEZONES,
   DURATION_UNITS,
@@ -142,6 +144,9 @@ export const updateTenantSchema = z
     longitude: longitude.nullable(),
     openingHours: optionalText(500),
     showPricesPublicly: z.boolean(),
+    // Check-in at the door
+    checkInWhenExpired: z.enum(DOOR_POLICIES),
+    checkInWhenOwing: z.enum(DOOR_POLICIES),
   })
   .partial();
 
@@ -661,6 +666,152 @@ export const invoiceListQuerySchema = z.object({
   pageSize: z.coerce.number().int().min(1).max(100).default(25),
 });
 
+// ---------- Attendance ----------
+/** POST /attendance/check-in: a member id (search) or a scanned QR code. */
+export const checkInSchema = z
+  .object({
+    memberId: z.string().uuid().optional(),
+    qr: z.string().trim().min(8).max(200).optional(),
+    /** Where; defaults to the member's branch. */
+    branchId: z.string().uuid().optional(),
+    /** How they were found (QR is set automatically when `qr` is sent). */
+    method: z.enum(['MANUAL', 'KIOSK']).default('MANUAL'),
+    /** Let in although the gym's rules block (needs attendance.override). */
+    override: z.object({ reason: trimmed(500).min(3, 'Give a reason') }).optional(),
+  })
+  .superRefine((v, ctx) => {
+    if (!v.memberId === !v.qr) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['memberId'], message: 'Send a member or a QR code' });
+  });
+
+/** GET /attendance/status: a member id or a QR code. */
+export const doorStatusQuerySchema = z
+  .object({ memberId: z.string().uuid().optional(), qr: z.string().trim().min(8).max(200).optional() })
+  .superRefine((v, ctx) => {
+    if (!v.memberId === !v.qr) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['memberId'], message: 'Send a member or a QR code' });
+  });
+
+/** GET /attendance. Default: today. */
+export const attendanceListQuerySchema = z.object({
+  from: calendarDate.optional(),
+  to: calendarDate.optional(),
+  memberId: z.string().uuid().optional(),
+  branchId: z.string().uuid().optional(),
+  /** allowed (counted visits), refused, voided (undone), or all. */
+  result: z.enum(['all', 'allowed', 'refused', 'voided']).default('all'),
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(200).default(50),
+});
+
+// ---------- Classes ----------
+export const timeOfDay = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use HH:MM (24-hour), e.g. 06:00');
+const hexColor = z.string().regex(/^#[0-9a-fA-F]{6}$/, 'Use a colour like #E11D48');
+
+export const gymClassSchema = z.object({
+  name: trimmed(160).min(2, 'Class name is required'),
+  description: optionalText(2000),
+  branchId: z.string().uuid().nullable().optional().transform((v) => v ?? null),
+  /** Places per session; null = no limit. */
+  defaultCapacity: z.number().int().min(1).max(1000).nullable().optional().transform((v) => v ?? null),
+  defaultDurationMinutes: z.number().int().min(5).max(1440).default(60),
+  color: hexColor.nullable().optional().transform((v) => v ?? null),
+});
+export const updateGymClassSchema = z
+  .object({
+    name: trimmed(160).min(2),
+    description: optionalText(2000),
+    branchId: z.string().uuid().nullable(),
+    defaultCapacity: z.number().int().min(1).max(1000).nullable(),
+    defaultDurationMinutes: z.number().int().min(5).max(1440),
+    color: hexColor.nullable(),
+    status: z.enum(CLASS_STATUSES),
+  })
+  .partial();
+
+/**
+ * POST /classes/:id/sessions: one session, or weekly ones with `repeat`. Times are gym time.
+ * Capacity, length and branch default to the class's.
+ */
+export const createClassSessionsSchema = z
+  .object({
+    date: calendarDate,
+    startTime: timeOfDay,
+    durationMinutes: z.number().int().min(5).max(1440).optional(),
+    capacity: z.number().int().min(1).max(1000).nullable().optional(),
+    /** Staff member leading it (a staff id from GET /staff). */
+    trainerId: z.string().uuid().nullable().optional(),
+    branchId: z.string().uuid().nullable().optional(),
+    notes: optionalText(1000),
+    /** Same time every week on these days (1 = Monday … 7 = Sunday) until `until`. Up to 100 sessions. */
+    repeat: z
+      .object({
+        weekdays: z.array(z.number().int().min(1).max(7)).min(1).max(7).transform((d) => [...new Set(d)].sort()),
+        until: calendarDate,
+      })
+      .optional(),
+  })
+  .superRefine((v, ctx) => {
+    if (v.repeat && v.repeat.until < v.date) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['repeat', 'until'], message: 'Must be on or after the first date' });
+  });
+
+export const updateClassSessionSchema = z
+  .object({
+    date: calendarDate,
+    startTime: timeOfDay,
+    durationMinutes: z.number().int().min(5).max(1440),
+    capacity: z.number().int().min(1).max(1000).nullable(),
+    trainerId: z.string().uuid().nullable(),
+    notes: optionalText(1000),
+  })
+  .partial();
+
+/** GET /class-sessions. Default: today and the next 6 days. `trainerId=me` for the signed-in trainer. */
+export const classSessionsQuerySchema = z.object({
+  from: calendarDate.optional(),
+  to: calendarDate.optional(),
+  classId: z.string().uuid().optional(),
+  branchId: z.string().uuid().optional(),
+  trainerId: z.union([z.literal('me'), z.string().uuid()]).optional(),
+  includeCancelled: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((v) => v === 'true'),
+});
+
+export const classBookingSchema = z.object({ memberId: z.string().uuid() });
+
+// ---------- Reports ----------
+export const REVENUE_GROUPINGS = ['day', 'month', 'branch', 'method', 'staff'] as const;
+export type RevenueGrouping = (typeof REVENUE_GROUPINGS)[number];
+
+/** GET /reports/revenue. Default period: this month so far. */
+export const revenueReportQuerySchema = z.object({
+  from: calendarDate.optional(),
+  to: calendarDate.optional(),
+  groupBy: z.enum(REVENUE_GROUPINGS).default('day'),
+  branchId: z.string().uuid().optional(),
+});
+
+/** GET /reports/attendance. Default: this month so far (up to 366 days). */
+export const attendanceReportQuerySchema = z.object({
+  from: calendarDate.optional(),
+  to: calendarDate.optional(),
+  branchId: z.string().uuid().optional(),
+});
+
+/** GET /reports/inactive-members: covered today but no visit for `days` days (or never). */
+export const inactiveMembersQuerySchema = z.object({
+  days: z.coerce.number().int().min(1).max(365).default(14),
+});
+
+/** GET /reports/retention: memberships that ended in the period and whether the member came back. */
+export const retentionReportQuerySchema = z.object({
+  from: calendarDate.optional(),
+  to: calendarDate.optional(),
+  /** Days after the end that still count as renewing (default 7). */
+  graceDays: z.coerce.number().int().min(0).max(90).default(7),
+  planId: z.string().uuid().optional(),
+});
+
 export const statementQuerySchema = z.object({
   /** Default: first day of the current month. */
   from: calendarDate.optional(),
@@ -747,7 +898,6 @@ export const branchSchema = z.object({
 export const updateBranchSchema = branchSchema.partial().extend({ status: z.enum(BRANCH_STATUSES).optional() });
 
 /** "HH:MM", 24-hour clock. */
-export const timeOfDay = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use HH:MM (24-hour), e.g. 06:00');
 
 const dayHours = z
   .object({

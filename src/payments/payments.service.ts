@@ -5,6 +5,7 @@ import {
   addDays,
   dateInTimezone,
   formatMoney,
+  fromMinorUnits,
   PAYMENT_METHOD_LABELS,
   type allocatePaymentSchema,
   type createPaymentSchema,
@@ -17,7 +18,8 @@ import { AuditService, diff } from '../audit/audit.service';
 import { AppError, notFound } from '../common/errors';
 import { ctx, currentTenant, gymToday, hasPermission } from '../common/request-context';
 import { fromDbDate } from '../common/db-dates';
-import { zonedDayStart } from '../common/tz';
+import { toZonedIso, zonedDayStart } from '../common/tz';
+import { toCsv } from '../common/csv';
 import { BranchesService } from '../branches/branches.service';
 import { LedgerService, owedOn, paymentMoney, payerOf, payerSubscriptions, WITH_MONEY, type Payer, type PaymentWithMoney } from './ledger.service';
 
@@ -502,7 +504,8 @@ export class PaymentsService {
     return rows.map((r) => r.id);
   }
 
-  async list(q: z.infer<typeof paymentListQuerySchema>) {
+  /** The list's filters: `base` (who / what / how) and `where` (+ status and paid date). */
+  private async filters(q: z.infer<typeof paymentListQuerySchema>) {
     const tz = currentTenant().timezone;
     const range =
       q.from || q.to ? { ...(q.from ? { gte: zonedDayStart(q.from, tz) } : {}), ...(q.to ? { lt: zonedDayStart(addDays(q.to, 1), tz) } : {}) } : undefined;
@@ -516,6 +519,39 @@ export class PaymentsService {
       ...(q.hasCredit !== undefined ? { id: q.hasCredit ? { in: await this.idsWithCredit() } : { notIn: await this.idsWithCredit() } } : {}),
     };
     const where: Prisma.PaymentWhereInput = { ...base, ...(q.includeReversed ? {} : { status: 'COMPLETED' }), ...(range ? { paidAt: range } : {}) };
+    return { tz, range, base, where };
+  }
+
+  /** Spreadsheet of payments with the list's filters (up to 20,000, newest first). Amounts in currency units. */
+  async exportCsv(q: z.infer<typeof paymentListQuerySchema>): Promise<string> {
+    const { tz, where } = await this.filters(q);
+    const rows = await this.prisma.db.payment.findMany({ where, include: FULL, orderBy: { paidAt: 'desc' }, take: 20_000 });
+    const names = await this.staffNames(rows.flatMap((r) => [r.recordedById, r.reversedById]));
+    const money = (minor: number, currency: string) => fromMinorUnits(minor, currency);
+    const header = [
+      'Receipt', 'Paid at', 'Date', 'Payer type', 'Payer', 'Member ID', 'Amount', 'Currency', 'Method', 'Reference',
+      'Status', 'On memberships', 'Credit', 'Refunded', 'Memberships', 'Branch', 'Recorded by', 'Reversal reason', 'Notes',
+    ];
+    const lines = rows.map((r) => {
+      const p = this.present(r, names);
+      return [
+        p.receiptNumber, toZonedIso(r.paidAt, tz), dateInTimezone(r.paidAt, tz), p.payer.type === 'ACCOUNT' ? 'Account' : 'Member', p.payer.name,
+        p.payer.type === 'MEMBER' ? p.payer.memberNumber : '', money(p.amount, p.currency), p.currency,
+        p.method === 'OTHER' && p.methodOther ? p.methodOther : PAYMENT_METHOD_LABELS[p.method], p.reference, p.status,
+        money(p.allocated, p.currency), money(p.unallocated, p.currency), money(p.refunded, p.currency),
+        p.allocations.map((a) => `${a.member.fullName}: ${a.planName}`).join('; '), p.branch?.name ?? '', p.recordedBy ?? '', p.reversalReason, p.notes,
+      ];
+    });
+    await this.audit.log({
+      action: 'payment.exported',
+      entityType: 'Payment',
+      summary: `Exported ${rows.length} payments${q.from || q.to ? ` (${q.from ?? '…'} → ${q.to ?? '…'})` : ''}`,
+    });
+    return toCsv([header, ...lines]);
+  }
+
+  async list(q: z.infer<typeof paymentListQuerySchema>) {
+    const { tz, range, base, where } = await this.filters(q);
     // Totals over a range are revenue (reports.view). Without it staff get today's totals only (the
     // cash drawer), with the same filters. One payer's own history is not revenue, so it keeps the range.
     const onePayer = !!(q.memberId || q.billingAccountId || q.subscriptionId);
