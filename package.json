@@ -3,9 +3,13 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "build": "prisma generate && tsc -p tsconfig.build.json",
-    "dev": "tsc-watch -p tsconfig.build.json --onSuccess \"node --enable-source-maps dist/main.js\"",
-    "start": "node dist/main.js",
+    "build": "prisma generate && nest build",
+    "start": "nest start",
+    "start:dev": "nest start --watch",
+    "start:debug": "nest start --debug --watch",
+    "start:prod": "node dist/main",
+    "format": "prettier --write \"src/**/*.ts\" \"prisma/**/*.ts\"",
+    "format:check": "prettier --check \"src/**/*.ts\" \"prisma/**/*.ts\"",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "prisma:migrate": "prisma migrate dev",
     "prisma:deploy": "prisma migrate deploy",
@@ -28,12 +32,13 @@
     "zod": "3.25.76"
   },
   "devDependencies": {
+    "@nestjs/cli": "11.0.24",
     "@types/cookie-parser": "1.4.9",
     "@types/express": "5.0.3",
     "@types/multer": "2.0.0",
     "@types/node": "22.20.5",
+    "prettier": "3.9.10",
     "prisma": "7.10.1",
-    "tsc-watch": "7.2.1",
     "tsx": "4.20.6",
     "typescript": "5.9.3"
   },

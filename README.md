@@ -8,13 +8,13 @@ cp .env.example .env        # set DATABASE_URL (and WEB_ORIGIN = the frontend UR
 createdb gym_rw
 pnpm prisma:migrate         # apply migrations
 pnpm seed                   # demo gym + platform admin
-pnpm dev                    # http://localhost:4000/api
+pnpm start:dev              # http://localhost:4000/api (restarts on changes)
 ```
 
 Demo accounts after seeding: `owner@demo.rw` / `demo12345`, `reception@demo.rw` / `demo12345`,
 `admin@gym.rw` / `admin12345` (platform admin; override with `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD`).
 
-Production: `pnpm build && pnpm prisma:deploy && pnpm start`. Set `COOKIE_SECURE=true` behind HTTPS.
+Production: `pnpm build && pnpm prisma:deploy && pnpm start:prod`. Set `COOKIE_SECURE=true` behind HTTPS.
 Schedule `scripts/backup.sh` (pg_dump) nightly.
 
 ## Layout
