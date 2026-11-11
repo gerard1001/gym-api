@@ -88,6 +88,37 @@ export class LedgerService {
         WHERE a."subscriptionId" = s.id
       ), 0), "updatedAt" = now()
       WHERE s."tenantId" = ${currentTenant().id}::uuid AND s.id IN (${list})`;
+    await this.recomputeInvoices(tx, { subscriptionIds: ids });
+  }
+
+  /**
+   * Invoice cache: amountPaid = what its memberships have been paid (each capped at its line),
+   * and the status that follows from it. Drafts keep DRAFT; voided invoices are left alone.
+   */
+  async recomputeInvoices(tx: ScopedTx, by: { subscriptionIds?: string[]; invoiceIds?: string[] }) {
+    let ids = by.invoiceIds ?? [];
+    if (!ids.length && by.subscriptionIds?.length) {
+      const lines = await tx.invoiceLine.findMany({ where: { active: true, subscriptionId: { in: by.subscriptionIds } }, select: { invoiceId: true } });
+      ids = lines.map((l) => l.invoiceId);
+    }
+    ids = [...new Set(ids)];
+    if (!ids.length) return;
+    const t = currentTenant().id;
+    const list = Prisma.join(ids.map((id) => Prisma.sql`${id}::uuid`));
+    await tx.$executeRaw`
+      UPDATE invoices i SET "amountPaid" = x.paid, "updatedAt" = now(),
+        status = CASE
+          WHEN i.status = 'DRAFT' THEN i.status
+          WHEN x.paid >= i.total THEN 'PAID'::"InvoiceStatus"
+          WHEN x.paid > 0 THEN 'PARTIALLY_PAID'::"InvoiceStatus"
+          ELSE 'ISSUED'::"InvoiceStatus" END
+      FROM (
+        SELECT l."invoiceId" AS id, COALESCE(SUM(LEAST(s."amountPaid", l."lineTotal")), 0)::int AS paid
+        FROM invoice_lines l JOIN subscriptions s ON s.id = l."subscriptionId"
+        WHERE l."tenantId" = ${t}::uuid AND l.active AND l."invoiceId" IN (${list})
+        GROUP BY l."invoiceId"
+      ) x
+      WHERE x.id = i.id AND i."tenantId" = ${t}::uuid AND i.status <> 'VOID'`;
   }
 
   async loadPayment(tx: ScopedTx, id: string): Promise<PaymentWithMoney | null> {
@@ -115,7 +146,7 @@ export class LedgerService {
    * Put part of a (locked, completed) payment towards memberships of its payer.
    * Each amount must fit what the membership still owes and what the payment has left.
    */
-  async allocate(tx: ScopedTx, payment: PaymentWithMoney, list: { subscriptionId: string; amount: number }[]) {
+  async allocate(tx: ScopedTx, payment: PaymentWithMoney, list: { subscriptionId: string; amount: number }[], invoiceId: string | null = null) {
     if (!list.length) return [];
     if (payment.status !== 'COMPLETED') throw new AppError('PAYMENT_REVERSED', 'This payment was reversed');
     const money = paymentMoney(payment);
@@ -148,8 +179,8 @@ export class LedgerService {
       rows.push(
         await tx.paymentAllocation.upsert({
           where: { paymentId_subscriptionId: { paymentId: payment.id, subscriptionId: a.subscriptionId } },
-          create: { tenantId: currentTenant().id, paymentId: payment.id, subscriptionId: a.subscriptionId, amount: a.amount, createdById: ctx().userId ?? null },
-          update: { amount: { increment: a.amount } },
+          create: { tenantId: currentTenant().id, paymentId: payment.id, subscriptionId: a.subscriptionId, invoiceId, amount: a.amount, createdById: ctx().userId ?? null },
+          update: { amount: { increment: a.amount }, ...(invoiceId ? { invoiceId } : {}) },
         }),
       );
     }

@@ -22,6 +22,7 @@ import { DiscountsService } from '../discounts/discounts.service';
 import { presentPricing, priceWithDiscounts, type Candidate } from '../discounts/pricing';
 import { PaymentsService } from '../payments/payments.service';
 import { LedgerService } from '../payments/ledger.service';
+import { InvoicesService } from '../invoices/invoices.service';
 
 type CreateInput = z.infer<typeof createSubscriptionSchema>;
 type GroupInput = z.infer<typeof groupSubscriptionsSchema>;
@@ -47,6 +48,7 @@ export class SubscriptionsService {
     private readonly discounts: DiscountsService,
     private readonly payments: PaymentsService,
     private readonly ledger: LedgerService,
+    private readonly invoices: InvoicesService,
   ) {}
 
   // ---------- Resolving what is sold and who pays ----------
@@ -405,6 +407,11 @@ export class SubscriptionsService {
       throw new AppError('ACCOUNT_OTHER_GROUP', `${account.name} belongs to another group`, HttpStatus.BAD_REQUEST, { fieldErrors: { billingAccountId: 'Belongs to another group' } });
     }
     this.assertNotBoth(input);
+    if (input.invoice && !account) {
+      throw new AppError('INVOICE_NEEDS_ACCOUNT', 'Invoices for a group sale go to the paying account — this sale has none', HttpStatus.BAD_REQUEST, {
+        fieldErrors: { invoice: 'No billing account' },
+      });
+    }
     const offerPrice = sale.option.salePrice ?? sale.option.basePrice;
     this.assertOverrideAllowed(input.price !== undefined && input.price !== offerPrice, input.priceOverrideReason);
     const candidates = await this.discounts.loadCandidates({
@@ -472,9 +479,10 @@ export class SubscriptionsService {
       totals: { count: planned.length, amount: planned.reduce((sum, p) => sum + p.c.price, 0), skipped: skipped.length },
       skipped,
     };
-    if (input.dryRun) return { ...result, created: [], wouldCreate: planned.map((p) => row(p)) };
-    if (!planned.length) return { ...result, created: [], wouldCreate: [] };
+    if (input.dryRun) return { ...result, created: [], wouldCreate: planned.map((p) => row(p)), invoice: null };
+    if (!planned.length) return { ...result, created: [], wouldCreate: [], invoice: null };
 
+    let invoiceId: string | null = null;
     const created = await this.prisma.db.$transaction(
       async (tx) => {
         const out: ReturnType<typeof row>[] = [];
@@ -498,11 +506,14 @@ export class SubscriptionsService {
           },
           tx,
         );
+        if (input.invoice && account) {
+          invoiceId = (await this.invoices.createInTx(tx, { billingAccountId: account.id }, account.name, out.map((o) => o.subscriptionId!), input.invoice)).id;
+        }
         return out;
       },
       { timeout: 30_000 },
     );
-    return { ...result, created, wouldCreate: [] };
+    return { ...result, created, wouldCreate: [], invoice: invoiceId ? await this.invoices.get(invoiceId) : null };
   }
 
   // ---------- Reading ----------
@@ -678,6 +689,19 @@ export class SubscriptionsService {
     // membership); uses of discounts/promotions are given back. All in one transaction.
     return this.prisma.db.$transaction(async (tx) => {
       const money = await this.ledger.release(tx, id);
+      // Checked after release() holds the membership's row lock, so invoicing can't race it.
+      const onInvoice = await tx.invoiceLine.findFirst({ where: { subscriptionId: id, active: true }, include: { invoice: true } });
+      if (onInvoice) {
+        const inv = onInvoice.invoice;
+        throw new AppError(
+          'ON_INVOICE',
+          inv.status === 'DRAFT'
+            ? 'This membership is on a draft invoice — remove it from the draft first'
+            : `This membership is billed on ${inv.invoiceNumber} — void the invoice first (then issue a new one without it)`,
+          HttpStatus.CONFLICT,
+          { invoiceId: inv.id, invoiceNumber: inv.invoiceNumber },
+        );
+      }
       const uses = await this.discounts.releaseUsage(tx, id);
       const credit = money ? ` (${formatMoney(money, sub.currency)} moved to ${sub.billingAccountId ? 'account' : 'member'} credit)` : '';
       const note = uses ? ` (${uses} discount use${uses === 1 ? '' : 's'} released)` : '';

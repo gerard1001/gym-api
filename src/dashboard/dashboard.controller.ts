@@ -118,6 +118,12 @@ export class DashboardController {
     // Refunds count on the day the money went back.
     const refundsDone = { status: 'COMPLETED' as const, refundedAt: range };
 
+    const unpaidInvoices = { status: { in: ['ISSUED', 'PARTIALLY_PAID'] as ('ISSUED' | 'PARTIALLY_PAID')[] } };
+    const [openInvoices, overdueInvoices] = await Promise.all([
+      db.invoice.aggregate({ where: unpaidInvoices, _sum: { total: true, amountPaid: true }, _count: { _all: true } }),
+      db.invoice.aggregate({ where: { ...unpaidInvoices, dueDate: { lt: toDbDate(today) } }, _sum: { total: true, amountPaid: true }, _count: { _all: true } }),
+    ]);
+    const invoiceSum = (a: typeof openInvoices) => ({ count: a._count._all, amount: (a._sum.total ?? 0) - (a._sum.amountPaid ?? 0) });
     const [paid, byMethod, refunds, refundsByMethod, pendingRefunds, renewals, balances, recentPayments, recentRenewals, distribution] = await Promise.all([
       db.payment.aggregate({ where: completed, _sum: { amount: true } }),
       db.payment.groupBy({ by: ['method'], where: completed, _sum: { amount: true }, _count: { _all: true } }),
@@ -210,6 +216,8 @@ export class DashboardController {
       revenueByMonth: months,
       revenueByPlan: revenueByPlan.map((r) => ({ planName: r.planName ?? 'Credit (not linked to a membership)', net: r.net })),
       refundRequests: { count: pendingRefunds._count._all, amount: pendingRefunds._sum.amount ?? 0 },
+      /** Issued, not fully paid (amount = what is still due), and those past their due date. */
+      invoices: { open: invoiceSum(openInvoices), overdue: invoiceSum(overdueInvoices) },
       planDistribution: distribution.map((d) => ({ planName: d.planName, count: d._count._all })).sort((a, b) => b.count - a.count),
       recentPayments: recentPayments.map((p) => ({
         id: p.id,
