@@ -74,6 +74,9 @@ export function presentSubscription(s: SubscriptionRow, today?: CalendarDate) {
     amountPaid: s.amountPaid,
     balance: s.status === 'CANCELLED' ? 0 : s.price - s.amountPaid,
     paymentStatus: s.status === 'CANCELLED' ? ('CANCELLED' as const) : subscriptionPaymentStatus(s.price, s.amountPaid),
+    /** Sold on top of another membership on purpose (never moved when that one is extended). */
+    isStacked: s.isStacked,
+    stackReason: s.stackReason,
     /** MEMBER when the member pays; ACCOUNT when a billing account (company/group) does. */
     payer: s.billingAccountId ? ('ACCOUNT' as const) : ('MEMBER' as const),
     billingAccountId: s.billingAccountId,
@@ -134,7 +137,9 @@ export function membershipStatusWhere(filter: string, today: CalendarDate, expir
       return {
         AND: [
           { subscriptions: { some: activeCovering } },
-          { subscriptions: { none: { status: { not: 'CANCELLED' }, endDate: { gt: soon } } } },
+          // Cover runs past the window only through a membership that has started by the day after
+          // it (summarize follows the exact chain; a gap shorter than the window can differ).
+          { subscriptions: { none: { status: { not: 'CANCELLED' }, endDate: { gt: soon }, startDate: { lte: toDbDate(addDays(today, expiringSoonDays + 1)) } } } },
         ],
       };
     case 'suspended':

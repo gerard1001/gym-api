@@ -298,6 +298,9 @@ export const salePaymentSchema = z
   .superRefine(refineMethod);
 
 // ---------- Subscriptions ----------
+export const OVERLAP_RESOLUTIONS = ['START_AFTER', 'REPLACE', 'STACK'] as const;
+export type OverlapResolution = (typeof OVERLAP_RESOLUTIONS)[number];
+
 const subscriptionSaleFields = {
   /** Either a plan (its default price option is used) or a specific price option. */
   planId: z.string().uuid({ message: 'Choose a plan' }).optional(),
@@ -340,8 +343,22 @@ export const createSubscriptionSchema = z
     memberGroupId: z.string().uuid().nullable().optional(),
     /** Money taken at the desk now. Paid by whoever pays for the membership; above the price is kept as credit. */
     payment: salePaymentSchema.optional(),
+    /**
+     * What to do when the dates overlap another membership (a sale that overlaps fails with
+     * 409 OVERLAP until one is chosen): START_AFTER moves the start to after them; REPLACE ends
+     * them the day before this one starts (upgrades); STACK keeps both (needs a reason).
+     * REPLACE and STACK need subscriptions.adjust.
+     */
+    onOverlap: z.enum(OVERLAP_RESOLUTIONS).optional(),
+    /** Why this membership runs on top of another (STACK). */
+    overlapReason: optionalText(500),
   })
-  .superRefine(refineSale);
+  .superRefine(refineSale)
+  .superRefine((v, ctx) => {
+    if (v.onOverlap === 'STACK' && !v.overlapReason) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['overlapReason'], message: 'Say why both memberships should run together' });
+    }
+  });
 
 /** Renew/activate a group's members in one go (e.g. the monthly list from a group organiser). */
 export const groupSubscriptionsSchema = z
@@ -354,7 +371,15 @@ export const groupSubscriptionsSchema = z
       .max(500)
       .transform((ids) => [...new Set(ids)])
       .optional(),
-    /** Members who already have a membership starting after today are skipped unless this is true. */
+    /**
+     * Same choice as a single sale, for members whose dates would overlap another membership:
+     * START_AFTER, REPLACE or STACK (REPLACE / STACK need subscriptions.adjust). Without it those
+     * members are skipped (OVERLAP). STACK also allows members who already renewed through the group.
+     */
+    onOverlap: z.enum(OVERLAP_RESOLUTIONS).optional(),
+    /** Why these memberships run on top of others (STACK). */
+    overlapReason: optionalText(500),
+    /** @deprecated Use onOverlap: 'STACK'. True = STACK with a default reason. */
     allowStacking: z.boolean().default(false),
     /** Return what would happen without saving anything. */
     dryRun: z.boolean().default(false),
@@ -369,7 +394,12 @@ export const groupSubscriptionsSchema = z
       })
       .optional(),
   })
-  .superRefine(refineSale);
+  .superRefine(refineSale)
+  .superRefine((v, ctx) => {
+    if (v.onOverlap === 'STACK' && !v.overlapReason) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['overlapReason'], message: 'Say why these memberships should run on top of others' });
+    }
+  });
 
 export const createFreezeSchema = z.object({
   /** First frozen day (default today). */
@@ -402,6 +432,20 @@ export const billingAccountListQuerySchema = z.object({
   q: z.string().trim().max(100).optional(),
   payerType: z.enum(PAYER_TYPES).optional(),
   includeInactive: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((v) => v === 'true'),
+});
+
+/** GET /subscriptions/overlaps */
+export const membershipOverlapQuerySchema = z.object({
+  /** Also list overlaps where one side was stacked on purpose. */
+  includeStacked: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((v) => v === 'true'),
+  /** Only overlaps that still run today or later. */
+  currentOnly: z
     .enum(['true', 'false'])
     .default('false')
     .transform((v) => v === 'true'),

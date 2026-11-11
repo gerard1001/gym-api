@@ -2000,6 +2000,39 @@
           }
         },
         {
+          "name": "Group sale — overlap: replace",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/groups/{{groupId}}/subscriptions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "groups",
+                "{{groupId}}",
+                "subscriptions"
+              ]
+            },
+            "description": "Same overlap choice as a single sale: START_AFTER, REPLACE or STACK (+ overlapReason). Without onOverlap, overlapping members are skipped (OVERLAP). allowStacking is deprecated (= STACK).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"planId\": \"{{planId}}\",\n  \"startMode\": \"IMMEDIATE\",\n  \"onOverlap\": \"REPLACE\",\n  \"dryRun\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
           "name": "Sell to group members",
           "request": {
             "method": "POST",
@@ -2588,6 +2621,105 @@
           ]
         },
         {
+          "name": "Sell membership — overlap: start after",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/members/{{memberId}}/subscriptions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "members",
+                "{{memberId}}",
+                "subscriptions"
+              ]
+            },
+            "description": "Moves the start to the day after the memberships it would overlap. Without onOverlap, a sale whose dates overlap another membership fails with 409 OVERLAP.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"planId\": \"{{planId}}\",\n  \"startMode\": \"IMMEDIATE\",\n  \"onOverlap\": \"START_AFTER\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Sell membership — overlap: replace (upgrade)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/members/{{memberId}}/subscriptions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "members",
+                "{{memberId}}",
+                "subscriptions"
+              ]
+            },
+            "description": "Ends the overlapped memberships the day before this one starts. Needs subscriptions.adjust. Preview first to see `replaces[].unusedValue`. Without onOverlap, a sale whose dates overlap another membership fails with 409 OVERLAP.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"planId\": \"{{planId}}\",\n  \"startMode\": \"IMMEDIATE\",\n  \"onOverlap\": \"REPLACE\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Sell membership — overlap: keep both (stack)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/members/{{memberId}}/subscriptions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "members",
+                "{{memberId}}",
+                "subscriptions"
+              ]
+            },
+            "description": "Keeps both; saved with isStacked. Needs subscriptions.adjust and a reason. Without onOverlap, a sale whose dates overlap another membership fails with 409 OVERLAP.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"planId\": \"{{planId}}\",\n  \"startMode\": \"IMMEDIATE\",\n  \"onOverlap\": \"STACK\",\n  \"overlapReason\": \"Class pack on top of the monthly plan\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
           "name": "Sell and pay at the desk",
           "request": {
             "method": "POST",
@@ -2845,6 +2977,34 @@
               ]
             },
             "description": "Includes `freezes`, `adjustments` (EXTEND/SHORTEN/CORRECT/FREEZE/UNFREEZE), member, billingAccount, memberGroup, branch. `state` can be ACTIVE, UPCOMING, EXPIRED, FROZEN, CANCELLED. `discountLines`: price reductions as sold (sale price, discounts, group default, promotion)."
+          }
+        },
+        {
+          "name": "Overlapping memberships (report)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/subscriptions/overlaps?includeStacked=false&currentOnly=false",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "subscriptions",
+                "overlaps"
+              ],
+              "query": [
+                {
+                  "key": "includeStacked",
+                  "value": "false"
+                },
+                {
+                  "key": "currentOnly",
+                  "value": "false"
+                }
+              ]
+            },
+            "description": "Members whose live memberships overlap, most recent overlap first. Read-only (members.view). Stacked-on-purpose pairs are left out unless includeStacked=true."
           }
         },
         {
