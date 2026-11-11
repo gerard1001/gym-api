@@ -165,8 +165,8 @@ export function membershipStatusWhere(filter: string, today: CalendarDate, expir
 
 /**
  * Member balances from the ledger: total due on non-cancelled subscriptions minus net completed
- * payments (payments − refunds). Positive = owes money, negative = credit.
- * Subscriptions paid by a billing account (company/group) and payments towards them are left out:
+ * payments (payments − completed refunds). Positive = owes money, negative = credit.
+ * Subscriptions paid by a billing account (company/group) and the account's payments are left out:
  * the member does not owe those.
  * Raw SQL: tenantId is filtered explicitly.
  */
@@ -185,9 +185,13 @@ export async function memberBalances(
       WHERE "tenantId" = ${tenantId}::uuid AND status <> 'CANCELLED' AND "billingAccountId" IS NULL GROUP BY "memberId"
     ) d ON d."memberId" = m.id
     LEFT JOIN (
-      SELECT pay."memberId", SUM(CASE WHEN pay.type = 'PAYMENT' THEN pay.amount ELSE -pay.amount END) AS paid
-      FROM payments pay LEFT JOIN subscriptions s ON s.id = pay."subscriptionId"
-      WHERE pay."tenantId" = ${tenantId}::uuid AND pay.status = 'COMPLETED' AND s."billingAccountId" IS NULL
+      SELECT pay."memberId", SUM(pay.amount - COALESCE(r.refunded, 0)) AS paid
+      FROM payments pay
+      LEFT JOIN (
+        SELECT "paymentId", SUM(amount) AS refunded FROM payment_refunds
+        WHERE "tenantId" = ${tenantId}::uuid AND status = 'COMPLETED' GROUP BY "paymentId"
+      ) r ON r."paymentId" = pay.id
+      WHERE pay."tenantId" = ${tenantId}::uuid AND pay.status = 'COMPLETED' AND pay."memberId" IS NOT NULL
       GROUP BY pay."memberId"
     ) p ON p."memberId" = m.id
     WHERE m."tenantId" = ${tenantId}::uuid ${memberFilter}

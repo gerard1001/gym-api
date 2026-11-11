@@ -16,6 +16,8 @@ import { ctx, currentTenant, gymToday, hasPermission } from '../common/request-c
 import { BranchesService } from '../branches/branches.service';
 import { fromDbDate, toDbDate } from '../common/db-dates';
 import { StorageService } from '../files/storage.service';
+import { PaymentsService } from '../payments/payments.service';
+import { paymentMoney, WITH_MONEY } from '../payments/ledger.service';
 import { ACTIVE_FREEZES, memberBalances, membersOwing, membershipStatusWhere, presentSubscription, SUBS_FOR_SUMMARY, summarize } from './membership.util';
 
 type CreateInput = z.infer<typeof createMemberSchema>;
@@ -30,6 +32,7 @@ export class MembersService {
     private readonly audit: AuditService,
     private readonly storage: StorageService,
     private readonly branches: BranchesService,
+    private readonly payments: PaymentsService,
   ) {}
 
   // ---------- Queries ----------
@@ -142,7 +145,11 @@ export class MembersService {
       where: { id },
       include: {
         subscriptions: { orderBy: [{ startDate: 'desc' }, { createdAt: 'desc' }], include: ACTIVE_FREEZES },
-        payments: { orderBy: { paidAt: 'desc' }, take: 100 },
+        payments: {
+          orderBy: { paidAt: 'desc' },
+          take: 100,
+          include: { ...WITH_MONEY, allocations: { include: { refundAllocations: true, subscription: { select: { planName: true } } } } },
+        },
         branch: { select: { id: true, name: true } },
         groups: {
           where: { leftAt: null },
@@ -153,7 +160,7 @@ export class MembersService {
     });
     if (!m) throw notFound('Member');
     const notesCount = await this.prisma.db.memberNote.count({ where: { memberId: m.id, ...visibleNotesWhere() } });
-    const balance = (await memberBalances(this.prisma.db, tenant.id, [m.id])).get(m.id) ?? 0;
+    const money = await this.payments.payerFigures({ memberId: m.id });
     const staffIds = [...new Set(m.payments.map((p) => p.recordedById))];
     const staff = await this.prisma.system.user.findMany({ where: { id: { in: staffIds } }, select: { id: true, fullName: true } });
     const staffNames = new Map(staff.map((s) => [s.id, s.fullName]));
@@ -184,25 +191,36 @@ export class MembersService {
       mergedInto,
       createdAt: m.createdAt,
       membership: summarize(m.subscriptions, today, tenant.expiringSoonDays),
-      balance,
+      /** Positive = owes, negative = in credit (due − received). */
+      balance: money.balance,
+      /** Paid but not yet put towards a membership (e.g. after a cancellation). */
+      credit: money.credit,
+      money,
       subscriptions: m.subscriptions.map((s) => presentSubscription(s, today)),
-      payments: m.payments.map((p) => ({
-        id: p.id,
-        receiptNumber: p.receiptNumber,
-        type: p.type,
-        amount: p.amount,
-        currency: p.currency,
-        method: p.method,
-        methodOther: p.methodOther,
-        reference: p.reference,
-        paidAt: p.paidAt,
-        notes: p.notes,
-        status: p.status,
-        reversalReason: p.reversalReason,
-        subscriptionId: p.subscriptionId,
-        refundOfId: p.refundOfId,
-        recordedBy: staffNames.get(p.recordedById) ?? null,
-      })),
+      payments: m.payments.map((p) => {
+        const money = paymentMoney(p);
+        return {
+          id: p.id,
+          receiptNumber: p.receiptNumber,
+          amount: p.amount,
+          currency: p.currency,
+          method: p.method,
+          methodOther: p.methodOther,
+          reference: p.reference,
+          paidAt: p.paidAt,
+          notes: p.notes,
+          status: p.status,
+          reversalReason: p.reversalReason,
+          allocations: p.allocations
+            .filter((a) => money.allocNet(a) > 0)
+            .map((a) => ({ subscriptionId: a.subscriptionId, planName: a.subscription.planName, amount: money.allocNet(a) })),
+          unallocated: money.unallocated,
+          refunded: money.refunded,
+          pendingRefunds: money.pendingRefunds,
+          refunds: p.refunds.map((r) => ({ id: r.id, refundNumber: r.refundNumber, amount: r.amount, status: r.status, refundedAt: r.refundedAt })),
+          recordedBy: staffNames.get(p.recordedById) ?? null,
+        };
+      }),
       possibleDuplicates: duplicates,
     };
   }

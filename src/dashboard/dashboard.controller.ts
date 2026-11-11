@@ -115,10 +115,15 @@ export class DashboardController {
     const db = this.prisma.db;
     const range = { gte: zonedDayStart(from, tz), lt: zonedDayStart(addDays(to, 1), tz) };
     const completed = { status: 'COMPLETED' as const, paidAt: range };
+    // Refunds count on the day the money went back.
+    const refundsDone = { status: 'COMPLETED' as const, refundedAt: range };
 
-    const [byType, byMethod, renewals, balances, recentPayments, recentRenewals, distribution] = await Promise.all([
-      db.payment.groupBy({ by: ['type'], where: completed, _sum: { amount: true } }),
-      db.payment.groupBy({ by: ['method', 'type'], where: completed, _sum: { amount: true }, _count: { _all: true } }),
+    const [paid, byMethod, refunds, refundsByMethod, pendingRefunds, renewals, balances, recentPayments, recentRenewals, distribution] = await Promise.all([
+      db.payment.aggregate({ where: completed, _sum: { amount: true } }),
+      db.payment.groupBy({ by: ['method'], where: completed, _sum: { amount: true }, _count: { _all: true } }),
+      db.paymentRefund.aggregate({ where: refundsDone, _sum: { amount: true } }),
+      db.paymentRefund.groupBy({ by: ['method'], where: refundsDone, _sum: { amount: true } }),
+      db.paymentRefund.aggregate({ where: { status: 'REQUESTED' }, _sum: { amount: true }, _count: { _all: true } }),
       db.subscription.count({
         where: { kind: { in: ['RENEWAL', 'PLAN_CHANGE'] }, status: { not: 'CANCELLED' }, createdAt: range },
       }),
@@ -126,7 +131,7 @@ export class DashboardController {
       db.payment.findMany({
         orderBy: { createdAt: 'desc' },
         take: 6,
-        include: { member: { select: { id: true, fullName: true, memberNumber: true } } },
+        include: { member: { select: { id: true, fullName: true, memberNumber: true } }, billingAccount: { select: { id: true, name: true } } },
       }),
       db.subscription.findMany({
         where: { kind: { in: ['RENEWAL', 'PLAN_CHANGE'] } },
@@ -141,13 +146,13 @@ export class DashboardController {
       }),
     ]);
 
-    const received = byType.find((t) => t.type === 'PAYMENT')?._sum.amount ?? 0;
-    const refunded = byType.find((t) => t.type === 'REFUND')?._sum.amount ?? 0;
+    const received = paid._sum.amount ?? 0;
+    const refunded = refunds._sum.amount ?? 0;
     const methods = new Map<string, { method: string; amount: number; count: number }>();
-    for (const row of byMethod) {
+    for (const row of byMethod) methods.set(row.method, { method: row.method, amount: row._sum.amount ?? 0, count: row._count._all });
+    for (const row of refundsByMethod) {
       const m = methods.get(row.method) ?? { method: row.method, amount: 0, count: 0 };
-      m.amount += (row.type === 'PAYMENT' ? 1 : -1) * (row._sum.amount ?? 0);
-      if (row.type === 'PAYMENT') m.count += row._count._all;
+      m.amount -= row._sum.amount ?? 0;
       methods.set(row.method, m);
     }
     const owing = [...balances].filter(([, b]) => b > 0);
@@ -162,18 +167,33 @@ export class DashboardController {
     // Monthly revenue for the last 6 months, bucketed in the gym's timezone. Explicit tenant filter (raw SQL).
     const sixMonthsAgo = zonedDayStart(`${addMonthsStart(today, -5)}`, tz);
     const monthly = await this.prisma.system.$queryRaw<{ month: string; net: bigint }[]>(Prisma.sql`
-      SELECT to_char(date_trunc('month', "paidAt" AT TIME ZONE ${tz}), 'YYYY-MM') AS month,
-             SUM(CASE WHEN type = 'PAYMENT' THEN amount ELSE -amount END)::bigint AS net
-      FROM payments
-      WHERE "tenantId" = ${tenant.id}::uuid AND status = 'COMPLETED' AND "paidAt" >= ${sixMonthsAgo}
-      GROUP BY 1 ORDER BY 1
+      SELECT month, SUM(amount)::bigint AS net FROM (
+        SELECT to_char(date_trunc('month', "paidAt" AT TIME ZONE ${tz}), 'YYYY-MM') AS month, amount
+        FROM payments WHERE "tenantId" = ${tenant.id}::uuid AND status = 'COMPLETED' AND "paidAt" >= ${sixMonthsAgo}
+        UNION ALL
+        SELECT to_char(date_trunc('month', "refundedAt" AT TIME ZONE ${tz}), 'YYYY-MM'), -amount
+        FROM payment_refunds WHERE "tenantId" = ${tenant.id}::uuid AND status = 'COMPLETED' AND "refundedAt" >= ${sixMonthsAgo}
+      ) t GROUP BY 1 ORDER BY 1
     `);
-    const revenueByPlan = await this.prisma.system.$queryRaw<{ planName: string | null; net: bigint }[]>(Prisma.sql`
-      SELECT s."planName" AS "planName", SUM(CASE WHEN p.type = 'PAYMENT' THEN p.amount ELSE -p.amount END)::bigint AS net
-      FROM payments p LEFT JOIN subscriptions s ON s.id = p."subscriptionId"
-      WHERE p."tenantId" = ${tenant.id}::uuid AND p.status = 'COMPLETED' AND p."paidAt" >= ${range.gte} AND p."paidAt" < ${range.lt}
-      GROUP BY 1 ORDER BY 2 DESC
+    // Money in the period by what it paid for: allocations of the period's payments, minus refunds
+    // taken off memberships in the period. The rest (credit, refunds from credit) is "not linked".
+    const byPlan = await this.prisma.system.$queryRaw<{ planName: string; net: bigint }[]>(Prisma.sql`
+      SELECT "planName", SUM(amount)::bigint AS net FROM (
+        SELECT s."planName", a.amount
+        FROM payment_allocations a JOIN payments p ON p.id = a."paymentId" JOIN subscriptions s ON s.id = a."subscriptionId"
+        WHERE a."tenantId" = ${tenant.id}::uuid AND p.status = 'COMPLETED' AND p."paidAt" >= ${range.gte} AND p."paidAt" < ${range.lt}
+        UNION ALL
+        SELECT s."planName", -x.amount
+        FROM payment_refund_allocations x JOIN payment_refunds r ON r.id = x."refundId"
+          JOIN payment_allocations a ON a.id = x."paymentAllocationId" JOIN subscriptions s ON s.id = a."subscriptionId"
+        WHERE x."tenantId" = ${tenant.id}::uuid AND r.status = 'COMPLETED' AND r."refundedAt" >= ${range.gte} AND r."refundedAt" < ${range.lt}
+      ) t GROUP BY 1
     `);
+    const linked = byPlan.reduce((sum, r) => sum + Number(r.net), 0);
+    const revenueByPlan = [
+      ...byPlan.map((r) => ({ planName: r.planName as string | null, net: Number(r.net) })),
+      ...(received - refunded - linked !== 0 ? [{ planName: null, net: received - refunded - linked }] : []),
+    ].sort((a, b) => b.net - a.net);
     const months: { month: string; net: number }[] = [];
     for (let i = -5; i <= 0; i++) {
       const m = addMonthsStart(today, i).slice(0, 7);
@@ -188,17 +208,18 @@ export class DashboardController {
       owing: topOwingIds.map(([id, balance]) => ({ ...owingById.get(id)!, balance })).filter((m) => m.id),
       paymentMethods: [...methods.values()].sort((a, b) => b.amount - a.amount),
       revenueByMonth: months,
-      revenueByPlan: revenueByPlan.map((r) => ({ planName: r.planName ?? 'Not linked to a membership', net: Number(r.net) })),
+      revenueByPlan: revenueByPlan.map((r) => ({ planName: r.planName ?? 'Credit (not linked to a membership)', net: r.net })),
+      refundRequests: { count: pendingRefunds._count._all, amount: pendingRefunds._sum.amount ?? 0 },
       planDistribution: distribution.map((d) => ({ planName: d.planName, count: d._count._all })).sort((a, b) => b.count - a.count),
       recentPayments: recentPayments.map((p) => ({
         id: p.id,
         receiptNumber: p.receiptNumber,
-        type: p.type,
         amount: p.amount,
         method: p.method,
         status: p.status,
         paidAt: p.paidAt,
         member: p.member,
+        billingAccount: p.billingAccount,
       })),
       recentRenewals: recentRenewals.map((s) => ({ id: s.id, kind: s.kind, planName: s.planName, createdAt: s.createdAt, member: s.member })),
     };

@@ -182,11 +182,11 @@ async function main() {
     });
     if (paid > 0) {
       receipt++;
-      await prisma.payment.create({
+      const payment = await prisma.payment.create({
         data: {
           tenantId: tenant.id,
           memberId: member.id,
-          subscriptionId: sub.id,
+          branchId: member.branchId,
           receiptNumber: `R${String(receipt).padStart(6, '0')}`,
           amount: paid,
           currency: 'RWF',
@@ -195,6 +195,9 @@ async function main() {
           paidAt: new Date(`${start}T09:30:00+02:00`),
           recordedById: reception.id,
         },
+      });
+      await prisma.paymentAllocation.create({
+        data: { tenantId: tenant.id, paymentId: payment.id, subscriptionId: sub.id, amount: paid, createdById: reception.id },
       });
     }
   }

@@ -20,6 +20,8 @@ import { BranchesService } from '../branches/branches.service';
 import { ACTIVE_FREEZES, presentFreeze, presentSubscription, summarize, type SubscriptionRow } from '../members/membership.util';
 import { DiscountsService } from '../discounts/discounts.service';
 import { presentPricing, priceWithDiscounts, type Candidate } from '../discounts/pricing';
+import { PaymentsService } from '../payments/payments.service';
+import { LedgerService } from '../payments/ledger.service';
 
 type CreateInput = z.infer<typeof createSubscriptionSchema>;
 type GroupInput = z.infer<typeof groupSubscriptionsSchema>;
@@ -43,6 +45,8 @@ export class SubscriptionsService {
     private readonly audit: AuditService,
     private readonly branches: BranchesService,
     private readonly discounts: DiscountsService,
+    private readonly payments: PaymentsService,
+    private readonly ledger: LedgerService,
   ) {}
 
   // ---------- Resolving what is sold and who pays ----------
@@ -349,7 +353,7 @@ export class SubscriptionsService {
         fieldErrors: { [failed.candidate.source === 'PROMOTION' ? 'promotionCode' : 'discountIds']: failed.message },
       });
     }
-    return this.prisma.db.$transaction(async (tx) => {
+    const { sub, paymentId } = await this.prisma.db.$transaction(async (tx) => {
       const sub = await this.insert(tx, p.member, p, p, {
         account: p.account,
         memberGroupId: p.memberGroupId,
@@ -357,8 +361,29 @@ export class SubscriptionsService {
         priceOverrideReason: input.priceOverrideReason,
         discountReason: input.discountReason,
       });
-      return { ...presentSubscription(sub, gymToday()), discounts: presentPricing(p.pricing) };
+      // Money taken at the desk with the sale: whoever pays for the membership pays it; anything
+      // above the price is kept as their credit.
+      const pay = input.payment;
+      const paymentId = pay
+        ? await this.payments.recordInTx(
+            tx,
+            {
+              payer: p.account ? { billingAccountId: p.account.id } : { memberId: p.member.id },
+              amount: pay.amount,
+              method: pay.method,
+              methodOther: pay.methodOther,
+              reference: pay.reference,
+              notes: pay.notes,
+              branchId: p.branchId,
+            },
+            sub.price > 0 ? { mode: 'list', list: [{ subscriptionId: sub.id, amount: Math.min(pay.amount, sub.price) }] } : { mode: 'none' },
+            p.account?.name ?? p.member.fullName,
+          )
+        : null;
+      return { sub: paymentId ? await tx.subscription.findUniqueOrThrow({ where: { id: sub.id } }) : sub, paymentId };
     });
+    const payment = paymentId ? await this.payments.get(paymentId) : null;
+    return { ...presentSubscription(sub, gymToday()), discounts: presentPricing(p.pricing), payment };
   }
 
   // ---------- Group sales ----------
@@ -489,6 +514,10 @@ export class SubscriptionsService {
         freezes: { orderBy: { startDate: 'desc' } },
         adjustments: { orderBy: { createdAt: 'desc' } },
         discounts: { orderBy: { createdAt: 'asc' } },
+        allocations: {
+          include: { refundAllocations: true, payment: { select: { id: true, receiptNumber: true, paidAt: true, method: true, status: true } } },
+          orderBy: { createdAt: 'asc' },
+        },
         member: { select: { id: true, memberNumber: true, fullName: true } },
         billingAccount: { select: { id: true, name: true, payerType: true } },
         memberGroup: { select: { id: true, name: true } },
@@ -497,7 +526,7 @@ export class SubscriptionsService {
     });
     if (!sub) throw notFound('Membership');
     const today = gymToday();
-    const { freezes, adjustments, discounts, member, billingAccount, memberGroup, branch } = sub;
+    const { freezes, adjustments, discounts, allocations, member, billingAccount, memberGroup, branch } = sub;
     return {
       ...presentSubscription({ ...sub, freezes: freezes.filter((f) => f.status === 'ACTIVE') }, today),
       freezes: freezes.map((f) => presentFreeze(f, today)),
@@ -513,6 +542,11 @@ export class SubscriptionsService {
         reason: l.reason,
         approvedById: l.approvedById,
       })),
+      /** Payments towards this membership (reversed ones are listed but do not count). */
+      payments: allocations.map((a) => {
+        const refunded = a.refundAllocations.reduce((n, x) => n + x.amount, 0);
+        return { ...a.payment, allocated: a.amount, refunded, counts: a.payment.status === 'COMPLETED' ? a.amount - refunded : 0 };
+      }),
       adjustments: adjustments.map((a) => ({
         id: a.id,
         type: a.adjustmentType,
@@ -640,12 +674,15 @@ export class SubscriptionsService {
   async cancel(id: string, reason: string) {
     const sub = await this.load(id);
     if (sub.status === 'CANCELLED') throw new AppError('CANCELLED', 'This membership is already cancelled');
-    const credit = sub.amountPaid > 0 ? (sub.billingAccountId ? ' (payments kept as account credit)' : ' (payments kept as member credit)') : '';
-    // Uses of discounts/promotions are given back in the same transaction.
+    // Money paid towards it becomes the payer's credit (to refund or put towards another
+    // membership); uses of discounts/promotions are given back. All in one transaction.
     return this.prisma.db.$transaction(async (tx) => {
-      const released = await this.discounts.releaseUsage(tx, id);
-      const note = released ? ` (${released} discount use${released === 1 ? '' : 's'} released)` : '';
-      return this.save(sub, { status: 'CANCELLED', cancelledAt: new Date(), cancelReason: reason }, { action: 'subscription.cancelled', summary: `Cancelled membership${credit}${note}`, reason }, tx);
+      const money = await this.ledger.release(tx, id);
+      const uses = await this.discounts.releaseUsage(tx, id);
+      const credit = money ? ` (${formatMoney(money, sub.currency)} moved to ${sub.billingAccountId ? 'account' : 'member'} credit)` : '';
+      const note = uses ? ` (${uses} discount use${uses === 1 ? '' : 's'} released)` : '';
+      const done = await this.save(sub, { status: 'CANCELLED', cancelledAt: new Date(), cancelReason: reason }, { action: 'subscription.cancelled', summary: `Cancelled membership${credit}${note}`, reason }, tx);
+      return { ...done, creditReleased: money };
     });
   }
 }

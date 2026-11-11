@@ -32,8 +32,10 @@ import { DiscountsService } from './discounts/discounts.service';
 import { PromotionsService } from './discounts/promotions.service';
 import { SubscriptionsController } from './subscriptions/subscriptions.controller';
 import { SubscriptionsService } from './subscriptions/subscriptions.service';
-import { PaymentsController } from './payments/payments.controller';
+import { PaymentsController, RefundsController } from './payments/payments.controller';
 import { PaymentsService } from './payments/payments.service';
+import { RefundsService } from './payments/refunds.service';
+import { LedgerService } from './payments/ledger.service';
 import { DashboardController } from './dashboard/dashboard.controller';
 import { AdminController } from './admin/admin.controller';
 import { HealthController } from './health.controller';
@@ -66,6 +68,7 @@ import { PublicController } from './public/public.controller';
     PromotionsController,
     SubscriptionsController,
     PaymentsController,
+    RefundsController,
     DashboardController,
     AdminController,
   ],
@@ -85,6 +88,8 @@ import { PublicController } from './public/public.controller';
     PromotionsService,
     SubscriptionsService,
     PaymentsService,
+    RefundsService,
+    LedgerService,
     // Order matters: rate limit → CSRF → authentication/authorization.
     { provide: APP_GUARD, useClass: ThrottlerGuard },
     { provide: APP_GUARD, useClass: CsrfGuard },
