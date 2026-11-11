@@ -46,6 +46,8 @@ import { AttendanceService } from './attendance/attendance.service';
 import { MemberQrService } from './attendance/member-qr.service';
 import { ClassesController } from './classes/classes.controller';
 import { ClassesService } from './classes/classes.service';
+import { ImportsController } from './imports/imports.controller';
+import { ImportsService } from './imports/imports.service';
 import { ReportsService } from './reports/reports.service';
 import { AdminController } from './admin/admin.controller';
 import { HealthController } from './health.controller';
@@ -85,6 +87,7 @@ import { PublicController } from './public/public.controller';
     ReportsController,
     AttendanceController,
     ClassesController,
+    ImportsController,
     AdminController,
   ],
   providers: [
@@ -92,6 +95,7 @@ import { PublicController } from './public/public.controller';
     AttendanceService,
     MemberQrService,
     ClassesService,
+    ImportsService,
     AuthService,
     SessionService,
     AuthTokensService,

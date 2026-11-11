@@ -184,3 +184,33 @@ export type ClassSessionStatus = (typeof CLASS_SESSION_STATUSES)[number];
 
 export const BOOKING_STATUSES = ['BOOKED', 'WAITLISTED', 'CANCELLED', 'ATTENDED', 'NO_SHOW'] as const;
 export type BookingStatus = (typeof BOOKING_STATUSES)[number];
+
+export const IMPORT_STATUSES = ['UPLOADED', 'VALIDATED', 'IMPORTING', 'COMPLETED', 'COMPLETED_WITH_ERRORS', 'FAILED', 'CANCELLED'] as const;
+export type ImportStatus = (typeof IMPORT_STATUSES)[number];
+
+export const IMPORT_ROW_STATUSES = ['PENDING', 'VALID', 'INVALID', 'DUPLICATE', 'SKIPPED', 'IMPORTED', 'FAILED'] as const;
+export type ImportRowStatus = (typeof IMPORT_ROW_STATUSES)[number];
+
+/** Fields a member import can fill, in the order the template lists them. */
+export const IMPORT_FIELDS = [
+  'fullName',
+  'phone',
+  'email',
+  'gender',
+  'dateOfBirth',
+  'address',
+  'emergencyContactName',
+  'emergencyContactPhone',
+  'registrationDate',
+  'branch',
+  'notes',
+  'plan',
+  'startDate',
+  'endDate',
+  'price',
+  'amountPaid',
+  'paymentMethod',
+  'paymentDate',
+  'paymentReference',
+] as const;
+export type ImportField = (typeof IMPORT_FIELDS)[number];

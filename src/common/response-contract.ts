@@ -30,6 +30,7 @@ import type { InvitationsController, StaffController } from '../staff/staff.cont
 import type { ReportsController } from '../reports/reports.controller';
 import type { AttendanceController } from '../attendance/attendance.controller';
 import type { ClassesController } from '../classes/classes.controller';
+import type { ImportsController } from '../imports/imports.controller';
 import type * as S from '../shared/responses';
 
 /** What JSON.stringify makes of a value: Dates become strings, undefined fields become optional. */
@@ -183,6 +184,14 @@ export type Contract = [
   Expect<Same<Returns<ClassesController['attend']>, S.ClassAttendResponse>>,
   Expect<Same<Returns<ClassesController['noShow']>, S.ClassBooking>>,
   Expect<Same<Returns<ClassesController['memberBookings']>, S.MemberClassBooking[]>>,
+  Expect<Same<Returns<ImportsController['list']>, S.ImportJobView[]>>,
+  Expect<Same<Returns<ImportsController['upload']>, S.ImportUploaded>>,
+  Expect<Same<Returns<ImportsController['get']>, S.ImportJobDetail>>,
+  Expect<Same<Returns<ImportsController['map']>, S.ImportJobDetail>>,
+  Expect<Same<Returns<ImportsController['rows']>, S.Paginated<S.ImportRowView>>>,
+  Expect<Same<Returns<ImportsController['updateRow']>, S.ImportRowUpdated>>,
+  Expect<Same<Returns<ImportsController['run']>, S.ImportJobDetail>>,
+  Expect<Same<Returns<ImportsController['cancel']>, S.ImportJobDetail>>,
 
   // before/after are free-form JSON (Prisma JsonValue), too recursive to compare; the rest must match.
   Expect<Same<Omit<Returns<AuditController['list']>['items'][number], 'before' | 'after'>, Omit<S.AuditEntry, 'before' | 'after'>>>,

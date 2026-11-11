@@ -2,6 +2,8 @@ import { z } from 'zod';
 import { ASSIGNABLE_ROLES, PERMISSIONS } from './permissions';
 import {
   CLASS_STATUSES,
+  IMPORT_FIELDS,
+  IMPORT_ROW_STATUSES,
   DOOR_POLICIES,
   BRANCH_STATUSES,
   COMMON_TIMEZONES,
@@ -700,6 +702,58 @@ export const attendanceListQuerySchema = z.object({
   result: z.enum(['all', 'allowed', 'refused', 'voided']).default('all'),
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(200).default(50),
+});
+
+// ---------- Spreadsheet import ----------
+const importMappingShape = Object.fromEntries(IMPORT_FIELDS.map((f) => [f, z.string().max(255).nullable().optional()])) as Record<
+  (typeof IMPORT_FIELDS)[number],
+  z.ZodOptional<z.ZodNullable<z.ZodString>>
+>;
+
+/** What to do with a plan name found in the sheet. */
+export const importPlanChoiceSchema = z
+  .object({
+    /** The name as written in the sheet (matched ignoring case). */
+    name: z.string().trim().max(160),
+    /** EXISTING: use planId; CREATE: make a plan with this name; IMPORTED: the generic "Imported membership". */
+    action: z.enum(['EXISTING', 'CREATE', 'IMPORTED']),
+    planId: z.string().uuid().optional(),
+    /** For CREATE: its price (else the sheet's price, else 0) and length (used when a row has no end date). */
+    price: z.number().int().min(0).optional(),
+    durationValue: z.number().int().min(1).max(3650).optional(),
+    durationUnit: z.enum(DURATION_UNITS).optional(),
+  })
+  .superRefine((v, ctx) => {
+    if (v.action === 'EXISTING' && !v.planId) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['planId'], message: 'Choose the plan' });
+    if (v.action === 'CREATE' && (!v.durationValue || !v.durationUnit)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['durationValue'], message: 'Give the plan a length' });
+    }
+  });
+
+/** PUT /imports/:id/mapping: which column holds which field, and how to read it. Validates every row. */
+export const importMappingSchema = z.object({
+  /** field → column header (null / missing = not in the file). fullName and phone are required. */
+  mapping: z.object(importMappingShape).refine((m) => !!m.fullName && !!m.phone, { message: 'Choose the columns for name and phone' }),
+  /** How to read dates like 05/03/2025: DMY (5 March, default), MDY (May 3) or YMD. */
+  dateOrder: z.enum(['DMY', 'MDY', 'YMD']).default('DMY'),
+  /** Rows whose phone already belongs to a member (or appears earlier in the file). */
+  duplicates: z.enum(['SKIP', 'IMPORT']).default('SKIP'),
+  /** Branch for rows without one (default: the gym's only branch). */
+  branchId: z.string().uuid().nullable().optional(),
+  /** Choices for plan names in the sheet. Names that match an active plan are used automatically. */
+  plans: z.array(importPlanChoiceSchema).max(200).default([]),
+});
+
+export const importRowsQuerySchema = z.object({
+  status: z.enum([...IMPORT_ROW_STATUSES, 'PROBLEMS']).optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(200).default(50),
+});
+
+/** PATCH /imports/:id/rows/:rowNumber: fix cells (field → text, as you would type it in the sheet), skip, or include again. */
+export const importRowUpdateSchema = z.object({
+  values: z.record(z.enum(IMPORT_FIELDS), z.string().max(500).nullable()).optional(),
+  skip: z.boolean().optional(),
 });
 
 // ---------- Classes ----------

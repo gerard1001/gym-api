@@ -225,6 +225,26 @@ enum BookingStatus {
   NO_SHOW
 }
 
+enum ImportStatus {
+  UPLOADED
+  VALIDATED
+  IMPORTING
+  COMPLETED
+  COMPLETED_WITH_ERRORS
+  FAILED
+  CANCELLED
+}
+
+enum ImportRowStatus {
+  PENDING
+  VALID
+  INVALID
+  DUPLICATE
+  SKIPPED
+  IMPORTED
+  FAILED
+}
+
 enum RefundStatus {
   REQUESTED
   REJECTED
@@ -307,6 +327,8 @@ model Tenant {
   classes               GymClass[]
   classSessions         ClassSession[]
   classBookings         ClassBooking[]
+  importJobs            ImportJob[]
+  importRows            ImportRow[]
 
   @@index([isListed, status])
   @@map("tenants")
@@ -421,6 +443,8 @@ model Member {
   notes                 String?
   archivedAt            DateTime?          @db.Timestamptz(3)
   archivedReason        String?
+  /// The spreadsheet import that created this member.
+  importJobId           String?            @db.Uuid
   /// Last check-in that let them in (kept in step with attendance_records).
   lastVisitAt           DateTime?          @db.Timestamptz(3)
   mergedIntoId          String?            @db.Uuid
@@ -1401,4 +1425,78 @@ model ClassBooking {
   @@unique([sessionId, memberId])
   @@index([tenantId, memberId])
   @@map("class_bookings")
+}
+
+// ---------- Section 7: spreadsheet import ----------
+
+/**
+ * One uploaded spreadsheet and its progress: upload → map columns → review → import.
+ */
+model ImportJob {
+  id            String       @id @default(uuid()) @db.Uuid
+  tenantId      String       @db.Uuid
+  createdById   String?      @db.Uuid
+  /// What the rows become; MEMBERS = members with their current membership and payment.
+  type          String       @default("MEMBERS") @db.VarChar(40)
+  fileName      String       @db.VarChar(255)
+  status        ImportStatus @default(UPLOADED)
+  /// Column headers as found in the file, in order.
+  headers       Json
+  /// field → header, e.g. {"fullName": "Names", "phone": "Tel"}.
+  mapping       Json?
+  /// dateOrder, duplicates, plans, branchId… chosen at mapping.
+  options       Json?
+  totalRows     Int          @default(0)
+  validRows     Int          @default(0)
+  invalidRows   Int          @default(0)
+  duplicateRows Int          @default(0)
+  importedRows  Int          @default(0)
+  skippedRows   Int          @default(0)
+  failedRows    Int          @default(0)
+  error         String?
+  startedAt     DateTime?    @db.Timestamptz(3)
+  finishedAt    DateTime?    @db.Timestamptz(3)
+  createdAt     DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime     @updatedAt @db.Timestamptz(3)
+
+  tenant Tenant      @relation(fields: [tenantId], references: [id])
+  rows   ImportRow[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, createdAt])
+  @@map("import_jobs")
+}
+
+/**
+ * One spreadsheet row. Every row ends IMPORTED, SKIPPED or FAILED (with a reason) — never dropped.
+ */
+model ImportRow {
+  id             String          @id @default(uuid()) @db.Uuid
+  tenantId       String          @db.Uuid
+  jobId          String          @db.Uuid
+  /// Row number in the sheet (header = row 1).
+  rowNumber      Int
+  /// header → cell text, as in the file.
+  raw            Json
+  /// Cleaned values by field (after mapping and fixes).
+  normalized     Json?
+  /// Fixes typed in during review: field → value; applied over the raw cells.
+  overrides      Json?
+  status         ImportRowStatus @default(PENDING)
+  /// field → problem, e.g. {"phone": "Not a phone number"}.
+  errors         Json?
+  /// Existing member (or earlier row) with the same phone.
+  duplicateOf    String?         @db.VarChar(120)
+  memberId       String?         @db.Uuid
+  subscriptionId String?         @db.Uuid
+  paymentId      String?         @db.Uuid
+  createdAt      DateTime        @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime        @updatedAt @db.Timestamptz(3)
+
+  tenant Tenant    @relation(fields: [tenantId], references: [id])
+  job    ImportJob @relation(fields: [tenantId, jobId], references: [tenantId, id], onDelete: Cascade)
+
+  @@unique([jobId, rowNumber])
+  @@index([tenantId, jobId, status])
+  @@map("import_rows")
 }

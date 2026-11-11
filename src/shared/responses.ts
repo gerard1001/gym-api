@@ -8,6 +8,9 @@
  */
 import type { CalendarDate } from './dates';
 import type {
+  ImportField,
+  ImportRowStatus,
+  ImportStatus,
   AttendanceMethod,
   BookingStatus,
   ClassSessionStatus,
@@ -1692,4 +1695,95 @@ export interface ClassAttendResponse {
 /** GET /members/:id/class-bookings (`?past=true` for earlier ones). */
 export interface MemberClassBooking extends ClassBooking {
   session: { id: string; className: string; startsAt: string; endsAt: string; status: ClassSessionStatus };
+}
+
+// ---------- Spreadsheet import (members.import) ----------
+
+export interface ImportPlanUse {
+  /** As written in the sheet ("(no plan name)" for rows with dates but no plan). */
+  name: string;
+  rows: number;
+  /** EXISTING plan, CREATE a plan with this name, or IMPORTED = the generic "Imported membership". */
+  action: 'EXISTING' | 'CREATE' | 'IMPORTED';
+  planId: string | null;
+  planName: string;
+}
+
+/** GET /imports/:id (also the list items, without `plans`). */
+export interface ImportJobView {
+  id: string;
+  type: string;
+  fileName: string;
+  /** UPLOADED → VALIDATED (after mapping) → IMPORTING → COMPLETED / COMPLETED_WITH_ERRORS; or FAILED / CANCELLED. */
+  status: ImportStatus;
+  /** Column headers in the file. */
+  headers: string[];
+  /** field → header, once chosen. */
+  mapping: Partial<Record<ImportField, string | null>> | null;
+  options: {
+    dateOrder: 'DMY' | 'MDY' | 'YMD';
+    duplicates: 'SKIP' | 'IMPORT';
+    branchId?: string | null;
+    plans: { name: string; action: 'EXISTING' | 'CREATE' | 'IMPORTED'; planId?: string; price?: number; durationValue?: number; durationUnit?: DurationUnit }[];
+  } | null;
+  counts: { total: number; valid: number; invalid: number; duplicate: number; imported: number; skipped: number; failed: number };
+  /** Why the whole import failed (status FAILED). */
+  error: string | null;
+  startedAt: IsoDateTime | null;
+  finishedAt: IsoDateTime | null;
+  createdAt: IsoDateTime;
+}
+
+export interface ImportJobDetail extends ImportJobView {
+  /** Plan names in the sheet and how each will be used (after mapping). */
+  plans: ImportPlanUse[];
+}
+
+/** POST /imports (multipart `file`). Errors: 400 BAD_FILE with fieldErrors.file. */
+export interface ImportUploaded extends ImportJobDetail {
+  /** Our guess of which column is which; edit and send to PUT /imports/:id/mapping. */
+  suggestedMapping: Partial<Record<ImportField, string>>;
+  sample: { rowNumber: number; raw: Record<string, string> }[];
+}
+
+/** What a checked row will create. */
+export interface ImportRowValues {
+  fullName: string;
+  /** E.164, e.g. "+250788123456". */
+  phone: string;
+  email: string | null;
+  gender: Gender | null;
+  dateOfBirth: CalendarDate | null;
+  address: string | null;
+  emergencyContactName: string | null;
+  emergencyContactPhone: string | null;
+  registrationDate: CalendarDate;
+  branchId: string | null;
+  notes: string | null;
+  membership: { planKey: string; planName: string; startDate: CalendarDate; endDate: CalendarDate; price: number } | null;
+  payment: { amount: number; method: PaymentMethod; methodOther: string | null; paidOn: CalendarDate; reference: string | null } | null;
+}
+
+export interface ImportRowView {
+  /** Row in the sheet (header = 1). */
+  rowNumber: number;
+  status: ImportRowStatus;
+  /** header → cell text. */
+  raw: Record<string, string>;
+  /** Fixes typed in review (field → text). */
+  overrides: Record<string, string | null> | null;
+  normalized: ImportRowValues | null;
+  /** field → problem ("_" = the whole row, e.g. why it failed). */
+  errors: Record<string, string> | null;
+  /** "Member M00012 Jane Doe" or "Row 5". */
+  duplicateOf: string | null;
+  memberId: string | null;
+  subscriptionId: string | null;
+  paymentId: string | null;
+}
+
+/** PATCH /imports/:id/rows/:rowNumber */
+export interface ImportRowUpdated {
+  row: ImportRowView;
+  job: ImportJobDetail;
 }

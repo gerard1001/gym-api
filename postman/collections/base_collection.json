@@ -139,6 +139,10 @@
     {
       "key": "classBookingId",
       "value": ""
+    },
+    {
+      "key": "importId",
+      "value": ""
     }
   ],
   "item": [
@@ -6156,6 +6160,295 @@
                   "value": "false"
                 }
               ]
+            },
+            "description": ""
+          }
+        }
+      ]
+    },
+    {
+      "name": "Imports",
+      "description": "Members from a spreadsheet (members.import): upload → map columns → review → run. Every row ends IMPORTED, SKIPPED or FAILED with a reason.",
+      "item": [
+        {
+          "name": "Download template",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/imports/template.csv",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "imports",
+                "template.csv"
+              ],
+              "query": []
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Upload file",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/imports",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "imports"
+              ],
+              "query": []
+            },
+            "description": "multipart `file`: .xlsx or .csv (up to 10 MB / 20,000 rows). Returns headers, suggestedMapping and a sample.",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": ""
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) pm.collectionVariables.set('importId', pm.response.json().id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List imports",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/imports",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "imports"
+              ],
+              "query": []
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Get import",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/imports/{{importId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "imports",
+                "{{importId}}"
+              ],
+              "query": []
+            },
+            "description": "Poll this while status is IMPORTING."
+          }
+        },
+        {
+          "name": "Map columns (checks every row)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/imports/{{importId}}/mapping",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "imports",
+                "{{importId}}",
+                "mapping"
+              ],
+              "query": []
+            },
+            "description": "dateOrder DMY|MDY|YMD; duplicates SKIP|IMPORT; plans: EXISTING (planId) / CREATE / IMPORTED for names in the sheet.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"mapping\": {\n    \"fullName\": \"Full name\",\n    \"phone\": \"Phone\",\n    \"email\": \"Email\",\n    \"gender\": \"Gender\",\n    \"dateOfBirth\": \"Date of birth\",\n    \"registrationDate\": \"Registration date\",\n    \"plan\": \"Plan\",\n    \"startDate\": \"Start date\",\n    \"endDate\": \"End date\",\n    \"price\": \"Price\",\n    \"amountPaid\": \"Amount paid\",\n    \"paymentMethod\": \"Payment method\",\n    \"paymentDate\": \"Payment date\",\n    \"paymentReference\": \"Reference\"\n  },\n  \"dateOrder\": \"DMY\",\n  \"duplicates\": \"SKIP\",\n  \"plans\": [\n    {\n      \"name\": \"Quarterly\",\n      \"action\": \"CREATE\",\n      \"price\": 80000,\n      \"durationValue\": 3,\n      \"durationUnit\": \"MONTH\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Problem rows",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/imports/{{importId}}/rows?status=PROBLEMS",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "imports",
+                "{{importId}}",
+                "rows"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "PROBLEMS"
+                }
+              ]
+            },
+            "description": "status: VALID, INVALID, DUPLICATE, SKIPPED, IMPORTED, FAILED or PROBLEMS."
+          }
+        },
+        {
+          "name": "Fix a row",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/imports/{{importId}}/rows/3",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "imports",
+                "{{importId}}",
+                "rows",
+                "3"
+              ],
+              "query": []
+            },
+            "description": "Values are typed as in the sheet; the row is checked again.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"values\": {\n    \"phone\": \"0788 600 700\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Skip a row",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/imports/{{importId}}/rows/3",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "imports",
+                "{{importId}}",
+                "rows",
+                "3"
+              ],
+              "query": []
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"skip\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Run import",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/imports/{{importId}}/run",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "imports",
+                "{{importId}}",
+                "run"
+              ],
+              "query": []
+            },
+            "description": "202; runs in the background. Safe to run again (imported rows are never imported twice)."
+          }
+        },
+        {
+          "name": "Problems file (CSV)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/imports/{{importId}}/problems.csv",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "imports",
+                "{{importId}}",
+                "problems.csv"
+              ],
+              "query": []
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Cancel import",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/imports/{{importId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "imports",
+                "{{importId}}"
+              ],
+              "query": []
             },
             "description": ""
           }
