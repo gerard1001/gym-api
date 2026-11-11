@@ -1,15 +1,18 @@
 import { ForbiddenException, HttpStatus, Injectable } from '@nestjs/common';
-import type { BillingAccount, Member, MembershipPlan, PlanPriceOption, Subscription } from '@prisma/client';
+import { Prisma, type BillingAccount, type Member, type MembershipPlan, type PlanPriceOption, type Subscription } from '@prisma/client';
 import type { z } from 'zod';
 import {
   addDays,
+  diffDays,
   formatMoney,
   periodEndDate,
+  type OverlapResolution,
   type adjustSubscriptionSchema,
   type CalendarDate,
   type createSubscriptionSchema,
   type extendSubscriptionSchema,
   type groupSubscriptionsSchema,
+  type membershipOverlapQuerySchema,
 } from '../shared';
 import { PrismaService, type ScopedTx } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
@@ -116,7 +119,7 @@ export class SubscriptionsService {
    * Works out dates and price for one member without database access, so single and group sales
    * share exactly the same rules.
    */
-  private compute(member: MemberWithSubs, sale: Sale, input: SaleInput, pricing: PricingInputs) {
+  private compute(member: MemberWithSubs, sale: Sale, input: SaleInput, pricing: PricingInputs, onOverlap?: OverlapResolution) {
     const tenant = currentTenant();
     const today = gymToday();
     const { plan, option } = sale;
@@ -128,14 +131,28 @@ export class SubscriptionsService {
     const fallback = option.pricingKind === 'DAY_PASS' ? 'IMMEDIATE' : tenant.renewalMode;
     const mode = input.startMode === 'DEFAULT' ? fallback : input.startMode;
     let startDate: CalendarDate;
+    // After the current one = after everything already sold (the latest end), so it never overlaps.
+    const latestEnd = latest ? fromDbDate(latest.endDate) : null;
     if (mode === 'CUSTOM') startDate = input.startDate!;
     else if (mode === 'IMMEDIATE') startDate = today;
-    else startDate = summary.validUntil && summary.validUntil >= today ? addDays(summary.validUntil, 1) : today;
+    else startDate = latestEnd && latestEnd >= today ? addDays(latestEnd, 1) : today;
 
-    let endDate: CalendarDate;
-    if (option.pricingKind === 'PERIOD') endDate = periodEndDate(startDate, option.durationValue!, option.durationUnit!);
-    else if (option.pricingKind === 'VISIT_PACK') endDate = addDays(startDate, option.validityDays! - 1);
-    else endDate = startDate;
+    const endFor = (start: CalendarDate): CalendarDate =>
+      option.pricingKind === 'PERIOD'
+        ? periodEndDate(start, option.durationValue!, option.durationUnit!)
+        : option.pricingKind === 'VISIT_PACK'
+          ? addDays(start, option.validityDays! - 1)
+          : start;
+    const overlapping = (start: CalendarDate, end: CalendarDate) =>
+      live.filter((s) => fromDbDate(s.startDate) <= end && fromDbDate(s.endDate) >= start);
+    let endDate = endFor(startDate);
+    // START_AFTER: move past whatever it overlaps, again if that lands on the next one.
+    if (onOverlap === 'START_AFTER') {
+      for (let hits = overlapping(startDate, endDate); hits.length; hits = overlapping(startDate, endDate)) {
+        startDate = addDays(hits.map((h) => fromDbDate(h.endDate)).sort().at(-1)!, 1);
+        endDate = endFor(startDate);
+      }
+    }
 
     const listPrice = option.basePrice;
     const offerPrice = option.salePrice ?? option.basePrice;
@@ -166,10 +183,42 @@ export class SubscriptionsService {
     const overridden = input.price !== undefined && input.price !== offerPrice;
 
     const kind = !latest ? ('NEW' as const) : latest.planId !== plan.id ? ('PLAN_CHANGE' as const) : ('RENEWAL' as const);
-    const overlapsWith = live
-      .filter((s) => fromDbDate(s.startDate) <= endDate && fromDbDate(s.endDate) >= startDate)
-      .map((s) => ({ id: s.id, planName: s.planName, startDate: fromDbDate(s.startDate), endDate: fromDbDate(s.endDate) }));
+    const hits = overlapping(startDate, endDate);
+    const overlapsWith = hits.map((s) => ({ id: s.id, planName: s.planName, startDate: fromDbDate(s.startDate), endDate: fromDbDate(s.endDate) }));
     const hasUpcoming = live.some((s) => fromDbDate(s.startDate) > today);
+    // REPLACE: each overlapped membership ends the day before this one starts.
+    const replaceEnd = addDays(startDate, -1);
+    const replaces =
+      onOverlap === 'REPLACE'
+        ? hits.map((s) => {
+            const oldStart = fromDbDate(s.startDate);
+            const oldEnd = fromDbDate(s.endDate);
+            const problem =
+              oldStart >= startDate
+                ? `${s.planName} (${oldStart} → ${oldEnd}) starts on or after the new membership — cancel it instead, or start after it`
+                : s.status === 'SUSPENDED' || s.freezes?.some((f) => f.status === 'ACTIVE' && (!f.endDate || fromDbDate(f.endDate) >= startDate))
+                  ? `${s.planName} is frozen across the new start date — end the freeze first`
+                  : null;
+            const totalDays = diffDays(oldStart, oldEnd) + 1;
+            const unusedDays = Math.max(0, diffDays(replaceEnd, oldEnd));
+            const unusedValue =
+              s.pricingKind === 'VISIT_PACK' && s.visitLimit
+                ? Math.round((s.price * Math.max(0, s.visitLimit - s.visitsUsed)) / s.visitLimit)
+                : Math.round((s.price * unusedDays) / totalDays);
+            return {
+              id: s.id,
+              planName: s.planName,
+              startDate: oldStart,
+              endDate: oldEnd,
+              newEndDate: replaceEnd,
+              unusedDays,
+              /** Share of its price not used (days left, or visits left for a visit pack); a suggestion, not credited. */
+              unusedValue,
+              amountPaid: s.amountPaid,
+              problem,
+            };
+          })
+        : [];
 
     return {
       kind,
@@ -189,6 +238,10 @@ export class SubscriptionsService {
       overridden,
       previousSubscriptionId: latest?.id ?? null,
       overlapsWith,
+      onOverlap: onOverlap ?? null,
+      replaces,
+      /** Saved as stacked: STACK chosen and it really overlaps. */
+      stacked: onOverlap === 'STACK' && hits.length > 0,
       hasUpcoming,
       currentValidUntil: summary.validUntil,
     };
@@ -223,7 +276,10 @@ export class SubscriptionsService {
       groupSize: await this.discounts.groupSize(memberGroupId),
       redemptions: (await this.discounts.memberRedemptions([member.id], candidates)).get(member.id) ?? new Map(),
     };
-    return { member, ...sale, account, memberGroupId, branchId, ...this.compute(member, sale, input, pricing) };
+    const c = this.compute(member, sale, input, pricing, input.onOverlap);
+    const blocked = c.replaces.find((r) => r.problem);
+    if (blocked) throw new AppError('REPLACE_NOT_POSSIBLE', blocked.problem!, HttpStatus.CONFLICT, { overlapsWith: c.overlapsWith });
+    return { member, ...sale, account, memberGroupId, branchId, ...c };
   }
 
   presentPreview(p: Awaited<ReturnType<SubscriptionsService['preview']>>) {
@@ -250,6 +306,53 @@ export class SubscriptionsService {
     }
   }
 
+  /** REPLACE: the memberships a sale replaces end the day before it starts (recorded and audited). */
+  private async applyReplacements(tx: ScopedTx, member: Member, sale: Sale, c: Computed) {
+    for (const r of c.replaces) {
+      const old = await tx.subscription.findUniqueOrThrow({ where: { id: r.id } });
+      await tx.subscription.update({ where: { id: r.id }, data: { endDate: toDbDate(r.newEndDate) } });
+      const why = `Replaced by ${sale.plan.name} (${sale.option.label}) from ${c.startDate}`;
+      await this.recordAdjustment(tx, old, 'SHORTEN', { startDate: old.startDate, endDate: toDbDate(r.newEndDate) }, why);
+      await this.audit.log(
+        {
+          action: 'subscription.replaced',
+          entityType: 'Member',
+          entityId: member.id,
+          summary: `${r.planName} now ends ${r.newEndDate} instead of ${r.endDate} (${member.fullName}): ${why}`,
+          before: { subscriptionId: r.id, endDate: r.endDate },
+          after: { subscriptionId: r.id, endDate: r.newEndDate, unusedDays: r.unusedDays, unusedValue: r.unusedValue },
+        },
+        tx,
+      );
+    }
+  }
+
+  /**
+   * A sale may not silently overlap another membership: staff choose START_AFTER, REPLACE or
+   * STACK. Changing or doubling up memberships (REPLACE / STACK) is a date adjustment.
+   */
+  private assertOverlapHandled(c: Computed) {
+    if (!c.overlapsWith.length || c.onOverlap === 'START_AFTER') return;
+    if (!c.onOverlap) {
+      const first = c.overlapsWith[0];
+      throw new AppError(
+        'OVERLAP',
+        `These dates overlap ${first.planName} (${first.startDate} → ${first.endDate}). Choose to start after it, replace it, or keep both.`,
+        HttpStatus.CONFLICT,
+        { overlapsWith: c.overlapsWith },
+      );
+    }
+    this.assertMayResolve(c.onOverlap);
+  }
+
+  private assertMayResolve(onOverlap: OverlapResolution) {
+    if (onOverlap === 'START_AFTER' || hasPermission('subscriptions.adjust')) return;
+    throw new ForbiddenException({
+      code: 'FORBIDDEN',
+      message: onOverlap === 'REPLACE' ? 'You do not have permission to shorten another membership' : 'You do not have permission to run two memberships at once',
+    });
+  }
+
   private assertStartNotTooOld(input: SaleInput, startDate: CalendarDate) {
     if (input.startMode === 'CUSTOM' && startDate < addDays(gymToday(), -366)) {
       throw new AppError('VALIDATION_FAILED', 'Start date is more than a year in the past', 400, { fieldErrors: { startDate: 'Too far in the past' } });
@@ -268,6 +371,8 @@ export class SubscriptionsService {
       branchId: string | null;
       priceOverrideReason: string | null;
       discountReason: string | null;
+      /** Sold on top of other memberships on purpose (never moved when those are extended). */
+      stackReason?: string | null;
     },
   ) {
     const tenant = currentTenant();
@@ -296,6 +401,8 @@ export class SubscriptionsService {
         branchId: extra.branchId,
         memberGroupId: extra.memberGroupId,
         billingAccountId: extra.account?.id ?? null,
+        isStacked: !!extra.stackReason,
+        stackReason: extra.stackReason ?? null,
         createdById: ctx().userId,
       },
     });
@@ -355,13 +462,16 @@ export class SubscriptionsService {
         fieldErrors: { [failed.candidate.source === 'PROMOTION' ? 'promotionCode' : 'discountIds']: failed.message },
       });
     }
+    this.assertOverlapHandled(p);
     const { sub, paymentId } = await this.prisma.db.$transaction(async (tx) => {
+      await this.applyReplacements(tx, p.member, p, p);
       const sub = await this.insert(tx, p.member, p, p, {
         account: p.account,
         memberGroupId: p.memberGroupId,
         branchId: p.branchId,
         priceOverrideReason: input.priceOverrideReason,
         discountReason: input.discountReason,
+        stackReason: p.stacked ? input.overlapReason : null,
       });
       // Money taken at the desk with the sale: whoever pays for the membership pays it; anything
       // above the price is kept as their credit.
@@ -429,6 +539,9 @@ export class SubscriptionsService {
     const byId = new Map(members.map((m) => [m.id, m]));
     const redemptions = await this.discounts.memberRedemptions(ids, candidates);
 
+    // allowStacking is the old spelling of STACK.
+    const onOverlap: OverlapResolution | undefined = input.onOverlap ?? (input.allowStacking ? 'STACK' : undefined);
+    const stackReason = input.overlapReason ?? `Group sale for ${group.name} with stacking allowed`;
     type Planned = { member: MemberWithSubs; c: Computed };
     const planned: Planned[] = [];
     const skipped: { memberId: string; fullName: string | null; reason: string; message: string }[] = [];
@@ -439,23 +552,28 @@ export class SubscriptionsService {
       if (m.mergedIntoId) { skip('MERGED', 'Merged into another member'); continue; }
       if (m.archivedAt) { skip('ARCHIVED', 'Member is archived'); continue; }
       if (!inGroup.has(id)) { skip('NOT_IN_GROUP', `Not currently in ${group.name}`); continue; }
-      const c = this.compute(m, sale, input, { candidates, memberGroupId: groupId, groupSize, redemptions: redemptions.get(id) ?? new Map() });
+      const c = this.compute(m, sale, input, { candidates, memberGroupId: groupId, groupSize, redemptions: redemptions.get(id) ?? new Map() }, onOverlap);
       const failed = this.explicitFailure(c);
       if (failed) { skip('DISCOUNT_NOT_ELIGIBLE', failed.message); continue; }
       // Guards against running the same monthly list twice.
       const today = gymToday();
       const groupSaleSinceToday = m.subscriptions.some((s) => s.status !== 'CANCELLED' && s.memberGroupId === groupId && fromDbDate(s.startDate) >= today);
-      if (!input.allowStacking && (c.hasUpcoming || groupSaleSinceToday)) {
+      if (onOverlap !== 'STACK' && (c.hasUpcoming || groupSaleSinceToday)) {
         skip('ALREADY_RENEWED', 'Already has a membership through this group starting today or later — already renewed?');
         continue;
       }
-      if (!input.allowStacking && c.overlapsWith.length && c.startMode !== 'AFTER_CURRENT') {
+      if (!onOverlap && c.overlapsWith.length) {
         skip('OVERLAP', `Overlaps ${c.overlapsWith[0].planName} (${c.overlapsWith[0].startDate} → ${c.overlapsWith[0].endDate})`);
         continue;
       }
+      const blocked = c.replaces.find((r) => r.problem);
+      if (blocked) { skip('REPLACE_NOT_POSSIBLE', blocked.problem!); continue; }
       if (input.startMode === 'CUSTOM') this.assertStartNotTooOld(input, c.startDate);
       planned.push({ member: m, c });
     }
+
+    // Doubling up or shortening memberships for anyone in the batch is a date adjustment.
+    if (onOverlap && planned.some((p) => p.c.overlapsWith.length)) this.assertMayResolve(onOverlap);
 
     const row = (p: Planned, subscriptionId?: string) => ({
       memberId: p.member.id,
@@ -469,6 +587,8 @@ export class SubscriptionsService {
       discountAmount: p.c.discountAmount,
       price: p.c.price,
       discounts: p.c.pricing.applied.map((l) => l.label),
+      stacked: p.c.stacked,
+      replaces: p.c.replaces.map((r) => ({ id: r.id, planName: r.planName, endDate: r.endDate, newEndDate: r.newEndDate, unusedValue: r.unusedValue })),
     });
     const result = {
       dryRun: input.dryRun,
@@ -487,12 +607,14 @@ export class SubscriptionsService {
       async (tx) => {
         const out: ReturnType<typeof row>[] = [];
         for (const p of planned) {
+          await this.applyReplacements(tx, p.member, sale, p.c);
           const sub = await this.insert(tx, p.member, sale, p.c, {
             account,
             memberGroupId: groupId,
             branchId: p.member.branchId,
             priceOverrideReason: input.priceOverrideReason,
             discountReason: input.discountReason,
+            stackReason: p.c.stacked ? stackReason : null,
           });
           out.push(row(p, sub.id));
         }
@@ -517,6 +639,61 @@ export class SubscriptionsService {
   }
 
   // ---------- Reading ----------
+
+  /**
+   * Members with overlapping live memberships, so the gym can clean them up (cancel, adjust or
+   * mark them as stacked). Read-only. Pairs where either side was stacked on purpose are left out
+   * unless asked for. Raw SQL for the self-join: explicit tenant filter.
+   */
+  async overlapReport(q: z.infer<typeof membershipOverlapQuerySchema>) {
+    const tenant = currentTenant();
+    const today = gymToday();
+    const pairs = await this.prisma.system.$queryRaw<{ a: string; b: string }[]>(Prisma.sql`
+      SELECT a.id AS a, b.id AS b
+      FROM subscriptions a
+      JOIN subscriptions b ON b."tenantId" = a."tenantId" AND b."memberId" = a."memberId" AND a.id < b.id
+      WHERE a."tenantId" = ${tenant.id}::uuid
+        AND a.status <> 'CANCELLED' AND b.status <> 'CANCELLED'
+        AND a."startDate" <= b."endDate" AND b."startDate" <= a."endDate"
+        ${q.includeStacked ? Prisma.empty : Prisma.sql`AND NOT a."isStacked" AND NOT b."isStacked"`}
+        ${q.currentOnly ? Prisma.sql`AND LEAST(a."endDate", b."endDate") >= ${toDbDate(today)}` : Prisma.empty}
+    `);
+    const ids = [...new Set(pairs.flatMap((p) => [p.a, p.b]))];
+    const subs = await this.prisma.db.subscription.findMany({
+      where: { id: { in: ids } },
+      include: { member: { select: { id: true, fullName: true, memberNumber: true, phone: true, archivedAt: true } } },
+    });
+    const byId = new Map(subs.map((s) => [s.id, s]));
+    const side = (s: (typeof subs)[number]) => ({
+      id: s.id,
+      planName: s.planName,
+      priceOptionName: s.priceOptionName,
+      startDate: fromDbDate(s.startDate),
+      endDate: fromDbDate(s.endDate),
+      status: s.status,
+      isStacked: s.isStacked,
+      payer: s.billingAccountId ? ('ACCOUNT' as const) : ('MEMBER' as const),
+    });
+    const byMember = new Map<string, { member: (typeof subs)[number]['member']; overlaps: ReturnType<typeof overlapOf>[] }>();
+    const overlapOf = (x: (typeof subs)[number], y: (typeof subs)[number]) => {
+      const [first, second] = fromDbDate(x.startDate) <= fromDbDate(y.startDate) ? [x, y] : [y, x];
+      const from = fromDbDate(second.startDate);
+      const to = [fromDbDate(x.endDate), fromDbDate(y.endDate)].sort()[0];
+      return { first: side(first), second: side(second), from, to, days: diffDays(from, to) + 1, current: to >= today };
+    };
+    for (const p of pairs) {
+      const x = byId.get(p.a);
+      const y = byId.get(p.b);
+      if (!x || !y) continue;
+      const entry = byMember.get(x.memberId) ?? { member: x.member, overlaps: [] };
+      entry.overlaps.push(overlapOf(x, y));
+      byMember.set(x.memberId, entry);
+    }
+    const items = [...byMember.values()]
+      .map((e) => ({ ...e, overlaps: e.overlaps.sort((a, b) => (a.to < b.to ? 1 : -1)) }))
+      .sort((a, b) => (a.overlaps[0].to < b.overlaps[0].to ? 1 : -1));
+    return { members: items.length, pairs: pairs.length, items };
+  }
 
   async get(id: string) {
     const sub = await this.prisma.db.subscription.findUnique({
@@ -584,6 +761,60 @@ export class SubscriptionsService {
     return sub;
   }
 
+  /**
+   * When a membership now ends later (extend, adjust, freeze), the memberships queued after it are
+   * pushed back by as many days as they now overlap, one after another, so the queue never
+   * overlaps and gaps between them are kept. Stacked memberships and ones already started stay put.
+   * Ending earlier never pulls them forward. Returns what moved.
+   */
+  async pushQueued(tx: ScopedTx, sub: Pick<Subscription, 'id' | 'memberId' | 'planName'>, oldEnd: CalendarDate, newEnd: CalendarDate) {
+    if (newEnd <= oldEnd) return [];
+    const today = gymToday();
+    const after = oldEnd > today ? oldEnd : today;
+    const queued = await tx.subscription.findMany({
+      where: { memberId: sub.memberId, id: { not: sub.id }, status: { not: 'CANCELLED' }, isStacked: false, startDate: { gt: toDbDate(after) } },
+      orderBy: { startDate: 'asc' },
+    });
+    const moved: { id: string; planName: string; days: number; startDate: CalendarDate; endDate: CalendarDate }[] = [];
+    let cursor = newEnd;
+    for (const q of queued) {
+      const qs = fromDbDate(q.startDate);
+      const qe = fromDbDate(q.endDate);
+      if (qs > cursor) {
+        if (qe > cursor) cursor = qe;
+        continue;
+      }
+      const days = diffDays(qs, cursor) + 1;
+      const startDate = addDays(qs, days);
+      const endDate = addDays(qe, days);
+      await tx.subscription.update({ where: { id: q.id }, data: { startDate: toDbDate(startDate), endDate: toDbDate(endDate) } });
+      // Freezes planned on it move with it.
+      const freezes = await tx.memberFreeze.findMany({ where: { subscriptionId: q.id, status: 'ACTIVE' } });
+      for (const f of freezes) {
+        await tx.memberFreeze.update({
+          where: { id: f.id },
+          data: { startDate: toDbDate(addDays(fromDbDate(f.startDate), days)), endDate: f.endDate ? toDbDate(addDays(fromDbDate(f.endDate), days)) : null },
+        });
+      }
+      await this.recordAdjustment(tx, q, 'CORRECT', { startDate: toDbDate(startDate), endDate: toDbDate(endDate) }, `Moved ${days} days: ${sub.planName} now ends ${newEnd}`);
+      moved.push({ id: q.id, planName: q.planName, days, startDate, endDate });
+      cursor = endDate;
+    }
+    if (moved.length) {
+      await this.audit.log(
+        {
+          action: 'subscription.queue_moved',
+          entityType: 'Member',
+          entityId: sub.memberId,
+          summary: `Moved ${moved.map((m) => `${m.planName} to ${m.startDate} → ${m.endDate}`).join(', ')} because ${sub.planName} now ends ${newEnd}`,
+          after: { moved },
+        },
+        tx,
+      );
+    }
+    return moved;
+  }
+
   /** Records a date change in subscription_adjustments. */
   async recordAdjustment(
     tx: ScopedTx,
@@ -616,6 +847,7 @@ export class SubscriptionsService {
     const run = async (t: ScopedTx) => {
       const updated = await t.subscription.update({ where: { id: sub.id }, data, include: ACTIVE_FREEZES });
       if (audit.adjustment) await this.recordAdjustment(t, sub, audit.adjustment, updated, audit.reason ?? audit.summary);
+      if (updated.status !== 'CANCELLED') await this.pushQueued(t, updated, fromDbDate(sub.endDate), fromDbDate(updated.endDate));
       await this.audit.log(
         {
           action: audit.action,
@@ -647,6 +879,40 @@ export class SubscriptionsService {
     );
   }
 
+  /**
+   * Hand-edited dates may not land on another live membership (409 OVERLAP, same body as a sale).
+   * Left out: stacked memberships (on purpose), this one if it is stacked, and memberships queued
+   * after it (they are pushed back instead, see pushQueued).
+   */
+  private async assertNoAdjustOverlap(sub: Subscription, startDate: CalendarDate, endDate: CalendarDate) {
+    if (sub.isStacked) return;
+    const oldEnd = fromDbDate(sub.endDate);
+    const today = gymToday();
+    const queuedAfter = oldEnd > today ? oldEnd : today;
+    const others = await this.prisma.db.subscription.findMany({
+      where: {
+        memberId: sub.memberId,
+        id: { not: sub.id },
+        status: { not: 'CANCELLED' },
+        isStacked: false,
+        startDate: { lte: toDbDate(endDate) },
+        endDate: { gte: toDbDate(startDate) },
+      },
+      orderBy: { startDate: 'asc' },
+    });
+    const overlapsWith = others
+      .filter((o) => !(endDate > oldEnd && fromDbDate(o.startDate) > queuedAfter))
+      .map((o) => ({ id: o.id, planName: o.planName, startDate: fromDbDate(o.startDate), endDate: fromDbDate(o.endDate) }));
+    if (!overlapsWith.length) return;
+    const first = overlapsWith[0];
+    throw new AppError(
+      'OVERLAP',
+      `These dates overlap ${first.planName} (${first.startDate} → ${first.endDate}). Change that membership first, or pick dates that do not overlap.`,
+      HttpStatus.CONFLICT,
+      { overlapsWith },
+    );
+  }
+
   async adjust(id: string, input: z.infer<typeof adjustSubscriptionSchema>) {
     const sub = await this.load(id);
     if (sub.status === 'CANCELLED') throw new AppError('CANCELLED', 'A cancelled membership cannot be changed');
@@ -664,6 +930,7 @@ export class SubscriptionsService {
         const same = await this.prisma.db.subscription.findUniqueOrThrow({ where: { id }, include: ACTIVE_FREEZES });
         return presentSubscription(same, gymToday());
       }
+      await this.assertNoAdjustOverlap(sub, day, day);
       return this.save(
         sub,
         { startDate: toDbDate(day), endDate: toDbDate(day) },
@@ -674,6 +941,7 @@ export class SubscriptionsService {
     if (input.endDate < startDate) {
       throw new AppError('VALIDATION_FAILED', 'End date must be on or after the start date', 400, { fieldErrors: { endDate: 'Before start date' } });
     }
+    await this.assertNoAdjustOverlap(sub, startDate, input.endDate);
     const type: AdjustmentType = startDate !== oldStart ? 'CORRECT' : input.endDate > oldEnd ? 'EXTEND' : input.endDate < oldEnd ? 'SHORTEN' : 'CORRECT';
     return this.save(
       sub,

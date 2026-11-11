@@ -113,6 +113,7 @@ export class FreezesService {
       });
       if (days) await tx.subscription.update({ where: { id: subscriptionId }, data: { endDate: toDbDate(newEnd) } });
       await this.subs.recordAdjustment(tx, sub, 'FREEZE', { startDate: sub.startDate, endDate: toDbDate(newEnd) }, input.reason);
+      await this.subs.pushQueued(tx, sub, subEnd, newEnd);
       await this.audit.log(
         {
           action: 'subscription.frozen',
@@ -160,6 +161,7 @@ export class FreezesService {
         data: { endDate: toDbDate(lastDay), extendedDays: days, status: ended ? 'ENDED' : 'ACTIVE' },
       });
       if (delta) await tx.subscription.update({ where: { id: subscriptionId }, data: { endDate: toDbDate(newEnd) } });
+      await this.subs.pushQueued(tx, sub, fromDbDate(sub.endDate), newEnd);
       const reason = ended ? `Back on ${returnDate} after ${days} frozen days` : `Freeze changed to end ${lastDay}`;
       await this.subs.recordAdjustment(tx, sub, ended ? 'UNFREEZE' : 'FREEZE', { startDate: sub.startDate, endDate: toDbDate(newEnd) }, reason);
       await this.audit.log(

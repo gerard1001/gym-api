@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
 import type { z } from 'zod';
 import {
   adjustSubscriptionSchema,
@@ -6,6 +6,7 @@ import {
   createSubscriptionSchema,
   endFreezeSchema,
   extendSubscriptionSchema,
+  membershipOverlapQuerySchema,
   reasonSchema,
 } from '../shared';
 import { RequirePermissions } from '../common/decorators';
@@ -37,6 +38,13 @@ export class SubscriptionsController {
     @Body(new ZodPipe(createSubscriptionSchema)) body: z.infer<typeof createSubscriptionSchema>,
   ) {
     return this.subs.create(memberId, body);
+  }
+
+  /** Members whose live memberships overlap (for clean-up). Declared before subscriptions/:id. */
+  @Get('subscriptions/overlaps')
+  @RequirePermissions('members.view')
+  overlaps(@Query(new ZodPipe(membershipOverlapQuerySchema)) q: z.infer<typeof membershipOverlapQuerySchema>) {
+    return this.subs.overlapReport(q);
   }
 
   /** One membership with its freezes and date-change history. */

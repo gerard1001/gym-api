@@ -46,6 +46,7 @@ import type {
   UserStatus,
 } from './enums';
 import type { Permission, StaffRole } from './permissions';
+import type { OverlapResolution } from './schemas';
 
 /** ISO 8601 timestamp, e.g. "2026-11-11T08:30:00.000Z". */
 export type IsoDateTime = string;
@@ -332,6 +333,9 @@ export interface SubscriptionSummary {
   balance: number;
   paymentStatus: SubscriptionPaymentState;
   payer: 'MEMBER' | 'ACCOUNT';
+  /** Sold on top of another membership on purpose (onOverlap STACK); not moved when that one is extended. */
+  isStacked: boolean;
+  stackReason: string | null;
   billingAccountId: string | null;
   memberGroupId: string | null;
   branchId: string | null;
@@ -914,9 +918,17 @@ export interface GroupSaleLine {
   price: number;
   /** Discount labels applied. */
   discounts: string[];
+  /** onOverlap STACK and it really overlaps: saved with isStacked. */
+  stacked: boolean;
+  /** onOverlap REPLACE: memberships that end the day before this one starts. */
+  replaces: { id: string; planName: string; endDate: CalendarDate; newEndDate: CalendarDate; unusedValue: number }[];
 }
 
-/** POST /groups/:id/subscriptions. A dry run fills `wouldCreate`; a real sale fills `created`. */
+/**
+ * POST /groups/:id/subscriptions. A dry run fills `wouldCreate`; a real sale fills `created`.
+ * Members whose dates overlap another membership are skipped (reason OVERLAP) unless `onOverlap`
+ * is sent; with REPLACE, ones that cannot be replaced are skipped as REPLACE_NOT_POSSIBLE.
+ */
 export interface GroupSaleResponse {
   dryRun: boolean;
   group: Ref;
@@ -1185,8 +1197,34 @@ export interface SubscriptionPreview {
   overridden: boolean;
   discounts: SalePricing;
   previousSubscriptionId: string | null;
-  /** Live (not cancelled) memberships whose dates overlap the new one. */
+  /**
+   * Live (not cancelled) memberships whose dates overlap the new one, after `onOverlap` was
+   * applied (START_AFTER leaves none). Creating the sale while this is not empty and no
+   * `onOverlap` was sent fails with 409 OVERLAP `{ code, message, overlapsWith }`.
+   */
   overlapsWith: { id: string; planName: string; startDate: CalendarDate; endDate: CalendarDate }[];
+  /** The choice sent, echoed. */
+  onOverlap: OverlapResolution | null;
+  /**
+   * With REPLACE: each overlapped membership and what happens to it (ends the day before this one
+   * starts). `unusedValue` is the share of its price left unused (days, or visits for a visit pack):
+   * a suggestion for a discount or special price — nothing is credited automatically. When one
+   * cannot be replaced (starts on/after the new one, or frozen across the start) preview and create
+   * fail with 409 REPLACE_NOT_POSSIBLE.
+   */
+  replaces: {
+    id: string;
+    planName: string;
+    startDate: CalendarDate;
+    endDate: CalendarDate;
+    newEndDate: CalendarDate;
+    unusedDays: number;
+    unusedValue: number;
+    amountPaid: number;
+    problem: string | null;
+  }[];
+  /** STACK was chosen and the dates really overlap: saved with isStacked. */
+  stacked: boolean;
   hasUpcoming: boolean;
   currentValidUntil: CalendarDate | null;
   payer: 'MEMBER' | 'ACCOUNT';
@@ -1279,4 +1317,40 @@ export interface SubscriptionCancelled extends SubscriptionSummary {
 export interface FreezeChange {
   subscription: SubscriptionSummary;
   freeze: Freeze;
+}
+
+// ---------- Overlap report ----------
+
+export interface OverlapSide {
+  id: string;
+  planName: string;
+  priceOptionName: string | null;
+  startDate: CalendarDate;
+  endDate: CalendarDate;
+  status: SubscriptionStatus;
+  isStacked: boolean;
+  payer: 'MEMBER' | 'ACCOUNT';
+}
+
+export interface MembershipOverlap {
+  /** The one that starts first. */
+  first: OverlapSide;
+  second: OverlapSide;
+  /** Days both run: from → to (inclusive), `days` long. */
+  from: CalendarDate;
+  to: CalendarDate;
+  days: number;
+  /** Still running today or later. */
+  current: boolean;
+}
+
+/**
+ * GET /subscriptions/overlaps (members.view; `?includeStacked=true`, `?currentOnly=true`).
+ * Members with overlapping live memberships, most recent overlap first. Fix them by cancelling,
+ * adjusting dates, or leaving them if they were meant to stack.
+ */
+export interface MembershipOverlapReport {
+  members: number;
+  pairs: number;
+  items: { member: MemberRef & { phone: string; archivedAt: IsoDateTime | null }; overlaps: MembershipOverlap[] }[];
 }

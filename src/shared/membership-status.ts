@@ -1,4 +1,4 @@
-import { diffDays, type CalendarDate } from './dates';
+import { addDays, diffDays, type CalendarDate } from './dates';
 import type { MembershipStatus, SubscriptionPaymentStatus } from './enums';
 
 export interface SubscriptionLike {
@@ -14,7 +14,11 @@ export interface MembershipSummary<S extends SubscriptionLike = SubscriptionLike
   current: S | null;
   /** Earliest subscription starting after today. */
   upcoming: S | null;
-  /** Latest end date over active/suspended subscriptions — when the member's access really ends. */
+  /**
+   * When the member's access really ends: the end of the unbroken run of memberships from today
+   * (or from the next upcoming one). A gap ends the run, so days left and reminders count to the
+   * gap, not to a membership that starts after it. In the past (expired): the latest end.
+   */
   validUntil: CalendarDate | null;
   /** Days left until validUntil (0 = ends today). Negative when expired. */
   daysLeft: number | null;
@@ -42,9 +46,7 @@ export function summarizeMembership<S extends SubscriptionLike>(
   const upcoming =
     live.filter((s) => s.startDate > today).sort((a, b) => (a.startDate < b.startDate ? -1 : 1))[0] ?? null;
 
-  const future = live.filter((s) => s.endDate >= today || s.status === 'SUSPENDED');
-  const pool = future.length ? future : live.length ? live : [...subscriptions];
-  const validUntil = [...pool].sort(byEndDesc)[0]?.endDate ?? null;
+  const validUntil = coverEnd(live, today) ?? [...(live.length ? live : subscriptions)].sort(byEndDesc)[0]?.endDate ?? null;
   const daysLeft = validUntil ? diffDays(today, validUntil) : null;
 
   let status: MembershipStatus;
@@ -72,3 +74,22 @@ export const MEMBERSHIP_STATUS_LABELS: Record<MembershipStatus, string> = {
   EXPIRED: 'Expired',
   NONE: 'No membership',
 };
+
+/**
+ * End of continuous cover: start from what covers today (a frozen membership counts), or from the
+ * earliest upcoming one, then follow memberships that start by the next day. Null when nothing
+ * covers today or later.
+ */
+export function coverEnd<S extends SubscriptionLike>(live: readonly S[], today: CalendarDate): CalendarDate | null {
+  const covering = live.filter((s) => s.startDate <= today && (s.endDate >= today || s.status === 'SUSPENDED'));
+  const later = live.filter((s) => s.startDate > today).sort((a, b) => (a.startDate < b.startDate ? -1 : 1));
+  let cursor: CalendarDate;
+  if (covering.length) cursor = covering.map((s) => s.endDate).sort().at(-1)!;
+  else if (later.length) cursor = later[0].endDate;
+  else return null;
+  for (const s of later) {
+    if (s.startDate > addDays(cursor, 1)) break;
+    if (s.endDate > cursor) cursor = s.endDate;
+  }
+  return cursor;
+}

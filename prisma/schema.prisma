@@ -501,6 +501,9 @@ model Subscription {
   suspendedReason        String?
   cancelledAt            DateTime?          @db.Timestamptz(3)
   cancelReason           String?
+  /// Deliberately sold on top of other memberships (onOverlap STACK): never moved when the one before it is extended.
+  isStacked              Boolean            @default(false)
+  stackReason            String?
   createdById            String?            @db.Uuid
   createdAt              DateTime           @default(now()) @db.Timestamptz(3)
   updatedAt              DateTime           @updatedAt @db.Timestamptz(3)
