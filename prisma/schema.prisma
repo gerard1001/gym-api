@@ -177,14 +177,17 @@ enum PaymentMethod {
   OTHER
 }
 
-enum PaymentType {
-  PAYMENT
-  REFUND
-}
-
 enum PaymentStatus {
   COMPLETED
   REVERSED
+}
+
+/// REQUESTED → COMPLETED (money handed back) or REJECTED. Staff who may approve refunds
+/// record them as COMPLETED directly.
+enum RefundStatus {
+  REQUESTED
+  REJECTED
+  COMPLETED
 }
 
 model Tenant {
@@ -249,6 +252,9 @@ model Tenant {
   promotions            Promotion[]
   subscriptionDiscounts SubscriptionDiscount[]
   promotionRedemptions  PromotionRedemption[]
+  paymentAllocations    PaymentAllocation[]
+  paymentRefunds        PaymentRefund[]
+  refundAllocations     PaymentRefundAllocation[]
 
   @@index([isListed, status])
   @@map("tenants")
@@ -460,6 +466,8 @@ model Subscription {
   listPrice              Int
   price                  Int
   priceOverrideReason    String?
+  /// Cache: completed allocations minus completed refunds taken from them. Updated in the same
+  /// transaction as every payment, refund, allocation or cancellation.
   amountPaid             Int                @default(0)
   previousSubscriptionId String?            @db.Uuid
   branchId               String?            @db.Uuid
@@ -487,7 +495,7 @@ model Subscription {
   tenant         Tenant                   @relation(fields: [tenantId], references: [id])
   member         Member                   @relation(fields: [memberId], references: [id])
   plan           MembershipPlan           @relation(fields: [planId], references: [id])
-  payments       Payment[]
+  allocations    PaymentAllocation[]
   branch         Branch?                  @relation(fields: [branchId], references: [id])
   priceOption    PlanPriceOption?         @relation(fields: [priceOptionId], references: [id])
   memberGroup    MemberGroup?             @relation(fields: [memberGroupId], references: [id])
@@ -572,45 +580,128 @@ model BillingAccount {
   member        Member?        @relation(fields: [tenantId, memberId], references: [tenantId, id])
   group         MemberGroup?   @relation(fields: [tenantId, groupId], references: [tenantId, id])
   subscriptions Subscription[]
+  payments      Payment[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, groupId])
   @@map("billing_accounts")
 }
 
+/// Money received from a member or a billing account (company / group organiser).
+/// What it pays for lives in payment_allocations; the unallocated rest is the payer's credit.
 model Payment {
-  id             String        @id @default(uuid()) @db.Uuid
-  tenantId       String        @db.Uuid
-  memberId       String        @db.Uuid
-  subscriptionId String?       @db.Uuid
-  receiptNumber  String
-  type           PaymentType   @default(PAYMENT)
-  amount         Int
-  currency       String
-  method         PaymentMethod
-  methodOther    String?
-  reference      String?
-  paidAt         DateTime      @db.Timestamptz(3)
-  notes          String?
-  status         PaymentStatus @default(COMPLETED)
-  reversedAt     DateTime?     @db.Timestamptz(3)
-  reversedById   String?       @db.Uuid
-  reversalReason String?
-  refundOfId     String?       @db.Uuid
-  idempotencyKey String?
-  recordedById   String        @db.Uuid
-  createdAt      DateTime      @default(now()) @db.Timestamptz(3)
+  id               String        @id @default(uuid()) @db.Uuid
+  tenantId         String        @db.Uuid
+  /// Payer: exactly one of memberId / billingAccountId (CHECK payments_payer_chk).
+  memberId         String?       @db.Uuid
+  billingAccountId String?       @db.Uuid
+  branchId         String?       @db.Uuid
+  receiptNumber    String
+  amount           Int
+  currency         String
+  method           PaymentMethod
+  methodOther      String?
+  reference        String?
+  paidAt           DateTime      @db.Timestamptz(3)
+  notes            String?
+  status           PaymentStatus @default(COMPLETED)
+  reversedAt       DateTime?     @db.Timestamptz(3)
+  reversedById     String?       @db.Uuid
+  reversalReason   String?
+  idempotencyKey   String?
+  recordedById     String        @db.Uuid
+  createdAt        DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime      @updatedAt @db.Timestamptz(3)
 
-  tenant       Tenant        @relation(fields: [tenantId], references: [id])
-  member       Member        @relation(fields: [memberId], references: [id])
-  subscription Subscription? @relation(fields: [subscriptionId], references: [id])
+  tenant         Tenant              @relation(fields: [tenantId], references: [id])
+  member         Member?             @relation(fields: [memberId], references: [id], onDelete: Restrict)
+  billingAccount BillingAccount?     @relation(fields: [billingAccountId], references: [id], onDelete: Restrict)
+  branch         Branch?             @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  allocations    PaymentAllocation[]
+  refunds        PaymentRefund[]
 
+  @@unique([tenantId, id])
   @@unique([tenantId, receiptNumber])
   @@unique([tenantId, idempotencyKey])
   @@index([tenantId, paidAt])
   @@index([tenantId, memberId])
-  @@index([tenantId, subscriptionId])
+  @@index([tenantId, billingAccountId])
   @@map("payments")
+}
+
+/// The part of a payment that pays for one subscription. A payment can cover several.
+model PaymentAllocation {
+  id             String   @id @default(uuid()) @db.Uuid
+  tenantId       String   @db.Uuid
+  paymentId      String   @db.Uuid
+  subscriptionId String   @db.Uuid
+  amount         Int
+  createdById    String?  @db.Uuid
+  createdAt      DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @db.Timestamptz(3)
+
+  tenant            Tenant                    @relation(fields: [tenantId], references: [id])
+  payment           Payment                   @relation(fields: [tenantId, paymentId], references: [tenantId, id])
+  subscription      Subscription              @relation(fields: [tenantId, subscriptionId], references: [tenantId, id])
+  refundAllocations PaymentRefundAllocation[]
+
+  @@unique([tenantId, id])
+  @@unique([paymentId, subscriptionId])
+  @@index([tenantId, subscriptionId])
+  @@map("payment_allocations")
+}
+
+/// Money given back from a payment. Only COMPLETED refunds count; REQUESTED ones reserve the amount.
+model PaymentRefund {
+  id             String        @id @default(uuid()) @db.Uuid
+  tenantId       String        @db.Uuid
+  paymentId      String        @db.Uuid
+  refundNumber   String
+  amount         Int
+  status         RefundStatus  @default(REQUESTED)
+  method         PaymentMethod
+  reference      String?
+  reason         String
+  requestedById  String        @db.Uuid
+  /// Who approved (COMPLETED) or rejected it.
+  decidedById    String?       @db.Uuid
+  decidedAt      DateTime?     @db.Timestamptz(3)
+  decisionNote   String?
+  refundedAt     DateTime?     @db.Timestamptz(3)
+  idempotencyKey String?
+  createdAt      DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime      @updatedAt @db.Timestamptz(3)
+
+  tenant      Tenant                    @relation(fields: [tenantId], references: [id])
+  payment     Payment                   @relation(fields: [tenantId, paymentId], references: [tenantId, id])
+  allocations PaymentRefundAllocation[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, refundNumber])
+  @@unique([tenantId, idempotencyKey])
+  @@index([tenantId, paymentId])
+  @@index([tenantId, status])
+  @@index([tenantId, refundedAt])
+  @@map("payment_refunds")
+}
+
+/// Which allocation a completed refund was taken from (the unallocated part of a payment is used first).
+model PaymentRefundAllocation {
+  id                  String   @id @default(uuid()) @db.Uuid
+  tenantId            String   @db.Uuid
+  refundId            String   @db.Uuid
+  paymentAllocationId String   @db.Uuid
+  amount              Int
+  createdAt           DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt           DateTime @updatedAt @db.Timestamptz(3)
+
+  tenant     Tenant            @relation(fields: [tenantId], references: [id])
+  refund     PaymentRefund     @relation(fields: [tenantId, refundId], references: [tenantId, id])
+  allocation PaymentAllocation @relation(fields: [tenantId, paymentAllocationId], references: [tenantId, id])
+
+  @@unique([refundId, paymentAllocationId])
+  @@index([tenantId, paymentAllocationId])
+  @@map("payment_refund_allocations")
 }
 
 model AuditLog {
@@ -687,6 +778,7 @@ model Branch {
   invitations   Invitation[]
   members       Member[]
   subscriptions Subscription[]
+  payments      Payment[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, name])

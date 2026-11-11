@@ -21,8 +21,8 @@ const RELATIONS = {
  * Billing accounts pay for other people's memberships: a company for its employees, a group
  * organiser for the group, a parent for a child. Subscriptions with a billingAccountId are owed
  * by the account, not the member (they are left out of member balances).
- * Invoices and account payments come in a later section; for now the balance is the total due on
- * its subscriptions minus what has been paid towards them.
+ * The account pays with its own payments (POST /payments with billingAccountId), which settle its
+ * oldest unpaid memberships first. Invoices come in a later section.
  */
 @Injectable()
 export class BillingAccountsService {
@@ -31,11 +31,16 @@ export class BillingAccountsService {
     private readonly audit: AuditService,
   ) {}
 
-  /** Totals per account over non-cancelled subscriptions. */
+  /**
+   * Money per account (same meaning as a member's): due on non-cancelled subscriptions, received
+   * (account payments − completed refunds), paid towards memberships, credit not yet allocated,
+   * balance = due − received.
+   */
   private async totals(ids: string[]) {
-    if (!ids.length) return new Map<string, { due: number; paid: number; balance: number; subscriptions: number; activeNow: number }>();
+    type Totals = { due: number; received: number; paid: number; owed: number; credit: number; balance: number; subscriptions: number; activeNow: number };
+    if (!ids.length) return new Map<string, Totals>();
     const today = toDbDate(gymToday());
-    const [sums, active] = await Promise.all([
+    const [sums, active, pays, refunds] = await Promise.all([
       this.prisma.db.subscription.groupBy({
         by: ['billingAccountId'],
         where: { billingAccountId: { in: ids }, status: { not: 'CANCELLED' } },
@@ -47,14 +52,22 @@ export class BillingAccountsService {
         where: { billingAccountId: { in: ids }, status: 'ACTIVE', startDate: { lte: today }, endDate: { gte: today } },
         _count: { _all: true },
       }),
+      this.prisma.db.payment.groupBy({ by: ['billingAccountId'], where: { billingAccountId: { in: ids }, status: 'COMPLETED' }, _sum: { amount: true } }),
+      this.prisma.db.paymentRefund.findMany({
+        where: { status: 'COMPLETED', payment: { billingAccountId: { in: ids }, status: 'COMPLETED' } },
+        select: { amount: true, payment: { select: { billingAccountId: true } } },
+      }),
     ]);
     const activeBy = new Map(active.map((a) => [a.billingAccountId, a._count._all]));
+    const refundedBy = new Map<string, number>();
+    for (const r of refunds) refundedBy.set(r.payment.billingAccountId!, (refundedBy.get(r.payment.billingAccountId!) ?? 0) + r.amount);
     return new Map(
-      ids.map((id) => {
+      ids.map((id): [string, Totals] => {
         const s = sums.find((x) => x.billingAccountId === id);
         const due = s?._sum.price ?? 0;
         const paid = s?._sum.amountPaid ?? 0;
-        return [id, { due, paid, balance: due - paid, subscriptions: s?._count._all ?? 0, activeNow: activeBy.get(id) ?? 0 }];
+        const received = (pays.find((x) => x.billingAccountId === id)?._sum.amount ?? 0) - (refundedBy.get(id) ?? 0);
+        return [id, { due, received, paid, owed: due - paid, credit: received - paid, balance: due - received, subscriptions: s?._count._all ?? 0, activeNow: activeBy.get(id) ?? 0 }];
       }),
     );
   }
@@ -83,9 +96,16 @@ export class BillingAccountsService {
     });
     const today = gymToday();
     const totals = (await this.totals([id])).get(id)!;
+    const payments = await this.prisma.db.payment.findMany({
+      where: { billingAccountId: id },
+      orderBy: { paidAt: 'desc' },
+      take: 50,
+      select: { id: true, receiptNumber: true, amount: true, method: true, reference: true, paidAt: true, status: true },
+    });
     return {
       ...account,
       totals,
+      payments,
       subscriptions: subs.map(({ member, ...s }) => ({ ...presentSubscription(s, today), member })),
     };
   }

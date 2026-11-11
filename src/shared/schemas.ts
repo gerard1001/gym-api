@@ -274,6 +274,28 @@ export const mergeMembersSchema = z.object({
 export const reasonSchema = z.object({ reason: trimmed(500).min(3, 'Give a reason') });
 export const optionalReasonSchema = z.object({ reason: optionalText(500) });
 
+// ---------- Payment fields (shared by payments and sales) ----------
+const paymentMethodFields = {
+  method: z.enum(PAYMENT_METHODS),
+  methodOther: optionalText(60),
+  /** MoMo transaction id, bank slip number… */
+  reference: optionalText(120),
+};
+function refineMethod(v: { method: string; methodOther?: string | null }, ctx: z.RefinementCtx) {
+  if (v.method === 'OTHER' && !v.methodOther) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['methodOther'], message: 'Describe the payment method' });
+  }
+}
+
+/** Pay at the moment of sale (activation / renewal). */
+export const salePaymentSchema = z
+  .object({
+    amount: z.number().int().min(1, 'Amount must be greater than zero'),
+    ...paymentMethodFields,
+    notes: optionalText(1000),
+  })
+  .superRefine(refineMethod);
+
 // ---------- Subscriptions ----------
 const subscriptionSaleFields = {
   /** Either a plan (its default price option is used) or a specific price option. */
@@ -315,6 +337,8 @@ export const createSubscriptionSchema = z
     branchId: z.string().uuid().optional(),
     /** Group the member is buying through (must be a current member of it). */
     memberGroupId: z.string().uuid().nullable().optional(),
+    /** Money taken at the desk now. Paid by whoever pays for the membership; above the price is kept as credit. */
+    payment: salePaymentSchema.optional(),
   })
   .superRefine(refineSale);
 
@@ -383,35 +407,132 @@ export const adjustSubscriptionSchema = z.object({
 });
 
 // ---------- Payments ----------
+export const allocationInputSchema = z.object({
+  subscriptionId: z.string().uuid(),
+  amount: z.number().int().min(1, 'Amount must be greater than zero'),
+});
+const allocationList = z
+  .array(allocationInputSchema)
+  .min(1)
+  .max(200)
+  .superRefine((list, ctx) => {
+    const seen = new Set<string>();
+    list.forEach((a, i) => {
+      if (seen.has(a.subscriptionId)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: [i, 'subscriptionId'], message: 'Listed twice' });
+      seen.add(a.subscriptionId);
+    });
+  });
+
 export const createPaymentSchema = z
   .object({
-    memberId: z.string().uuid(),
-    subscriptionId: z.string().uuid().optional().nullable(),
+    /** Payer: a member, or a billing account (company / group organiser). Exactly one. */
+    memberId: z.string().uuid().optional(),
+    billingAccountId: z.string().uuid().optional(),
     amount: z.number().int().min(1, 'Amount must be greater than zero'),
-    method: z.enum(PAYMENT_METHODS),
-    methodOther: optionalText(60),
-    reference: optionalText(120),
+    ...paymentMethodFields,
     paidAt: z.string().datetime({ offset: true }).optional(),
     notes: optionalText(1000),
+    /** Branch where the money was received; defaults to the member's branch. */
+    branchId: z.string().uuid().optional(),
+    /** Pay towards this membership (up to what it still owes; the rest is kept as credit). */
+    subscriptionId: z.string().uuid().optional(),
+    /** Exactly what the payment covers. Anything not allocated is kept as credit. */
+    allocations: allocationList.optional(),
+    /** With no subscriptionId/allocations: settle the payer's oldest unpaid memberships first (default true). */
+    autoAllocate: z.boolean().default(true),
   })
+  .superRefine((v, ctx) => {
+    refineMethod(v, ctx);
+    if (!!v.memberId === !!v.billingAccountId) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['memberId'], message: 'Choose who paid: a member or a billing account' });
+    }
+    if (v.subscriptionId && v.allocations) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['allocations'], message: 'Use subscriptionId or allocations, not both' });
+    }
+    if (v.allocations && v.allocations.reduce((s, a) => s + a.amount, 0) > v.amount) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['allocations'], message: 'Allocations add up to more than the payment' });
+    }
+  });
+
+export const updatePaymentSchema = z
+  .object({
+    reference: optionalText(120),
+    notes: optionalText(1000),
+    methodOther: optionalText(60),
+  })
+  .partial();
+
+/** Put unallocated money (credit) of a payment towards memberships. */
+export const allocatePaymentSchema = z
+  .object({
+    allocations: allocationList.optional(),
+    /** Settle the payer's oldest unpaid memberships with what is left. */
+    auto: z.boolean().default(false),
+  })
+  .refine((v) => !!v.allocations !== v.auto, { message: 'Give allocations or auto: true', path: ['allocations'] });
+
+/** Take money off a membership and keep it as the payer's credit. */
+export const unallocatePaymentSchema = z.object({
+  subscriptionId: z.string().uuid(),
+  /** Default: everything still allocated (not refunded) to that membership. */
+  amount: z.number().int().min(1).optional(),
+  reason: trimmed(500).min(3, 'Give a reason'),
+});
+
+/** Settle a payer's unpaid memberships from their credit. */
+export const applyCreditSchema = z
+  .object({ memberId: z.string().uuid().optional(), billingAccountId: z.string().uuid().optional() })
+  .refine((v) => !!v.memberId !== !!v.billingAccountId, { message: 'Choose a member or a billing account', path: ['memberId'] });
+
+export const refundPaymentSchema = z
+  .object({
+    amount: z.number().int().min(1, 'Amount must be greater than zero'),
+    ...paymentMethodFields,
+    reason: trimmed(500).min(3, 'Give a reason'),
+  })
+  .superRefine(refineMethod);
+
+export const approveRefundSchema = z
+  .object({
+    /** How the money was handed back, if different from the request. */
+    method: z.enum(PAYMENT_METHODS).optional(),
+    methodOther: optionalText(60),
+    reference: optionalText(120),
+    note: optionalText(500),
+  })
+  .partial()
   .superRefine((v, ctx) => {
     if (v.method === 'OTHER' && !v.methodOther) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['methodOther'], message: 'Describe the payment method' });
     }
   });
 
-export const refundPaymentSchema = z.object({
-  amount: z.number().int().min(1),
-  method: z.enum(PAYMENT_METHODS),
-  reason: trimmed(500).min(3, 'Give a reason'),
+export const refundListQuerySchema = z.object({
+  status: z.enum(['REQUESTED', 'REJECTED', 'COMPLETED']).optional(),
+  paymentId: z.string().uuid().optional(),
+  memberId: z.string().uuid().optional(),
+  from: calendarDate.optional(),
+  to: calendarDate.optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(25),
 });
 
 export const paymentListQuerySchema = z.object({
   memberId: z.string().uuid().optional(),
+  billingAccountId: z.string().uuid().optional(),
+  subscriptionId: z.string().uuid().optional(),
+  branchId: z.string().uuid().optional(),
   method: z.enum(PAYMENT_METHODS).optional(),
   from: calendarDate.optional(),
   to: calendarDate.optional(),
-  includeReversed: z.coerce.boolean().default(true),
+  /** Receipt number or reference. */
+  q: z.string().trim().max(100).optional(),
+  /** Only payments with money not yet put towards a membership. */
+  hasCredit: z.enum(['true', 'false']).optional().transform((v) => (v == null ? undefined : v === 'true')),
+  includeReversed: z
+    .enum(['true', 'false'])
+    .default('true')
+    .transform((v) => v === 'true'),
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(25),
 });

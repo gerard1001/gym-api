@@ -103,6 +103,14 @@
     {
       "key": "promotionId",
       "value": ""
+    },
+    {
+      "key": "paymentId",
+      "value": ""
+    },
+    {
+      "key": "refundId",
+      "value": ""
     }
   ],
   "item": [
@@ -2482,6 +2490,57 @@
           ]
         },
         {
+          "name": "Sell and pay at the desk",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/members/{{memberId}}/subscriptions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "members",
+                "{{memberId}}",
+                "subscriptions"
+              ]
+            },
+            "description": "Records the payment in the same step. Above the price is kept as credit; for a membership billed to an account the account pays.",
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "priceOptionId": "{{priceOptionId}}",
+                "payment": {
+                  "amount": 50000,
+                  "method": "CASH"
+                }
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300) { const d = pm.response.json(); const v = d.id; if (v) pm.collectionVariables.set('subscriptionId', v); }",
+                  "if (pm.response.code < 300 && pm.response.json().payment) pm.collectionVariables.set('paymentId', pm.response.json().payment.id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Sell plan default option",
           "request": {
             "method": "POST",
@@ -3676,6 +3735,718 @@
               "raw": {
                 "code": "ny2027",
                 "memberId": "{{memberId}}"
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Payments",
+      "description": "Money received from a member or a billing account (exactly one of `memberId` / `billingAccountId`). What a payment pays for is its `allocations`; the rest is the payer's credit (`unallocated`). By default a payment settles the payer's oldest unpaid memberships first (`autoAllocate`). Recording needs `payments.record`; reversing, unallocating and corrections need `payments.reverse`. Send an `Idempotency-Key` header so retries record once.",
+      "item": [
+        {
+          "name": "List payments",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/payments?memberId=&includeReversed=true&page=1",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "payments"
+              ],
+              "query": [
+                {
+                  "key": "memberId",
+                  "value": ""
+                },
+                {
+                  "key": "includeReversed",
+                  "value": "true"
+                },
+                {
+                  "key": "page",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "Filters: memberId, billingAccountId, subscriptionId, branchId, method, from/to (gym dates), q (receipt or reference), hasCredit=true, includeReversed. `totals`: received, refunded (on the day money went back), net."
+          }
+        },
+        {
+          "name": "Record member payment (auto-allocate)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/payments",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "payments"
+              ]
+            },
+            "description": "Settles the member's oldest unpaid memberships first; anything left is kept as credit.",
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "memberId": "{{memberId}}",
+                "amount": 20000,
+                "method": "MTN_MOMO",
+                "reference": "MP240101.1234.A00001"
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300) { const d = pm.response.json(); const v = d.id; if (v) pm.collectionVariables.set('paymentId', v); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Record payment towards one membership",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/payments",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "payments"
+              ]
+            },
+            "description": "Pays up to what that membership still owes; the rest is credit.",
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "memberId": "{{memberId}}",
+                "amount": 20000,
+                "method": "CASH",
+                "subscriptionId": "{{subscriptionId}}"
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300) { const d = pm.response.json(); const v = d.id; if (v) pm.collectionVariables.set('paymentId', v); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Record payment with explicit allocations",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/payments",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "payments"
+              ]
+            },
+            "description": "Each amount must fit what the membership owes (ALLOCATION_EXCEEDS_BALANCE).",
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "memberId": "{{memberId}}",
+                "amount": 30000,
+                "method": "CASH",
+                "allocations": [
+                  {
+                    "subscriptionId": "{{subscriptionId}}",
+                    "amount": 30000
+                  }
+                ]
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300) { const d = pm.response.json(); const v = d.id; if (v) pm.collectionVariables.set('paymentId', v); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Record account payment (company / group organiser)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/payments",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "payments"
+              ]
+            },
+            "description": "E.g. the operator hands in the WhatsApp group's money, or a bank pays for its employees. Settles the account's oldest unpaid memberships.",
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "billingAccountId": "{{billingAccountId}}",
+                "amount": 90000,
+                "method": "BANK_TRANSFER",
+                "reference": "Transfer 12/11"
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300) { const d = pm.response.json(); const v = d.id; if (v) pm.collectionVariables.set('paymentId', v); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Record payment as credit only",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/payments",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "payments"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "memberId": "{{memberId}}",
+                "amount": 5000,
+                "method": "CASH",
+                "autoAllocate": false,
+                "notes": "Deposit"
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300) { const d = pm.response.json(); const v = d.id; if (v) pm.collectionVariables.set('paymentId', v); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get payment",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/payments/{{paymentId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "payments",
+                "{{paymentId}}"
+              ]
+            },
+            "description": "Allocations, credit, refunds, refundable."
+          }
+        },
+        {
+          "name": "Get receipt",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/payments/{{paymentId}}/receipt",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "payments",
+                "{{paymentId}}",
+                "receipt"
+              ]
+            },
+            "description": "Gym details, payer, lines, credit kept, totals — for printing or WhatsApp."
+          }
+        },
+        {
+          "name": "Put credit towards memberships (auto)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/payments/{{paymentId}}/allocate",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "payments",
+                "{{paymentId}}",
+                "allocate"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "auto": true
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Put credit towards a membership",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/payments/{{paymentId}}/allocate",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "payments",
+                "{{paymentId}}",
+                "allocate"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "allocations": [
+                  {
+                    "subscriptionId": "{{subscriptionId}}",
+                    "amount": 5000
+                  }
+                ]
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Take money off a membership (to credit)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/payments/{{paymentId}}/unallocate",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "payments",
+                "{{paymentId}}",
+                "unallocate"
+              ]
+            },
+            "description": "Omit amount to take all of it.",
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "subscriptionId": "{{subscriptionId}}",
+                "amount": 5000,
+                "reason": "Recorded on the wrong membership"
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Apply member credit",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/payments/apply-credit",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "payments",
+                "apply-credit"
+              ]
+            },
+            "description": "Settle unpaid memberships from all of the member's credit (e.g. after a cancellation). Use billingAccountId for an account.",
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "memberId": "{{memberId}}"
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Correct reference / notes",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/payments/{{paymentId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "payments",
+                "{{paymentId}}"
+              ]
+            },
+            "description": "Amount, payer and method are never edited: reverse and record again.",
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "reference": "MP240101.1234.A00002"
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Reverse payment",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/payments/{{paymentId}}/reverse",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "payments",
+                "{{paymentId}}",
+                "reverse"
+              ]
+            },
+            "description": "For mistakes. Memberships it paid for owe that amount again. Not allowed once part of it was refunded.",
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "reason": "Recorded twice"
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Refunds",
+      "description": "Money given back from a payment. With `payments.reverse` (owner/admin) a refund is recorded as done; with only `payments.record` (receptionist) it becomes a request to approve. Refunds use the payment's credit first, then its memberships (newest first), which then owe that amount again.",
+      "item": [
+        {
+          "name": "Refund / request refund",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/payments/{{paymentId}}/refunds",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "payments",
+                "{{paymentId}}",
+                "refunds"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "amount": 5000,
+                "method": "MTN_MOMO",
+                "reason": "Overpaid"
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300) { const d = pm.response.json(); const v = d.id; if (v) pm.collectionVariables.set('refundId', v); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Refund requests (approval queue)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/refunds?status=REQUESTED",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "refunds"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "REQUESTED"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get refund",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/refunds/{{refundId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "refunds",
+                "{{refundId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Approve refund (money handed back)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/refunds/{{refundId}}/approve",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "refunds",
+                "{{refundId}}",
+                "approve"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "reference": "MoMo ref",
+                "note": "Sent back"
+              },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Reject refund request",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/refunds/{{refundId}}/reject",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "refunds",
+                "{{refundId}}",
+                "reject"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": {
+                "reason": "Not eligible"
               },
               "options": {
                 "raw": {
