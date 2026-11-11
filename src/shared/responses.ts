@@ -8,6 +8,7 @@
  */
 import type { CalendarDate } from './dates';
 import type {
+  ExpenseStatus,
   ImportField,
   ImportRowStatus,
   ImportStatus,
@@ -724,6 +725,10 @@ export interface DashboardOps {
 export interface DashboardFinance {
   currency: string;
   revenue: { received: number; refunded: number; net: number };
+  /** Paid expenses in the period (by paid day). */
+  expenses: { paid: number; count: number };
+  /** revenue.net − expenses.paid. */
+  profit: number;
   renewals: number;
   paymentMethods: { method: string; amount: number; count: number }[];
   revenueByMonth: { month: string; net: number }[];
@@ -1786,4 +1791,69 @@ export interface ImportRowView {
 export interface ImportRowUpdated {
   row: ImportRowView;
   job: ImportJobDetail;
+}
+
+// ---------- Expenses ----------
+
+/** GET /expense-categories (items), POST, PATCH, POST …/starter-set (list). */
+export interface ExpenseCategory {
+  id: string;
+  name: string;
+  isActive: boolean;
+}
+
+/**
+ * An expense. Without expenses.manage you only see your own. `can` says what the viewer may do
+ * now. `paidAt` on a DRAFT is when the recorder said they paid (petty cash); approving then makes it PAID.
+ */
+export interface Expense {
+  id: string;
+  description: string;
+  amount: number;
+  currency: string;
+  /** Day the cost belongs to. */
+  expenseDate: CalendarDate;
+  status: ExpenseStatus;
+  category: Ref | null;
+  branch: Ref | null;
+  vendorName: string | null;
+  paymentMethod: PaymentMethod | null;
+  reference: string | null;
+  notes: string | null;
+  receiptUrl: string | null;
+  paidAt: IsoDateTime | null;
+  recordedBy: string | null;
+  approvedBy: string | null;
+  approvedAt: IsoDateTime | null;
+  paidBy: string | null;
+  voidedAt: IsoDateTime | null;
+  voidedBy: string | null;
+  voidReason: string | null;
+  isMine: boolean;
+  can: { edit: boolean; approve: boolean; pay: boolean; void: boolean };
+  createdAt: IsoDateTime;
+  updatedAt: IsoDateTime;
+}
+
+/** GET /expenses?from&to&status&categoryId&branchId&q (default this month, by expense date). */
+export interface ExpenseList extends Paginated<Expense> {
+  from: CalendarDate;
+  to: CalendarDate;
+  /** Over the dates and filters, by status (ignores the status filter). */
+  totals: { waiting: { count: number; amount: number }; approved: { count: number; amount: number }; paid: { count: number; amount: number }; voided: { count: number; amount: number } };
+}
+
+/**
+ * GET /reports/profit?from&to&groupBy=month|branch|category&branchId (reports.view). Cash basis:
+ * payments when paid, refunds when given back, expenses when paid. month lists every month; for
+ * category, items split expenses only (revenue and profit null) — see totals.
+ */
+export interface ProfitReport {
+  from: CalendarDate;
+  to: CalendarDate;
+  currency: string;
+  groupBy: 'month' | 'branch' | 'category';
+  branchId: string | null;
+  totals: { revenue: number; expenses: number; profit: number };
+  items: { key: string | null; label: string; revenue: number | null; expenses: number; profit: number | null }[];
 }

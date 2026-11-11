@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { ASSIGNABLE_ROLES, PERMISSIONS } from './permissions';
 import {
   CLASS_STATUSES,
+  EXPENSE_STATUSES,
   IMPORT_FIELDS,
   IMPORT_ROW_STATUSES,
   DOOR_POLICIES,
@@ -754,6 +755,76 @@ export const importRowsQuerySchema = z.object({
 export const importRowUpdateSchema = z.object({
   values: z.record(z.enum(IMPORT_FIELDS), z.string().max(500).nullable()).optional(),
   skip: z.boolean().optional(),
+});
+
+// ---------- Expenses ----------
+export const expenseCategorySchema = z.object({ name: trimmed(120).min(2, 'Category name is required') });
+export const updateExpenseCategorySchema = z.object({ name: trimmed(120).min(2), isActive: z.boolean() }).partial();
+
+const expenseFields = {
+  description: trimmed(240).min(2, 'Say what it was for'),
+  amount: money.refine((v) => v > 0, 'Amount must be greater than zero'),
+  /** The day the cost belongs to; default today. */
+  expenseDate: calendarDate.optional(),
+  categoryId: z.string().uuid().nullable().optional(),
+  branchId: z.string().uuid().nullable().optional(),
+  vendorName: optionalText(180),
+  notes: optionalText(2000),
+};
+
+/**
+ * POST /expenses. With expenses.manage it is APPROVED, or PAID when `paid` is sent. Without it
+ * (desk staff, petty cash) it is DRAFT until approved — `paid` is then recorded on approval.
+ */
+export const createExpenseSchema = z.object({
+  ...expenseFields,
+  /** Already paid: how and when (default now). */
+  paid: z
+    .object({
+      method: z.enum(PAYMENT_METHODS),
+      reference: optionalText(120),
+      paidAt: z.string().datetime({ offset: true }).optional(),
+    })
+    .optional(),
+});
+
+export const updateExpenseSchema = z
+  .object({
+    description: expenseFields.description,
+    amount: expenseFields.amount,
+    expenseDate: calendarDate,
+    categoryId: z.string().uuid().nullable(),
+    branchId: z.string().uuid().nullable(),
+    vendorName: optionalText(180),
+    notes: optionalText(2000),
+  })
+  .partial();
+
+/** POST /expenses/:id/pay (expenses.manage): marks a DRAFT or APPROVED expense paid. */
+export const payExpenseSchema = z.object({
+  method: z.enum(PAYMENT_METHODS),
+  reference: optionalText(120),
+  paidAt: z.string().datetime({ offset: true }).optional(),
+});
+
+/** GET /expenses. Dates filter expenseDate; default this month so far. */
+export const expenseListQuerySchema = z.object({
+  from: calendarDate.optional(),
+  to: calendarDate.optional(),
+  status: z.enum([...EXPENSE_STATUSES, 'all']).default('all'),
+  categoryId: z.string().uuid().optional(),
+  branchId: z.string().uuid().optional(),
+  q: z.string().trim().max(100).optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(200).default(50),
+});
+
+/** GET /reports/profit: revenue − paid expenses over a period (default this month so far). */
+export const profitReportQuerySchema = z.object({
+  from: calendarDate.optional(),
+  to: calendarDate.optional(),
+  groupBy: z.enum(['month', 'category', 'branch']).default('month'),
+  branchId: z.string().uuid().optional(),
 });
 
 // ---------- Classes ----------

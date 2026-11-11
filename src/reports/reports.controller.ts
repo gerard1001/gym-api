@@ -1,6 +1,6 @@
 import { Controller, Get, Query } from '@nestjs/common';
 import type { z } from 'zod';
-import { attendanceReportQuerySchema, inactiveMembersQuerySchema, retentionReportQuerySchema, revenueReportQuerySchema } from '../shared';
+import { attendanceReportQuerySchema, inactiveMembersQuerySchema, profitReportQuerySchema, retentionReportQuerySchema, revenueReportQuerySchema } from '../shared';
 import { RequirePermissions } from '../common/decorators';
 import { ZodPipe } from '../common/zod.pipe';
 import { ReportsService } from './reports.service';
@@ -15,6 +15,13 @@ export class ReportsController {
   @RequirePermissions('reports.view')
   revenue(@Query(new ZodPipe(revenueReportQuerySchema)) q: z.infer<typeof revenueReportQuerySchema>) {
     return this.reports.revenue(q);
+  }
+
+  /** Revenue − paid expenses, by month, branch or expense category. */
+  @Get('profit')
+  @RequirePermissions('reports.view')
+  profit(@Query(new ZodPipe(profitReportQuerySchema)) q: z.infer<typeof profitReportQuerySchema>) {
+    return this.reports.profit(q);
   }
 
   /** Visits per day, hour and weekday (busiest hours). */

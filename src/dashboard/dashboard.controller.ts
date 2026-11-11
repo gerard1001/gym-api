@@ -171,7 +171,7 @@ export class DashboardController {
     // Refunds count on the day the money went back.
     const refundsDone = { status: 'COMPLETED' as const, refundedAt: range };
 
-    const [paid, byMethod, refunds, refundsByMethod, renewals, recentRenewals, distribution] = await Promise.all([
+    const [paid, byMethod, refunds, refundsByMethod, renewals, recentRenewals, distribution, spent] = await Promise.all([
       db.payment.aggregate({ where: completed, _sum: { amount: true } }),
       db.payment.groupBy({ by: ['method'], where: completed, _sum: { amount: true }, _count: { _all: true } }),
       db.paymentRefund.aggregate({ where: refundsDone, _sum: { amount: true } }),
@@ -190,6 +190,8 @@ export class DashboardController {
         where: { status: 'ACTIVE', startDate: { lte: toDbDate(today) }, endDate: { gte: toDbDate(today) }, member: { archivedAt: null } },
         _count: { _all: true },
       }),
+      // Expenses count when paid, like payments.
+      db.expense.aggregate({ where: { status: 'PAID', paidAt: range }, _sum: { amount: true }, _count: { _all: true } }),
     ]);
 
     const received = paid._sum.amount ?? 0;
@@ -240,6 +242,9 @@ export class DashboardController {
     return {
       currency: tenant.currency,
       revenue: { received, refunded, net: received - refunded },
+      /** Paid expenses in the period, and revenue net − expenses. */
+      expenses: { paid: spent._sum.amount ?? 0, count: spent._count._all },
+      profit: received - refunded - (spent._sum.amount ?? 0),
       renewals,
       paymentMethods: [...methods.values()].sort((a, b) => b.amount - a.amount),
       revenueByMonth: months,

@@ -48,6 +48,8 @@ import { ClassesController } from './classes/classes.controller';
 import { ClassesService } from './classes/classes.service';
 import { ImportsController } from './imports/imports.controller';
 import { ImportsService } from './imports/imports.service';
+import { ExpensesController } from './expenses/expenses.controller';
+import { ExpensesService } from './expenses/expenses.service';
 import { ReportsService } from './reports/reports.service';
 import { AdminController } from './admin/admin.controller';
 import { HealthController } from './health.controller';
@@ -88,6 +90,7 @@ import { PublicController } from './public/public.controller';
     AttendanceController,
     ClassesController,
     ImportsController,
+    ExpensesController,
     AdminController,
   ],
   providers: [
@@ -96,6 +99,7 @@ import { PublicController } from './public/public.controller';
     MemberQrService,
     ClassesService,
     ImportsService,
+    ExpensesService,
     AuthService,
     SessionService,
     AuthTokensService,

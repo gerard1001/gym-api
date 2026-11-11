@@ -31,6 +31,7 @@ import type { ReportsController } from '../reports/reports.controller';
 import type { AttendanceController } from '../attendance/attendance.controller';
 import type { ClassesController } from '../classes/classes.controller';
 import type { ImportsController } from '../imports/imports.controller';
+import type { ExpensesController } from '../expenses/expenses.controller';
 import type * as S from '../shared/responses';
 
 /** What JSON.stringify makes of a value: Dates become strings, undefined fields become optional. */
@@ -192,6 +193,19 @@ export type Contract = [
   Expect<Same<Returns<ImportsController['updateRow']>, S.ImportRowUpdated>>,
   Expect<Same<Returns<ImportsController['run']>, S.ImportJobDetail>>,
   Expect<Same<Returns<ImportsController['cancel']>, S.ImportJobDetail>>,
+  Expect<Same<Returns<ExpensesController['categories']>, S.ExpenseCategory[]>>,
+  Expect<Same<Returns<ExpensesController['createCategory']>, S.ExpenseCategory>>,
+  Expect<Same<Returns<ExpensesController['starter']>, S.ExpenseCategory[]>>,
+  Expect<Same<Returns<ExpensesController['updateCategory']>, S.ExpenseCategory>>,
+  Expect<Same<Returns<ExpensesController['list']>, S.ExpenseList>>,
+  Expect<Same<Returns<ExpensesController['create']>, S.Expense>>,
+  Expect<Same<Returns<ExpensesController['get']>, S.Expense>>,
+  Expect<Same<Returns<ExpensesController['update']>, S.Expense>>,
+  Expect<Same<Returns<ExpensesController['approve']>, S.Expense>>,
+  Expect<Same<Returns<ExpensesController['pay']>, S.Expense>>,
+  Expect<Same<Returns<ExpensesController['void']>, S.Expense>>,
+  Expect<Same<Returns<ExpensesController['receipt']>, S.Expense>>,
+  Expect<Same<Returns<ReportsController['profit']>, S.ProfitReport>>,
 
   // before/after are free-form JSON (Prisma JsonValue), too recursive to compare; the rest must match.
   Expect<Same<Omit<Returns<AuditController['list']>['items'][number], 'before' | 'after'>, Omit<S.AuditEntry, 'before' | 'after'>>>,

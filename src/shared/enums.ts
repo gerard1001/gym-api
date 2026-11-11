@@ -214,3 +214,7 @@ export const IMPORT_FIELDS = [
   'paymentReference',
 ] as const;
 export type ImportField = (typeof IMPORT_FIELDS)[number];
+
+/** DRAFT = waiting for approval; APPROVED = approved, not paid; PAID = money out; VOID = cancelled. */
+export const EXPENSE_STATUSES = ['DRAFT', 'APPROVED', 'PAID', 'VOID'] as const;
+export type ExpenseStatus = (typeof EXPENSE_STATUSES)[number];

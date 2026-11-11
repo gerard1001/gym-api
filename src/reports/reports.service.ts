@@ -10,6 +10,7 @@ import {
   type RevenueGrouping,
   type attendanceReportQuerySchema,
   type inactiveMembersQuerySchema,
+  type profitReportQuerySchema,
   type retentionReportQuerySchema,
   type revenueReportQuerySchema,
 } from '../shared';
@@ -113,6 +114,64 @@ export class ReportsService {
       groupBy: q.groupBy,
       branchId: q.branchId ?? null,
       totals: { received: sum('received'), refunded: sum('refunded'), net: sum('received') - sum('refunded'), payments: sum('payments'), refunds: sum('refunds') },
+      items,
+    };
+  }
+
+  /**
+   * Profit = revenue − paid expenses over a period (cash basis: payments when paid, refunds when
+   * given back, expenses when paid). groupBy month lists every month; branch shows both sides per
+   * branch; category splits expenses only (revenue is in the totals).
+   */
+  async profit(q: z.infer<typeof profitReportQuerySchema>) {
+    const tenant = currentTenant();
+    const tz = tenant.timezone;
+    const { from, to } = this.period(q);
+    const gte = zonedDayStart(from, tz);
+    const lt = zonedDayStart(addDays(to, 1), tz);
+    const branch = q.branchId ? Prisma.sql`AND e."branchId" = ${q.branchId}::uuid` : Prisma.empty;
+    const key =
+      q.groupBy === 'month'
+        ? Prisma.sql`to_char(e."paidAt" AT TIME ZONE ${tz}, 'YYYY-MM')`
+        : q.groupBy === 'branch'
+          ? Prisma.sql`COALESCE(e."branchId"::text, '')`
+          : Prisma.sql`COALESCE(e."categoryId"::text, '')`;
+    const [spent, revenue] = await Promise.all([
+      this.prisma.system.$queryRaw<{ key: string; amount: bigint; count: number }[]>(Prisma.sql`
+        SELECT ${key} AS key, SUM(e.amount)::bigint AS amount, COUNT(*)::int AS count
+        FROM expenses e
+        WHERE e."tenantId" = ${tenant.id}::uuid AND e.status = 'PAID' AND e."paidAt" >= ${gte} AND e."paidAt" < ${lt} ${branch}
+        GROUP BY 1`),
+      this.revenue({ from, to, groupBy: q.groupBy === 'category' ? 'month' : q.groupBy, branchId: q.branchId }),
+    ]);
+    const spentBy = new Map(spent.map((r) => [r.key, { amount: Number(r.amount), count: r.count }]));
+    const expenseTotal = spent.reduce((t, r) => t + Number(r.amount), 0);
+    let items: { key: string | null; label: string; revenue: number | null; expenses: number; profit: number | null }[];
+    if (q.groupBy === 'category') {
+      const ids = spent.map((r) => r.key).filter(Boolean);
+      const cats = ids.length ? await this.prisma.db.expenseCategory.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }) : [];
+      const names = new Map(cats.map((c) => [c.id, c.name]));
+      items = spent
+        .map((r) => ({ key: r.key || null, label: r.key ? (names.get(r.key) ?? r.key) : 'No category', revenue: null, expenses: Number(r.amount), profit: null }))
+        .sort((a, b) => b.expenses - a.expenses);
+    } else {
+      const keys = new Set([...revenue.items.map((i) => i.key ?? ''), ...spent.map((r) => r.key)]);
+      const rev = new Map(revenue.items.map((i) => [i.key ?? '', i]));
+      const labels = q.groupBy === 'branch' ? await this.labels('branch', [...keys]) : new Map<string, string>();
+      items = [...keys].map((k) => {
+        const r = rev.get(k)?.net ?? 0;
+        const x = spentBy.get(k)?.amount ?? 0;
+        return { key: k || null, label: q.groupBy === 'month' ? k : (labels.get(k) ?? rev.get(k)?.label ?? k), revenue: r, expenses: x, profit: r - x };
+      });
+      items.sort((a, b) => (q.groupBy === 'month' ? (a.label < b.label ? -1 : 1) : (b.profit ?? 0) - (a.profit ?? 0)));
+    }
+    return {
+      from,
+      to,
+      currency: tenant.currency,
+      groupBy: q.groupBy,
+      branchId: q.branchId ?? null,
+      totals: { revenue: revenue.totals.net, expenses: expenseTotal, profit: revenue.totals.net - expenseTotal },
       items,
     };
   }

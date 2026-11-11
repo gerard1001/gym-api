@@ -245,6 +245,14 @@ enum ImportRowStatus {
   FAILED
 }
 
+/// DRAFT = recorded by staff, waiting for approval; APPROVED = approved, not paid yet; PAID = money out.
+enum ExpenseStatus {
+  DRAFT
+  APPROVED
+  PAID
+  VOID
+}
+
 enum RefundStatus {
   REQUESTED
   REJECTED
@@ -329,6 +337,8 @@ model Tenant {
   classBookings         ClassBooking[]
   importJobs            ImportJob[]
   importRows            ImportRow[]
+  expenseCategories     ExpenseCategory[]
+  expenses              Expense[]
 
   @@index([isListed, status])
   @@map("tenants")
@@ -950,6 +960,7 @@ model Branch {
   attendance    AttendanceRecord[]
   classes       GymClass[]
   classSessions ClassSession[]
+  expenses      Expense[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, name])
@@ -1499,4 +1510,62 @@ model ImportRow {
   @@unique([jobId, rowNumber])
   @@index([tenantId, jobId, status])
   @@map("import_rows")
+}
+
+// ---------- Section 9: operations — expenses ----------
+
+model ExpenseCategory {
+  id        String   @id @default(uuid()) @db.Uuid
+  tenantId  String   @db.Uuid
+  name      String   @db.VarChar(120)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  tenant   Tenant    @relation(fields: [tenantId], references: [id])
+  expenses Expense[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, name])
+  @@map("expense_categories")
+}
+
+/**
+ * Money the gym spends (rent, salaries, repairs…). Counts against revenue when PAID, on its paid day.
+ */
+model Expense {
+  id            String         @id @default(uuid()) @db.Uuid
+  tenantId      String         @db.Uuid
+  branchId      String?        @db.Uuid
+  categoryId    String?        @db.Uuid
+  description   String         @db.VarChar(240)
+  amount        Int
+  currency      String         @db.VarChar(3)
+  /// The day the cost belongs to (bill / purchase date).
+  expenseDate   DateTime       @db.Date
+  status        ExpenseStatus  @default(DRAFT)
+  vendorName    String?        @db.VarChar(180)
+  paymentMethod PaymentMethod?
+  reference     String?        @db.VarChar(120)
+  notes         String?
+  receiptPath   String?
+  recordedById  String?        @db.Uuid
+  approvedById  String?        @db.Uuid
+  approvedAt    DateTime?      @db.Timestamptz(3)
+  paidAt        DateTime?      @db.Timestamptz(3)
+  paidById      String?        @db.Uuid
+  voidedAt      DateTime?      @db.Timestamptz(3)
+  voidedById    String?        @db.Uuid
+  voidReason    String?
+  createdAt     DateTime       @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime       @updatedAt @db.Timestamptz(3)
+
+  tenant   Tenant           @relation(fields: [tenantId], references: [id])
+  branch   Branch?          @relation(fields: [branchId], references: [id])
+  category ExpenseCategory? @relation(fields: [categoryId], references: [id])
+
+  @@index([tenantId, expenseDate])
+  @@index([tenantId, status])
+  @@index([tenantId, paidAt])
+  @@map("expenses")
 }
