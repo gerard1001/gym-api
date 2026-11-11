@@ -20,6 +20,8 @@ export const PERMISSIONS = [
   'payments.reverse',
   'expenses.record',
   'expenses.manage',
+  'equipment.report',
+  'equipment.manage',
   'attendance.checkin',
   'attendance.override',
   'classes.manage',
@@ -50,10 +52,11 @@ export const ROLE_DEFAULT_PERMISSIONS: Record<StaffRole, readonly Permission[]> 
     'payments.view',
     'payments.record',
     'expenses.record',
+    'equipment.report',
     'attendance.checkin',
     'classes.book',
   ],
-  TRAINER: ['members.view', 'classes.book'],
+  TRAINER: ['members.view', 'classes.book', 'equipment.report'],
 };
 
 export const PERMISSION_LABELS: Record<Permission, string> = {
@@ -78,6 +81,8 @@ export const PERMISSION_LABELS: Record<Permission, string> = {
   'payments.reverse': 'Reverse & refund payments',
   'expenses.record': 'Record expenses (petty cash, purchases) for approval',
   'expenses.manage': 'Approve, pay and void expenses; see all expenses',
+  'equipment.report': 'See equipment and report broken machines',
+  'equipment.manage': 'Manage equipment, schedule and complete maintenance',
   'attendance.checkin': 'Check members in at the door',
   'attendance.override': 'Let members in when the gym policy blocks them',
   'classes.manage': 'Create classes and plan the timetable',

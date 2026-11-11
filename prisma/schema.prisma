@@ -253,6 +253,25 @@ enum ExpenseStatus {
   VOID
 }
 
+enum EquipmentStatus {
+  ACTIVE
+  OUT_OF_ORDER
+  RETIRED
+}
+
+enum MaintenanceType {
+  ROUTINE
+  REPAIR
+  INSPECTION
+  CLEANING
+}
+
+enum MaintenanceStatus {
+  OPEN
+  DONE
+  CANCELLED
+}
+
 enum RefundStatus {
   REQUESTED
   REJECTED
@@ -339,6 +358,8 @@ model Tenant {
   importRows            ImportRow[]
   expenseCategories     ExpenseCategory[]
   expenses              Expense[]
+  equipment             Equipment[]
+  maintenance           EquipmentMaintenance[]
 
   @@index([isListed, status])
   @@map("tenants")
@@ -961,6 +982,7 @@ model Branch {
   classes       GymClass[]
   classSessions ClassSession[]
   expenses      Expense[]
+  equipment     Equipment[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, name])
@@ -1560,12 +1582,86 @@ model Expense {
   createdAt     DateTime       @default(now()) @db.Timestamptz(3)
   updatedAt     DateTime       @updatedAt @db.Timestamptz(3)
 
-  tenant   Tenant           @relation(fields: [tenantId], references: [id])
-  branch   Branch?          @relation(fields: [branchId], references: [id])
-  category ExpenseCategory? @relation(fields: [categoryId], references: [id])
+  tenant      Tenant                 @relation(fields: [tenantId], references: [id])
+  branch      Branch?                @relation(fields: [branchId], references: [id])
+  category    ExpenseCategory?       @relation(fields: [categoryId], references: [id])
+  maintenance EquipmentMaintenance[]
 
   @@index([tenantId, expenseDate])
   @@index([tenantId, status])
   @@index([tenantId, paidAt])
   @@map("expenses")
+}
+
+// ---------- Section 9: operations — equipment ----------
+
+/**
+ * A machine or item the gym owns (treadmill, rack, AC…).
+ */
+model Equipment {
+  id                  String          @id @default(uuid()) @db.Uuid
+  tenantId            String          @db.Uuid
+  branchId            String?         @db.Uuid
+  name                String          @db.VarChar(180)
+  category            String?         @db.VarChar(120)
+  brand               String?         @db.VarChar(120)
+  model               String?         @db.VarChar(120)
+  serialNumber        String?         @db.VarChar(120)
+  purchaseDate        DateTime?       @db.Date
+  purchaseCost        Int?
+  currency            String          @db.VarChar(3)
+  warrantyExpiresOn   DateTime?       @db.Date
+  /// Routine service every N days; sets nextServiceDue when a routine service is done.
+  serviceIntervalDays Int?
+  nextServiceDue      DateTime?       @db.Date
+  status              EquipmentStatus @default(ACTIVE)
+  notes               String?
+  photoPath           String?
+  retiredAt           DateTime?       @db.Timestamptz(3)
+  createdAt           DateTime        @default(now()) @db.Timestamptz(3)
+  updatedAt           DateTime        @updatedAt @db.Timestamptz(3)
+
+  tenant      Tenant                 @relation(fields: [tenantId], references: [id])
+  branch      Branch?                @relation(fields: [branchId], references: [id])
+  maintenance EquipmentMaintenance[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, status])
+  @@index([tenantId, nextServiceDue])
+  @@map("equipment")
+}
+
+/**
+ * A fault report, planned service or repair, and how it ended.
+ */
+model EquipmentMaintenance {
+  id            String            @id @default(uuid()) @db.Uuid
+  tenantId      String            @db.Uuid
+  equipmentId   String            @db.Uuid
+  type          MaintenanceType
+  status        MaintenanceStatus @default(OPEN)
+  description   String
+  /// Planned day (routine / inspection); null for a fault reported now.
+  scheduledFor  DateTime?         @db.Date
+  reportedById  String?           @db.Uuid
+  completedOn   DateTime?         @db.Date
+  completedById String?           @db.Uuid
+  cost          Int?
+  vendorName    String?           @db.VarChar(180)
+  /// Who did the work (technician, company).
+  performedBy   String?           @db.VarChar(180)
+  resolution    String?
+  /// The expense recorded for its cost.
+  expenseId     String?           @db.Uuid
+  cancelReason  String?
+  createdAt     DateTime          @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime          @updatedAt @db.Timestamptz(3)
+
+  tenant    Tenant    @relation(fields: [tenantId], references: [id])
+  equipment Equipment @relation(fields: [tenantId, equipmentId], references: [tenantId, id])
+  expense   Expense?  @relation(fields: [expenseId], references: [id])
+
+  @@index([tenantId, equipmentId, createdAt])
+  @@index([tenantId, status])
+  @@map("equipment_maintenance")
 }

@@ -50,6 +50,8 @@ import { ImportsController } from './imports/imports.controller';
 import { ImportsService } from './imports/imports.service';
 import { ExpensesController } from './expenses/expenses.controller';
 import { ExpensesService } from './expenses/expenses.service';
+import { EquipmentController } from './equipment/equipment.controller';
+import { EquipmentService } from './equipment/equipment.service';
 import { ReportsService } from './reports/reports.service';
 import { AdminController } from './admin/admin.controller';
 import { HealthController } from './health.controller';
@@ -91,6 +93,7 @@ import { PublicController } from './public/public.controller';
     ClassesController,
     ImportsController,
     ExpensesController,
+    EquipmentController,
     AdminController,
   ],
   providers: [
@@ -100,6 +103,7 @@ import { PublicController } from './public/public.controller';
     ClassesService,
     ImportsService,
     ExpensesService,
+    EquipmentService,
     AuthService,
     SessionService,
     AuthTokensService,

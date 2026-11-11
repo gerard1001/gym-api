@@ -2,6 +2,9 @@ import { z } from 'zod';
 import { ASSIGNABLE_ROLES, PERMISSIONS } from './permissions';
 import {
   CLASS_STATUSES,
+  EQUIPMENT_STATUSES,
+  MAINTENANCE_STATUSES,
+  MAINTENANCE_TYPES,
   EXPENSE_STATUSES,
   IMPORT_FIELDS,
   IMPORT_ROW_STATUSES,
@@ -825,6 +828,90 @@ export const profitReportQuerySchema = z.object({
   to: calendarDate.optional(),
   groupBy: z.enum(['month', 'category', 'branch']).default('month'),
   branchId: z.string().uuid().optional(),
+});
+
+// ---------- Equipment ----------
+const equipmentFields = {
+  name: trimmed(180).min(2, 'Name is required'),
+  /** Free text, e.g. "Cardio", "Strength", "Air conditioning". */
+  category: optionalText(120),
+  brand: optionalText(120),
+  model: optionalText(120),
+  serialNumber: optionalText(120),
+  branchId: z.string().uuid().nullable().optional(),
+  purchaseDate: optionalDate,
+  purchaseCost: money.nullable().optional(),
+  warrantyExpiresOn: optionalDate,
+  /** Routine service every N days; next due is worked out from the last routine service. */
+  serviceIntervalDays: z.number().int().min(1).max(3650).nullable().optional(),
+  /** Set the first due date yourself (default: today + interval). */
+  nextServiceDue: optionalDate,
+  notes: optionalText(2000),
+};
+export const equipmentSchema = z.object(equipmentFields);
+export const updateEquipmentSchema = z
+  .object({
+    ...equipmentFields,
+    /** ACTIVE / OUT_OF_ORDER / RETIRED (retiring keeps the history). */
+    status: z.enum(EQUIPMENT_STATUSES),
+  })
+  .partial();
+
+export const equipmentListQuerySchema = z.object({
+  status: z.enum([...EQUIPMENT_STATUSES, 'all', 'in_use']).default('in_use'),
+  branchId: z.string().uuid().optional(),
+  category: z.string().trim().max(120).optional(),
+  q: z.string().trim().max(100).optional(),
+  /** Only equipment whose routine service is due within 7 days or overdue. */
+  serviceDue: z
+    .enum(['true', 'false'])
+    .optional()
+    .transform((v) => v === 'true'),
+});
+
+/** POST /equipment/:id/faults (equipment.report): something is wrong with it. */
+export const reportFaultSchema = z.object({
+  description: trimmed(2000).min(3, 'Say what is wrong'),
+  /** Can't be used until fixed (default true). */
+  outOfOrder: z.boolean().default(true),
+});
+
+/** POST /equipment/:id/maintenance (equipment.manage): plan a service, inspection or repair. */
+export const scheduleMaintenanceSchema = z.object({
+  type: z.enum(MAINTENANCE_TYPES),
+  description: trimmed(2000).min(3, 'Describe the work'),
+  scheduledFor: calendarDate.optional(),
+});
+
+/**
+ * POST /maintenance/:id/complete. With a cost, `expense` records it as an expense in the same step
+ * (PAID with expenses.manage, else waiting for approval). The equipment is back in use unless
+ * `backInService` is false or another repair is still open.
+ */
+export const completeMaintenanceSchema = z.object({
+  completedOn: calendarDate.optional(),
+  resolution: optionalText(2000),
+  cost: money.nullable().optional(),
+  vendorName: optionalText(180),
+  performedBy: optionalText(180),
+  backInService: z.boolean().default(true),
+  expense: z
+    .object({
+      method: z.enum(PAYMENT_METHODS),
+      reference: optionalText(120),
+      /** Default: the gym's "Maintenance & repairs" category, if it has one. */
+      categoryId: z.string().uuid().nullable().optional(),
+    })
+    .optional(),
+});
+
+export const maintenanceListQuerySchema = z.object({
+  status: z.enum([...MAINTENANCE_STATUSES, 'all']).default('OPEN'),
+  type: z.enum(MAINTENANCE_TYPES).optional(),
+  equipmentId: z.string().uuid().optional(),
+  branchId: z.string().uuid().optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(200).default(50),
 });
 
 // ---------- Classes ----------

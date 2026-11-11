@@ -10,7 +10,7 @@ import {
   type updateExpenseCategorySchema,
   type updateExpenseSchema,
 } from '../shared';
-import { PrismaService } from '../prisma/prisma.service';
+import { PrismaService, type ScopedTx } from '../prisma/prisma.service';
 import { AuditService, diff } from '../audit/audit.service';
 import { AppError, notFound } from '../common/errors';
 import { ctx, currentTenant, gymToday, hasPermission } from '../common/request-context';
@@ -143,17 +143,6 @@ export class ExpensesService {
     return e;
   }
 
-  /** Same default as members: the recorder's branch, else the gym's only active branch. */
-  private async defaultBranchId(): Promise<string | null> {
-    const staffId = ctx().staffMembershipId;
-    if (staffId) {
-      const staff = await this.prisma.db.staffMembership.findUnique({ where: { id: staffId }, include: { branch: true } });
-      if (staff?.branch?.status === 'ACTIVE') return staff.branch.id;
-    }
-    const active = await this.prisma.db.branch.findMany({ where: { status: 'ACTIVE' }, select: { id: true }, take: 2 });
-    return active.length === 1 ? active[0].id : null;
-  }
-
   private paidAtOf(input?: { paidAt?: string }) {
     const at = input?.paidAt ? new Date(input.paidAt) : new Date();
     if (at.getTime() > Date.now() + 5 * 60_000) throw new AppError('VALIDATION_FAILED', 'Paid time is in the future', 400, { fieldErrors: { paidAt: 'In the future' } });
@@ -161,15 +150,21 @@ export class ExpensesService {
   }
 
   async create(input: z.infer<typeof createExpenseSchema>) {
+    const e = await this.prisma.db.$transaction((tx) => this.createInTx(tx, input));
+    return this.presentOne(e);
+  }
+
+  /** Records an expense inside a caller's transaction (e.g. completing a repair). */
+  async createInTx(tx: ScopedTx, input: z.infer<typeof createExpenseSchema>) {
     await this.assertCategory(input.categoryId);
     if (input.branchId) await this.branches.assertBranch(input.branchId);
-    const branchId = input.branchId !== undefined ? input.branchId : await this.defaultBranchId();
+    const branchId = input.branchId !== undefined ? input.branchId : await this.branches.defaultForStaff();
     const expenseDate = input.expenseDate ?? gymToday();
     if (expenseDate > addDays(gymToday(), 366)) throw new AppError('VALIDATION_FAILED', 'Date is too far ahead', 400, { fieldErrors: { expenseDate: 'Too far ahead' } });
     const me = ctx().userId ?? null;
     const paidAt = input.paid ? this.paidAtOf(input.paid) : null;
     const status = this.manager ? (input.paid ? 'PAID' : 'APPROVED') : 'DRAFT';
-    const e = await this.prisma.db.$transaction(async (tx) => {
+    {
       const row = await tx.expense.create({
         data: {
           tenantId: currentTenant().id,
@@ -196,8 +191,7 @@ export class ExpensesService {
         tx,
       );
       return row;
-    });
-    return this.presentOne(e);
+    }
   }
 
   async get(id: string) {

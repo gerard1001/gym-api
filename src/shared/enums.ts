@@ -218,3 +218,12 @@ export type ImportField = (typeof IMPORT_FIELDS)[number];
 /** DRAFT = waiting for approval; APPROVED = approved, not paid; PAID = money out; VOID = cancelled. */
 export const EXPENSE_STATUSES = ['DRAFT', 'APPROVED', 'PAID', 'VOID'] as const;
 export type ExpenseStatus = (typeof EXPENSE_STATUSES)[number];
+
+export const EQUIPMENT_STATUSES = ['ACTIVE', 'OUT_OF_ORDER', 'RETIRED'] as const;
+export type EquipmentStatus = (typeof EQUIPMENT_STATUSES)[number];
+
+export const MAINTENANCE_TYPES = ['ROUTINE', 'REPAIR', 'INSPECTION', 'CLEANING'] as const;
+export type MaintenanceType = (typeof MAINTENANCE_TYPES)[number];
+
+export const MAINTENANCE_STATUSES = ['OPEN', 'DONE', 'CANCELLED'] as const;
+export type MaintenanceStatus = (typeof MAINTENANCE_STATUSES)[number];

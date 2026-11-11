@@ -13,7 +13,7 @@ import { WEEKDAYS } from '../shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService, diff } from '../audit/audit.service';
 import { AppError, notFound } from '../common/errors';
-import { currentTenant } from '../common/request-context';
+import { ctx, currentTenant } from '../common/request-context';
 import { decimalToNumber, fromDbTime, toDbTime } from '../common/db-values';
 import { toZonedIso } from '../common/tz';
 
@@ -92,6 +92,17 @@ export class BranchesService {
     });
     const { hours, ...b } = branch;
     return { ...this.presentBranch(b), hours: this.presentWeek(hours), upcomingClosures: closures.map((c) => this.presentClosure(c)) };
+  }
+
+  /** Default branch for new records: the signed-in staff member's branch, else the gym's only active branch. */
+  async defaultForStaff(): Promise<string | null> {
+    const staffId = ctx().staffMembershipId;
+    if (staffId) {
+      const staff = await this.prisma.db.staffMembership.findUnique({ where: { id: staffId }, include: { branch: true } });
+      if (staff?.branch?.status === 'ACTIVE') return staff.branch.id;
+    }
+    const active = await this.prisma.db.branch.findMany({ where: { status: 'ACTIVE' }, select: { id: true }, take: 2 });
+    return active.length === 1 ? active[0].id : null;
   }
 
   /** Loads a branch of the current gym or throws. Used by other modules to validate branchId inputs. */

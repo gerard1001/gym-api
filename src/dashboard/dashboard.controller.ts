@@ -79,11 +79,23 @@ export class DashboardController {
     };
 
     // Desk money (who owes, today's payments) needs payments.view; revenue figures need reports.view.
-    const [ops, finance] = await Promise.all([
+    const [ops, finance, equipment] = await Promise.all([
       hasPermission('payments.view') ? this.ops(today) : null,
       hasPermission('reports.view') ? this.finance(from, to, today) : null,
+      hasPermission('equipment.report') ? this.equipment(today) : null,
     ]);
-    return { ...base, ops, finance };
+    return { ...base, ops, finance, equipment };
+  }
+
+  /** Machines out of order, and routine service due within 7 days or overdue. */
+  private async equipment(today: CalendarDate) {
+    const db = this.prisma.db;
+    const [outOfOrder, serviceDue, openRepairs] = await Promise.all([
+      db.equipment.count({ where: { status: 'OUT_OF_ORDER' } }),
+      db.equipment.count({ where: { status: { not: 'RETIRED' }, nextServiceDue: { lte: toDbDate(addDays(today, 7)) } } }),
+      db.equipmentMaintenance.count({ where: { status: 'OPEN', type: 'REPAIR' } }),
+    ]);
+    return { outOfOrder, serviceDue, openRepairs };
   }
 
   /** What the desk works from: who owes, refunds waiting, unpaid invoices, today's payments. */

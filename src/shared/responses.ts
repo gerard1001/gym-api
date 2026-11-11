@@ -8,6 +8,9 @@
  */
 import type { CalendarDate } from './dates';
 import type {
+  EquipmentStatus,
+  MaintenanceStatus,
+  MaintenanceType,
   ExpenseStatus,
   ImportField,
   ImportRowStatus,
@@ -750,6 +753,8 @@ export interface DashboardResponse {
   ops: DashboardOps | null;
   /** Null without reports.view. */
   finance: DashboardFinance | null;
+  /** Null without equipment.report. serviceDue = routine service due within 7 days or overdue. */
+  equipment: { outOfOrder: number; serviceDue: number; openRepairs: number } | null;
 }
 
 // ---------- Staff & invitations ----------
@@ -1856,4 +1861,76 @@ export interface ProfitReport {
   branchId: string | null;
   totals: { revenue: number; expenses: number; profit: number };
   items: { key: string | null; label: string; revenue: number | null; expenses: number; profit: number | null }[];
+}
+
+// ---------- Equipment ----------
+
+/** POST /equipment, PATCH /equipment/:id, POST …/photo; also GET /equipment items. */
+export interface EquipmentItem {
+  id: string;
+  name: string;
+  category: string | null;
+  brand: string | null;
+  model: string | null;
+  serialNumber: string | null;
+  branch: Ref | null;
+  purchaseDate: CalendarDate | null;
+  purchaseCost: number | null;
+  currency: string;
+  warrantyExpiresOn: CalendarDate | null;
+  underWarranty: boolean;
+  serviceIntervalDays: number | null;
+  nextServiceDue: CalendarDate | null;
+  /** OVERDUE, DUE_SOON (within 7 days), OK; null with no schedule or retired. */
+  serviceState: 'OVERDUE' | 'DUE_SOON' | 'OK' | null;
+  /** Negative when overdue. */
+  daysUntilService: number | null;
+  status: EquipmentStatus;
+  /** Open fault reports and planned work. */
+  openIssues: number;
+  notes: string | null;
+  photoUrl: string | null;
+  retiredAt: IsoDateTime | null;
+  createdAt: IsoDateTime;
+  updatedAt: IsoDateTime;
+}
+
+/** GET /equipment?status=in_use|all|ACTIVE|OUT_OF_ORDER|RETIRED&branchId&category&q&serviceDue (equipment.report). */
+export interface EquipmentList {
+  items: EquipmentItem[];
+  /** Whole register, ignoring filters. */
+  counts: { active: number; outOfOrder: number; retired: number; serviceDue: number; openRepairs: number };
+  /** Categories in use. */
+  categories: string[];
+}
+
+/** A fault report, planned service or repair. */
+export interface MaintenanceItem {
+  id: string;
+  equipment: Ref;
+  type: MaintenanceType;
+  status: MaintenanceStatus;
+  description: string;
+  scheduledFor: CalendarDate | null;
+  /** OPEN and planned for an earlier day. */
+  overdue: boolean;
+  reportedBy: string | null;
+  completedOn: CalendarDate | null;
+  completedBy: string | null;
+  cost: number | null;
+  vendorName: string | null;
+  performedBy: string | null;
+  resolution: string | null;
+  /** The expense recorded for its cost. */
+  expenseId: string | null;
+  cancelReason: string | null;
+  createdAt: IsoDateTime;
+}
+
+/** GET /equipment/:id */
+export interface EquipmentDetail extends EquipmentItem {
+  /** Total cost of completed maintenance. */
+  maintenanceCost: number;
+  /** Newest first (up to 200). */
+  maintenance: MaintenanceItem[];
 }
