@@ -8,6 +8,9 @@
  */
 import type { CalendarDate } from './dates';
 import type {
+  TaskPriority,
+  TaskRepeat,
+  TaskStatus,
   EquipmentStatus,
   MaintenanceStatus,
   MaintenanceType,
@@ -755,6 +758,8 @@ export interface DashboardResponse {
   finance: DashboardFinance | null;
   /** Null without equipment.report. serviceDue = routine service due within 7 days or overdue. */
   equipment: { outOfOrder: number; serviceDue: number; openRepairs: number } | null;
+  /** Open tasks assigned to the viewer. */
+  tasks: { open: number; overdue: number; dueToday: number };
 }
 
 // ---------- Staff & invitations ----------
@@ -1933,4 +1938,50 @@ export interface EquipmentDetail extends EquipmentItem {
   maintenanceCost: number;
   /** Newest first (up to 200). */
   maintenance: MaintenanceItem[];
+}
+
+// ---------- Tasks ----------
+
+/** A staff to-do. Without tasks.manage you only see tasks assigned to or created by you. */
+export interface TaskItem {
+  id: string;
+  title: string;
+  description: string | null;
+  status: TaskStatus;
+  priority: TaskPriority;
+  dueDate: CalendarDate | null;
+  /** Open and due before today. */
+  overdue: boolean;
+  dueToday: boolean;
+  repeat: TaskRepeat;
+  /** id is a staff id (GET /staff). */
+  assignedTo: { id: string; name: string } | null;
+  createdBy: string | null;
+  branchId: string | null;
+  member: MemberRef | null;
+  equipment: Ref | null;
+  blockedReason: string | null;
+  completedAt: IsoDateTime | null;
+  completedBy: string | null;
+  completionNote: string | null;
+  cancelReason: string | null;
+  /** The task this one repeats. */
+  previousTaskId: string | null;
+  /** Assigned to the viewer. */
+  isMine: boolean;
+  can: { edit: boolean; changeStatus: boolean; complete: boolean; cancel: boolean };
+  createdAt: IsoDateTime;
+  updatedAt: IsoDateTime;
+}
+
+/** GET /tasks?status=open|all|…&assignedTo=me|unassigned|<staffId>&priority&due=overdue|today|week|none&memberId&equipmentId&branchId&q */
+export interface TaskList extends Paginated<TaskItem> {
+  /** Open tasks the viewer can see, whatever the filters. */
+  counts: { open: number; overdue: number; dueToday: number };
+}
+
+/** POST /tasks/:id/complete. `next` is the new task when it repeats. */
+export interface TaskCompleted {
+  task: TaskItem;
+  next: TaskItem | null;
 }

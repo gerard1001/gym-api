@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { PrismaService } from '../prisma/prisma.service';
 import { RequirePermissions } from '../common/decorators';
 import { ZodPipe } from '../common/zod.pipe';
-import { currentTenant, gymToday, hasPermission } from '../common/request-context';
+import { ctx, currentTenant, gymToday, hasPermission } from '../common/request-context';
 import { toDbDate } from '../common/db-dates';
 import { zonedDayStart } from '../common/tz';
 import { memberBalances, membershipStatusWhere, SUBS_FOR_SUMMARY, summarize } from '../members/membership.util';
@@ -79,12 +79,26 @@ export class DashboardController {
     };
 
     // Desk money (who owes, today's payments) needs payments.view; revenue figures need reports.view.
-    const [ops, finance, equipment] = await Promise.all([
+    const [ops, finance, equipment, tasks] = await Promise.all([
       hasPermission('payments.view') ? this.ops(today) : null,
       hasPermission('reports.view') ? this.finance(from, to, today) : null,
       hasPermission('equipment.report') ? this.equipment(today) : null,
+      this.myTasks(today),
     ]);
-    return { ...base, ops, finance, equipment };
+    return { ...base, ops, finance, equipment, tasks };
+  }
+
+  /** Open tasks assigned to the signed-in staff member. */
+  private async myTasks(today: CalendarDate) {
+    const staffId = ctx().staffMembershipId;
+    if (!staffId) return { open: 0, overdue: 0, dueToday: 0 };
+    const mine = { assignedToId: staffId, status: { in: ['TODO' as const, 'IN_PROGRESS' as const, 'BLOCKED' as const] } };
+    const [open, overdue, dueToday] = await Promise.all([
+      this.prisma.db.task.count({ where: mine }),
+      this.prisma.db.task.count({ where: { ...mine, dueDate: { lt: toDbDate(today) } } }),
+      this.prisma.db.task.count({ where: { ...mine, dueDate: toDbDate(today) } }),
+    ]);
+    return { open, overdue, dueToday };
   }
 
   /** Machines out of order, and routine service due within 7 days or overdue. */

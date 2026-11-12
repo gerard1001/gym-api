@@ -33,6 +33,7 @@ import type { ClassesController } from '../classes/classes.controller';
 import type { ImportsController } from '../imports/imports.controller';
 import type { ExpensesController } from '../expenses/expenses.controller';
 import type { EquipmentController } from '../equipment/equipment.controller';
+import type { TasksController } from '../tasks/tasks.controller';
 import type * as S from '../shared/responses';
 
 /** What JSON.stringify makes of a value: Dates become strings, undefined fields become optional. */
@@ -217,6 +218,12 @@ export type Contract = [
   Expect<Same<Returns<EquipmentController['listMaintenance']>, S.Paginated<S.MaintenanceItem>>>,
   Expect<Same<Returns<EquipmentController['complete']>, S.MaintenanceItem>>,
   Expect<Same<Returns<EquipmentController['cancel']>, S.MaintenanceItem>>,
+  Expect<Same<Returns<TasksController['list']>, S.TaskList>>,
+  Expect<Same<Returns<TasksController['create']>, S.TaskItem>>,
+  Expect<Same<Returns<TasksController['get']>, S.TaskItem>>,
+  Expect<Same<Returns<TasksController['update']>, S.TaskItem>>,
+  Expect<Same<Returns<TasksController['complete']>, S.TaskCompleted>>,
+  Expect<Same<Returns<TasksController['cancel']>, S.TaskItem>>,
 
   // before/after are free-form JSON (Prisma JsonValue), too recursive to compare; the rest must match.
   Expect<Same<Omit<Returns<AuditController['list']>['items'][number], 'before' | 'after'>, Omit<S.AuditEntry, 'before' | 'after'>>>,

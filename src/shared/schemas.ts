@@ -2,6 +2,9 @@ import { z } from 'zod';
 import { ASSIGNABLE_ROLES, PERMISSIONS } from './permissions';
 import {
   CLASS_STATUSES,
+  TASK_PRIORITIES,
+  TASK_REPEATS,
+  TASK_STATUSES,
   EQUIPMENT_STATUSES,
   MAINTENANCE_STATUSES,
   MAINTENANCE_TYPES,
@@ -910,6 +913,61 @@ export const maintenanceListQuerySchema = z.object({
   type: z.enum(MAINTENANCE_TYPES).optional(),
   equipmentId: z.string().uuid().optional(),
   branchId: z.string().uuid().optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(200).default(50),
+});
+
+// ---------- Tasks ----------
+const taskFields = {
+  title: trimmed(180).min(2, 'Give the task a title'),
+  description: optionalText(4000),
+  /** Staff id (GET /staff). Assigning someone else needs tasks.manage; omit to take it yourself. */
+  assignedToId: z.string().uuid().nullable().optional(),
+  priority: z.enum(TASK_PRIORITIES).default('NORMAL'),
+  dueDate: optionalDate,
+  /** Repeats need a due date; completing one creates the next. */
+  repeat: z.enum(TASK_REPEATS).default('NONE'),
+  branchId: z.string().uuid().nullable().optional(),
+  memberId: z.string().uuid().nullable().optional(),
+  equipmentId: z.string().uuid().nullable().optional(),
+};
+export const createTaskSchema = z.object(taskFields).superRefine((v, ctx) => {
+  if (v.repeat !== 'NONE' && !v.dueDate) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['dueDate'], message: 'A repeating task needs a due date' });
+});
+
+/** PATCH /tasks/:id. Status here moves between TODO / IN_PROGRESS / BLOCKED (and reopens a completed task). */
+export const updateTaskSchema = z
+  .object({
+    title: taskFields.title,
+    description: taskFields.description,
+    assignedToId: z.string().uuid().nullable(),
+    priority: z.enum(TASK_PRIORITIES),
+    dueDate: optionalDate,
+    repeat: z.enum(TASK_REPEATS),
+    branchId: z.string().uuid().nullable(),
+    memberId: z.string().uuid().nullable(),
+    equipmentId: z.string().uuid().nullable(),
+    status: z.enum(['TODO', 'IN_PROGRESS', 'BLOCKED']),
+    /** Why it is blocked (with status BLOCKED). */
+    blockedReason: optionalText(1000),
+  })
+  .partial();
+
+export const completeTaskSchema = z.object({ note: optionalText(2000) });
+
+/** GET /tasks. Without tasks.manage only your own (assigned to or created by you). */
+export const taskListQuerySchema = z.object({
+  /** open = TODO, IN_PROGRESS, BLOCKED. */
+  status: z.enum([...TASK_STATUSES, 'open', 'all']).default('open'),
+  /** "me", "unassigned" or a staff id. */
+  assignedTo: z.union([z.literal('me'), z.literal('unassigned'), z.string().uuid()]).optional(),
+  priority: z.enum(TASK_PRIORITIES).optional(),
+  /** overdue, today, week (next 7 days incl. today), none (no due date). */
+  due: z.enum(['overdue', 'today', 'week', 'none']).optional(),
+  memberId: z.string().uuid().optional(),
+  equipmentId: z.string().uuid().optional(),
+  branchId: z.string().uuid().optional(),
+  q: z.string().trim().max(100).optional(),
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(200).default(50),
 });

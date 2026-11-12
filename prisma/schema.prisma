@@ -272,6 +272,28 @@ enum MaintenanceStatus {
   CANCELLED
 }
 
+enum TaskStatus {
+  TODO
+  IN_PROGRESS
+  BLOCKED
+  COMPLETED
+  CANCELLED
+}
+
+enum TaskPriority {
+  LOW
+  NORMAL
+  HIGH
+  URGENT
+}
+
+enum TaskRepeat {
+  NONE
+  DAILY
+  WEEKLY
+  MONTHLY
+}
+
 enum RefundStatus {
   REQUESTED
   REJECTED
@@ -360,6 +382,7 @@ model Tenant {
   expenses              Expense[]
   equipment             Equipment[]
   maintenance           EquipmentMaintenance[]
+  tasks                 Task[]
 
   @@index([isListed, status])
   @@map("tenants")
@@ -406,6 +429,7 @@ model StaffMembership {
   branch        Branch?        @relation(fields: [branchId], references: [id])
   profile       StaffProfile?
   classSessions ClassSession[]
+  tasks         Task[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, userId])
@@ -496,6 +520,7 @@ model Member {
   attendance           AttendanceRecord[]
   qrCodes              MemberQrCode[]
   classBookings        ClassBooking[]
+  tasks                Task[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, memberNumber])
@@ -983,6 +1008,7 @@ model Branch {
   classSessions ClassSession[]
   expenses      Expense[]
   equipment     Equipment[]
+  tasks         Task[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, name])
@@ -1624,6 +1650,7 @@ model Equipment {
   tenant      Tenant                 @relation(fields: [tenantId], references: [id])
   branch      Branch?                @relation(fields: [branchId], references: [id])
   maintenance EquipmentMaintenance[]
+  tasks       Task[]
 
   @@unique([tenantId, id])
   @@index([tenantId, status])
@@ -1664,4 +1691,46 @@ model EquipmentMaintenance {
   @@index([tenantId, equipmentId, createdAt])
   @@index([tenantId, status])
   @@map("equipment_maintenance")
+}
+
+// ---------- Section 9: operations — tasks ----------
+
+/**
+ * A staff to-do. Repeating tasks create the next one when completed.
+ */
+model Task {
+  id             String       @id @default(uuid()) @db.Uuid
+  tenantId       String       @db.Uuid
+  branchId       String?      @db.Uuid
+  title          String       @db.VarChar(180)
+  description    String?
+  /// Staff member doing it (staff_memberships.id); null = not assigned yet.
+  assignedToId   String?      @db.Uuid
+  createdById    String?      @db.Uuid
+  status         TaskStatus   @default(TODO)
+  priority       TaskPriority @default(NORMAL)
+  dueDate        DateTime?    @db.Date
+  repeat         TaskRepeat   @default(NONE)
+  /// Optional links: the member to call, the machine to check.
+  memberId       String?      @db.Uuid
+  equipmentId    String?      @db.Uuid
+  blockedReason  String?
+  completedAt    DateTime?    @db.Timestamptz(3)
+  completedById  String?      @db.Uuid
+  completionNote String?
+  cancelReason   String?
+  /// The task this one was repeated from (each task repeats at most once).
+  previousTaskId String?      @unique @db.Uuid
+  createdAt      DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime     @updatedAt @db.Timestamptz(3)
+
+  tenant     Tenant           @relation(fields: [tenantId], references: [id])
+  branch     Branch?          @relation(fields: [branchId], references: [id])
+  assignedTo StaffMembership? @relation(fields: [assignedToId], references: [id])
+  member     Member?          @relation(fields: [memberId], references: [id])
+  equipment  Equipment?       @relation(fields: [equipmentId], references: [id])
+
+  @@index([tenantId, status, dueDate])
+  @@index([tenantId, assignedToId, status])
+  @@map("tasks")
 }

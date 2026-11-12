@@ -227,3 +227,10 @@ export type MaintenanceType = (typeof MAINTENANCE_TYPES)[number];
 
 export const MAINTENANCE_STATUSES = ['OPEN', 'DONE', 'CANCELLED'] as const;
 export type MaintenanceStatus = (typeof MAINTENANCE_STATUSES)[number];
+
+export const TASK_STATUSES = ['TODO', 'IN_PROGRESS', 'BLOCKED', 'COMPLETED', 'CANCELLED'] as const;
+export type TaskStatus = (typeof TASK_STATUSES)[number];
+export const TASK_PRIORITIES = ['LOW', 'NORMAL', 'HIGH', 'URGENT'] as const;
+export type TaskPriority = (typeof TASK_PRIORITIES)[number];
+export const TASK_REPEATS = ['NONE', 'DAILY', 'WEEKLY', 'MONTHLY'] as const;
+export type TaskRepeat = (typeof TASK_REPEATS)[number];
