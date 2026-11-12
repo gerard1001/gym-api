@@ -1,0 +1,257 @@
+import { HttpStatus, Injectable } from '@nestjs/common';
+import type { MessageTemplate } from '@prisma/client';
+import type { z } from 'zod';
+import {
+  DEFAULT_TEMPLATES,
+  formatMoney,
+  renderTemplate,
+  templatePlaceholders,
+  TEMPLATE_KEYS,
+  TEMPLATE_PLACEHOLDERS,
+  unknownPlaceholders,
+  type BuiltinTemplateKey,
+  type CalendarDate,
+  type customTemplateSchema,
+  type MessageChannel,
+  type MessagePurpose,
+  type TemplateKey,
+  type TemplatePlaceholder,
+  type templatePreviewSchema,
+  type updateBuiltinTemplateSchema,
+  type updateCustomTemplateSchema,
+} from '../shared';
+import { PrismaService } from '../prisma/prisma.service';
+import { AuditService } from '../audit/audit.service';
+import { AppError, notFound } from '../common/errors';
+import { ctx, currentTenant, gymToday } from '../common/request-context';
+import { memberBalances, SUBS_FOR_SUMMARY, summarize } from '../members/membership.util';
+
+const BUILTIN = TEMPLATE_KEYS.filter((k): k is BuiltinTemplateKey => k !== 'CUSTOM');
+
+/** The template to use: the gym's version of a built-in message, or one of its own. */
+export type EffectiveTemplate = {
+  /** Custom templates: their id; built-ins: null. */
+  id: string | null;
+  key: TemplateKey;
+  name: string;
+  body: string;
+  purpose: MessagePurpose;
+  isActive: boolean;
+  whatsappContentSid: string | null;
+  whatsappVariables: TemplatePlaceholder[] | null;
+};
+
+/** "30 Nov 2026" */
+function longDate(d: CalendarDate | null | undefined): string {
+  if (!d) return '';
+  return new Date(`${d}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+}
+
+/** Gym-editable message texts with {{placeholders}}, and filling them in for a member. */
+@Injectable()
+export class TemplatesService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly audit: AuditService,
+  ) {}
+
+  private effective(key: TemplateKey, row: MessageTemplate | undefined): EffectiveTemplate {
+    const def = key === 'CUSTOM' ? null : DEFAULT_TEMPLATES[key];
+    return {
+      id: key === 'CUSTOM' ? (row?.id ?? null) : null,
+      key,
+      name: row?.name ?? def!.name,
+      body: row?.body ?? def!.body,
+      purpose: row?.purpose ?? def!.purpose,
+      isActive: row?.isActive ?? true,
+      whatsappContentSid: row?.whatsappContentSid ?? null,
+      whatsappVariables: (row?.whatsappVariables as TemplatePlaceholder[] | null) ?? null,
+    };
+  }
+
+  private present(t: EffectiveTemplate, customized: boolean) {
+    const def = t.key === 'CUSTOM' ? null : DEFAULT_TEMPLATES[t.key];
+    return {
+      ...t,
+      description: def?.description ?? null,
+      /** Built-ins: the gym changed it (reset brings back defaultBody). */
+      isCustomized: customized,
+      defaultBody: def?.body ?? null,
+      placeholders: templatePlaceholders(t.body),
+    };
+  }
+
+  async list() {
+    const rows = await this.prisma.db.messageTemplate.findMany({ orderBy: { name: 'asc' } });
+    const builtins = BUILTIN.map((k) => {
+      const row = rows.find((r) => r.key === k);
+      return this.present(this.effective(k, row), !!row);
+    });
+    const custom = rows.filter((r) => r.key === 'CUSTOM').map((r) => this.present(this.effective('CUSTOM', r), true));
+    return { builtins, custom };
+  }
+
+  /** The template to send, or null when switched off. Throws for an unknown custom template. */
+  async resolve(key: TemplateKey, name?: string): Promise<EffectiveTemplate | null> {
+    if (key === 'CUSTOM') {
+      const row = await this.prisma.db.messageTemplate.findFirst({ where: { key: 'CUSTOM', name: { equals: name ?? '', mode: 'insensitive' } } });
+      if (!row) throw new AppError('TEMPLATE_NOT_FOUND', `No template called "${name}"`, HttpStatus.BAD_REQUEST, { fieldErrors: { templateName: 'Unknown template' } });
+      const t = this.effective('CUSTOM', row);
+      return t.isActive ? t : null;
+    }
+    const row = await this.prisma.db.messageTemplate.findFirst({ where: { key } });
+    const t = this.effective(key, row ?? undefined);
+    return t.isActive ? t : null;
+  }
+
+  // ---------- Editing ----------
+
+  async updateBuiltin(key: TemplateKey, input: z.infer<typeof updateBuiltinTemplateSchema>) {
+    if (key === 'CUSTOM') throw new AppError('VALIDATION_FAILED', 'Use /message-templates/custom/:id for your own templates', 400);
+    const def = DEFAULT_TEMPLATES[key];
+    const existing = await this.prisma.db.messageTemplate.findFirst({ where: { key } });
+    const data = {
+      ...(input.body !== undefined ? { body: input.body } : {}),
+      ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
+      ...(input.whatsappContentSid !== undefined ? { whatsappContentSid: input.whatsappContentSid } : {}),
+      ...(input.whatsappVariables !== undefined ? { whatsappVariables: input.whatsappVariables ?? undefined } : {}),
+      updatedById: ctx().userId ?? null,
+    };
+    if (existing) await this.prisma.db.messageTemplate.update({ where: { id: existing.id }, data });
+    else await this.prisma.db.messageTemplate.create({ data: { tenantId: currentTenant().id, key, name: def.name, body: def.body, purpose: def.purpose, ...data } });
+    await this.audit.log({ action: 'template.updated', entityType: 'MessageTemplate', summary: `Changed the "${def.name}" message`, after: input });
+    return this.list();
+  }
+
+  /** Back to the default text (and no WhatsApp template). */
+  async resetBuiltin(key: TemplateKey) {
+    if (key === 'CUSTOM') throw new AppError('VALIDATION_FAILED', 'Delete your own templates with /message-templates/custom/:id', 400);
+    const { count } = await this.prisma.db.messageTemplate.deleteMany({ where: { key } });
+    if (count) await this.audit.log({ action: 'template.reset', entityType: 'MessageTemplate', summary: `Reset the "${DEFAULT_TEMPLATES[key].name}" message to the default` });
+    return this.list();
+  }
+
+  private async assertName(name: string, exceptId?: string) {
+    const clash = await this.prisma.db.messageTemplate.findFirst({ where: { key: 'CUSTOM', name: { equals: name, mode: 'insensitive' }, ...(exceptId ? { id: { not: exceptId } } : {}) } });
+    if (clash) throw new AppError('DUPLICATE_TEMPLATE', `A template called "${clash.name}" already exists`, HttpStatus.CONFLICT, { fieldErrors: { name: 'Name already used' } });
+  }
+
+  async createCustom(input: z.infer<typeof customTemplateSchema>) {
+    await this.assertName(input.name);
+    const row = await this.prisma.db.messageTemplate.create({
+      data: {
+        tenantId: currentTenant().id,
+        key: 'CUSTOM',
+        name: input.name,
+        body: input.body,
+        purpose: input.purpose,
+        whatsappContentSid: input.whatsappContentSid ?? null,
+        whatsappVariables: input.whatsappVariables ?? undefined,
+        updatedById: ctx().userId ?? null,
+      },
+    });
+    await this.audit.log({ action: 'template.created', entityType: 'MessageTemplate', entityId: row.id, summary: `Created message template "${row.name}"` });
+    return this.present(this.effective('CUSTOM', row), true);
+  }
+
+  async updateCustom(id: string, input: z.infer<typeof updateCustomTemplateSchema>) {
+    const row = await this.prisma.db.messageTemplate.findUnique({ where: { id } });
+    if (!row || row.key !== 'CUSTOM') throw notFound('Template');
+    if (input.name && input.name.toLowerCase() !== row.name.toLowerCase()) await this.assertName(input.name, id);
+    const u = await this.prisma.db.messageTemplate.update({
+      where: { id },
+      data: { ...input, whatsappVariables: input.whatsappVariables === undefined ? undefined : (input.whatsappVariables ?? []), updatedById: ctx().userId ?? null },
+    });
+    await this.audit.log({ action: 'template.updated', entityType: 'MessageTemplate', entityId: id, summary: `Changed message template "${u.name}"`, after: input });
+    return this.present(this.effective('CUSTOM', u), true);
+  }
+
+  async deleteCustom(id: string) {
+    const row = await this.prisma.db.messageTemplate.findUnique({ where: { id } });
+    if (!row || row.key !== 'CUSTOM') throw notFound('Template');
+    await this.prisma.db.messageTemplate.delete({ where: { id } });
+    await this.audit.log({ action: 'template.deleted', entityType: 'MessageTemplate', entityId: id, summary: `Deleted message template "${row.name}"` });
+    return { ok: true };
+  }
+
+  // ---------- Filling in ----------
+
+  /** Placeholder values for a member; `extra` adds payment details for receipts. */
+  async valuesFor(memberId: string, extra: Partial<Record<TemplatePlaceholder, string>> = {}): Promise<Partial<Record<TemplatePlaceholder, string>>> {
+    const tenant = currentTenant();
+    const today = gymToday();
+    const m = await this.prisma.db.member.findUnique({ where: { id: memberId }, include: { subscriptions: SUBS_FOR_SUMMARY } });
+    if (!m) throw notFound('Member');
+    const [gym, balances] = await Promise.all([
+      this.prisma.system.tenant.findUniqueOrThrow({ where: { id: tenant.id }, select: { name: true, phone: true } }),
+      memberBalances(this.prisma.db, tenant.id, [m.id]),
+    ]);
+    const s = summarize(m.subscriptions, today, tenant.expiringSoonDays);
+    const balance = balances.get(m.id) ?? 0;
+    return {
+      firstName: m.fullName.split(/\s+/)[0],
+      fullName: m.fullName,
+      memberNumber: m.memberNumber,
+      gymName: gym.name,
+      gymPhone: gym.phone,
+      planName: s.currentPlan ?? '',
+      validUntil: longDate(s.validUntil),
+      daysLeft: s.daysLeft != null ? String(Math.max(0, s.daysLeft)) : '',
+      balance: formatMoney(Math.max(0, balance), tenant.currency),
+      daysSinceVisit: m.lastVisitAt ? String(Math.floor((Date.now() - m.lastVisitAt.getTime()) / 86_400_000)) : '',
+      ...extra,
+    };
+  }
+
+  /**
+   * What to send on a channel: on WhatsApp with an approved template, its Content SID and
+   * variables; otherwise the filled-in text.
+   */
+  render(t: Pick<EffectiveTemplate, 'body' | 'whatsappContentSid' | 'whatsappVariables'>, values: Partial<Record<TemplatePlaceholder, string>>, channel: MessageChannel) {
+    const body = renderTemplate(t.body, values);
+    if (channel === 'WHATSAPP' && t.whatsappContentSid) {
+      const variables = Object.fromEntries((t.whatsappVariables ?? []).map((p, i) => [String(i + 1), values[p] || '-']));
+      return { body, contentSid: t.whatsappContentSid, variables };
+    }
+    return { body, contentSid: null, variables: null };
+  }
+
+  /** Text (or a saved template) filled in for a member, or with sample values when no member is given. */
+  async preview(input: z.infer<typeof templatePreviewSchema>) {
+    let body = input.body;
+    if (!body && input.templateKey) {
+      const t = input.templateKey === 'CUSTOM' ? await this.resolve('CUSTOM', input.templateName) : this.effective(input.templateKey, (await this.prisma.db.messageTemplate.findFirst({ where: { key: input.templateKey } })) ?? undefined);
+      body = t?.body;
+    }
+    if (!body) throw new AppError('VALIDATION_FAILED', 'Send a text or choose a template', 400, { fieldErrors: { body: 'Required' } });
+    const values = input.memberId ? await this.valuesFor(input.memberId) : await this.sampleValues();
+    const used = templatePlaceholders(body);
+    return {
+      text: renderTemplate(body, values),
+      /** Known placeholders that are empty for this member (e.g. no plan). */
+      empty: used.filter((p) => p in TEMPLATE_PLACEHOLDERS && !values[p as TemplatePlaceholder]),
+      /** Not a placeholder we know (typo). */
+      unknown: unknownPlaceholders(body),
+      length: renderTemplate(body, values).length,
+    };
+  }
+
+  private async sampleValues(): Promise<Partial<Record<TemplatePlaceholder, string>>> {
+    const tenant = currentTenant();
+    const gym = await this.prisma.system.tenant.findUniqueOrThrow({ where: { id: tenant.id }, select: { name: true, phone: true } });
+    return {
+      firstName: 'Aline',
+      fullName: 'Aline Uwase',
+      memberNumber: 'M00012',
+      gymName: gym.name,
+      gymPhone: gym.phone,
+      planName: 'Monthly',
+      validUntil: longDate(gymToday()),
+      daysLeft: '3',
+      balance: formatMoney(10000, tenant.currency),
+      amount: formatMoney(30000, tenant.currency),
+      receiptNumber: 'R000123',
+      daysSinceVisit: '14',
+    };
+  }
+}

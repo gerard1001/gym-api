@@ -66,6 +66,7 @@ import type {
 } from './enums';
 import type { Permission, StaffRole } from './permissions';
 import type { OverlapResolution, RevenueGrouping } from './schemas';
+import type { TemplateKey, TemplatePlaceholder } from './message-templates';
 
 /** ISO 8601 timestamp, e.g. "2026-11-11T08:30:00.000Z". */
 export type IsoDateTime = string;
@@ -2067,4 +2068,45 @@ export interface MessageList extends Paginated<OutboundMessage> {
 export interface MemberQrSent {
   message: OutboundMessage;
   qr: MemberQrIssued;
+}
+
+// ---------- Message templates ----------
+
+export interface MessageTemplate {
+  /** Custom templates: their id (for PATCH/DELETE /message-templates/custom/:id); built-ins: null. */
+  id: string | null;
+  key: TemplateKey;
+  name: string;
+  /** Text with {{placeholders}} (see TEMPLATE_PLACEHOLDERS). */
+  body: string;
+  purpose: MessagePurpose;
+  /** Off = not sent (manual sends get 409 TEMPLATE_OFF; reminders skip it). */
+  isActive: boolean;
+  /** Approved WhatsApp template used on WhatsApp instead of the text. */
+  whatsappContentSid: string | null;
+  /** Placeholder for each WhatsApp variable in order ({{1}}, {{2}}…). */
+  whatsappVariables: TemplatePlaceholder[] | null;
+  description: string | null;
+  /** Built-ins: changed by the gym (DELETE /message-templates/:key resets to defaultBody). */
+  isCustomized: boolean;
+  defaultBody: string | null;
+  /** Placeholders used in body. */
+  placeholders: string[];
+}
+
+/** GET /message-templates; also PUT / DELETE /message-templates/:key. */
+export interface MessageTemplateList {
+  /** Always all 8, in a fixed order. */
+  builtins: MessageTemplate[];
+  custom: MessageTemplate[];
+}
+
+/** POST /message-templates/preview */
+export interface TemplatePreview {
+  text: string;
+  /** Known placeholders that are empty for this member (e.g. no plan). */
+  empty: string[];
+  /** Typos: not a placeholder we know. */
+  unknown: string[];
+  length: number;
 }

@@ -36,6 +36,7 @@ import {
 } from './enums';
 import { isCalendarDate } from './dates';
 import { normalizePhone } from './phone';
+import { TEMPLATE_KEYS, TEMPLATE_PLACEHOLDERS, unknownPlaceholders } from './message-templates';
 
 const trimmed = (max = 200) => z.string().trim().max(max);
 const optionalText = (max = 500) =>
@@ -990,14 +991,69 @@ function refineMessage(v: { channel: string; body?: string; contentSid?: string 
   if (v.contentSid && v.channel !== 'WHATSAPP') ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['contentSid'], message: 'Templates are for WhatsApp' });
 }
 
-/** POST /members/:id/messages */
+/** POST /members/:id/messages: text, a WhatsApp template, or one of the gym's templates (templateKey [+ templateName for CUSTOM]). */
 export const sendMemberMessageSchema = z
   .object({
     ...messageContent,
-    /** MARKETING needs messages.marketing and the member's marketing opt-in. */
+    templateKey: z.enum(TEMPLATE_KEYS).optional(),
+    templateName: z.string().trim().max(120).optional(),
+    /** MARKETING needs messages.marketing and the member's marketing opt-in. Templates use their own purpose. */
     purpose: z.enum(MESSAGE_PURPOSES).default('UTILITY'),
   })
-  .superRefine(refineMessage);
+  .superRefine((v, ctx) => {
+    if (v.templateKey) {
+      if (v.body || v.contentSid) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['templateKey'], message: 'Send a template or text, not both' });
+      if (v.templateKey === 'CUSTOM' && !v.templateName) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['templateName'], message: 'Choose the template' });
+      return;
+    }
+    refineMessage(v, ctx);
+  });
+
+const templateBody = z
+  .string()
+  .trim()
+  .min(2, 'Write the message')
+  .max(1000)
+  .superRefine((b, ctx) => {
+    const bad = unknownPlaceholders(b);
+    if (bad.length) ctx.addIssue({ code: z.ZodIssueCode.custom, message: `Unknown placeholder${bad.length > 1 ? 's' : ''}: ${bad.map((p) => `{{${p}}}`).join(', ')}` });
+  });
+const whatsappTemplate = {
+  /** Approved WhatsApp template; null clears it. */
+  whatsappContentSid: z.string().trim().regex(/^HX[0-9a-fA-F]{32}$/, 'Use a Twilio Content SID (HX…)').nullable().optional(),
+  /** Placeholder for each WhatsApp variable in order: ["firstName", "validUntil"] fills {{1}}, {{2}}. */
+  whatsappVariables: z
+    .array(z.string().refine((p) => p in TEMPLATE_PLACEHOLDERS, 'Unknown placeholder'))
+    .max(10)
+    .nullable()
+    .optional(),
+};
+
+/** PUT /message-templates/:key — edit a built-in message. */
+export const updateBuiltinTemplateSchema = z.object({ body: templateBody.optional(), isActive: z.boolean().optional(), ...whatsappTemplate });
+
+/** POST /message-templates — a gym's own template. */
+export const customTemplateSchema = z.object({
+  name: trimmed(120).min(2, 'Name the template'),
+  body: templateBody,
+  purpose: z.enum(MESSAGE_PURPOSES).default('UTILITY'),
+  ...whatsappTemplate,
+});
+export const updateCustomTemplateSchema = z.object({
+  name: trimmed(120).min(2),
+  body: templateBody,
+  purpose: z.enum(MESSAGE_PURPOSES),
+  isActive: z.boolean(),
+  ...whatsappTemplate,
+}).partial();
+
+/** POST /message-templates/preview: render a text (or a saved template) for a member, or with sample values. */
+export const templatePreviewSchema = z.object({
+  body: z.string().max(1000).optional(),
+  templateKey: z.enum(TEMPLATE_KEYS).optional(),
+  templateName: z.string().trim().max(120).optional(),
+  memberId: z.string().uuid().optional(),
+});
 
 /** POST /messaging/test (settings.manage): send to any number to check the setup. */
 export const testMessageSchema = z.object({ ...messageContent, to: phoneSchema }).superRefine(refineMessage);

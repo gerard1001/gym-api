@@ -163,6 +163,10 @@
     {
       "key": "taskId",
       "value": ""
+    },
+    {
+      "key": "templateId",
+      "value": ""
     }
   ],
   "item": [
@@ -7690,6 +7694,232 @@
               ]
             },
             "description": "from/to (default last 30 days), memberId, channel, status, kind."
+          }
+        },
+        {
+          "name": "List templates",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/message-templates",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "message-templates"
+              ]
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Preview template for member",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/message-templates/preview",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "message-templates",
+                "preview"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"templateKey\": \"EXPIRING_SOON\",\n  \"memberId\": \"{{memberId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Edit built-in (Kinyarwanda + WhatsApp template)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/message-templates/EXPIRING_SOON",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "message-templates",
+                "EXPIRING_SOON"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"body\": \"Muraho {{firstName}}! Ifatabuguzi ryawe rirangira {{validUntil}}.\",\n  \"whatsappContentSid\": \"HXb5b62575e6e4ff6129ad7c8efe1f983e\",\n  \"whatsappVariables\": [\n    \"firstName\",\n    \"validUntil\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Reset built-in",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/message-templates/EXPIRING_SOON",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "message-templates",
+                "EXPIRING_SOON"
+              ]
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Create custom template",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/message-templates",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "message-templates"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Closed Monday\",\n  \"body\": \"Hi {{firstName}}, {{gymName}} is closed on Monday for repairs.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) pm.collectionVariables.set('templateId', pm.response.json().id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Edit custom template",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/message-templates/custom/{{templateId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "message-templates",
+                "custom",
+                "{{templateId}}"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"body\": \"Hi {{firstName}}, closed Monday.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Delete custom template",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/message-templates/custom/{{templateId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "message-templates",
+                "custom",
+                "{{templateId}}"
+              ]
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Send template to member",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/members/{{memberId}}/messages",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "members",
+                "{{memberId}}",
+                "messages"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"channel\": \"SMS\",\n  \"templateKey\": \"EXPIRING_SOON\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
           }
         }
       ]

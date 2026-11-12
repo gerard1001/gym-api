@@ -18,6 +18,7 @@ import { ctx, currentTenant, gymToday, hasPermission } from '../common/request-c
 import { zonedDayStart } from '../common/tz';
 import { makeProvider, mapTwilioStatus, twilioErrorText, type MessageProvider } from './providers';
 import { newToken } from '../common/crypto';
+import { TemplatesService } from './templates.service';
 
 const CHANNELS: MessageChannel[] = ['WHATSAPP', 'SMS'];
 /** Later statuses never go back to earlier ones (callbacks can arrive out of order). */
@@ -45,6 +46,7 @@ export class MessagingService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    private readonly templates: TemplatesService,
   ) {}
 
   // ---------- Setup ----------
@@ -277,21 +279,32 @@ export class MessagingService {
   }
 
   async sendToMember(memberId: string, input: z.infer<typeof sendMemberMessageSchema>, idempotencyKey?: string) {
-    if (input.purpose === 'MARKETING' && !hasPermission('messages.marketing')) {
+    // A template brings its own text (filled in for the member) and purpose.
+    let content: { body?: string | null; contentSid?: string | null; variables?: Record<string, string> | null } = input;
+    let purpose = input.purpose;
+    let kind = 'manual';
+    if (input.templateKey) {
+      const t = await this.templates.resolve(input.templateKey, input.templateName);
+      if (!t) throw new AppError('TEMPLATE_OFF', 'This message is switched off in the templates', HttpStatus.CONFLICT);
+      content = this.templates.render(t, await this.templates.valuesFor(memberId), input.channel);
+      purpose = t.purpose;
+      kind = input.templateKey === 'CUSTOM' ? `template:${t.name}`.slice(0, 80) : `template.${input.templateKey.toLowerCase()}`;
+    }
+    if (purpose === 'MARKETING' && !hasPermission('messages.marketing')) {
       throw new ForbiddenException({ code: 'FORBIDDEN', message: 'You do not have permission to send offers' });
     }
     const m = await this.member(memberId);
     if (m.archivedAt) throw new AppError('MEMBER_ARCHIVED', 'Restore this member before messaging them', HttpStatus.CONFLICT);
-    if (!(await this.allowed(memberId, input.channel, input.purpose))) {
+    if (!(await this.allowed(memberId, input.channel, purpose))) {
       throw new AppError(
         'NO_CONSENT',
-        input.purpose === 'MARKETING' ? `${m.fullName} has not agreed to receive offers on ${input.channel}` : `${m.fullName} opted out of ${input.channel} messages`,
+        purpose === 'MARKETING' ? `${m.fullName} has not agreed to receive offers on ${input.channel}` : `${m.fullName} opted out of ${input.channel} messages`,
         HttpStatus.CONFLICT,
       );
     }
     const { message, replayed } = await this.deliver(
-      { memberId, channel: input.channel, purpose: input.purpose, to: m.phone, body: input.body, contentSid: input.contentSid, variables: input.variables },
-      { kind: 'manual', idempotencyKey: idempotencyKey ? `manual:${idempotencyKey}` : null },
+      { memberId, channel: input.channel, purpose, to: m.phone, body: content.body, contentSid: content.contentSid, variables: content.variables },
+      { kind, idempotencyKey: idempotencyKey ? `manual:${idempotencyKey}` : null },
       null,
     );
     if (!replayed) {
@@ -299,6 +312,7 @@ export class MessagingService {
     }
     return { ...(await this.get(message.id)), replayed };
   }
+
 
   /** Check the setup by sending to any number (not linked to a member). */
   async test(input: z.infer<typeof testMessageSchema>) {

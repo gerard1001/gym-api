@@ -6,6 +6,8 @@ import { ctx, currentTenant } from '../common/request-context';
 import { newToken, sha256 } from '../common/crypto';
 import QRCode from 'qrcode';
 import { MessagingService } from '../messaging/messaging.service';
+import { TemplatesService } from '../messaging/templates.service';
+import { DEFAULT_TEMPLATES } from '../shared';
 
 /**
  * A member's QR code for check-in (printed card or shown on a phone). The code itself is shown
@@ -18,6 +20,7 @@ export class MemberQrService {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly messaging: MessagingService,
+    private readonly templates: TemplatesService,
   ) {}
 
   private async member(memberId: string) {
@@ -75,13 +78,10 @@ export class MemberQrService {
     const issued = await this.issue(memberId);
     const png = await QRCode.toBuffer(issued.qr, { type: 'png', width: 600, margin: 2, errorCorrectionLevel: 'M' });
     const mediaUrl = await this.messaging.storeMedia(png, 'image/png');
-    const gym = currentTenant().name;
-    const first = issued.member.fullName.split(/\s+/)[0];
-    const message = await this.messaging.sendChecked(
-      memberId,
-      { channel: 'WHATSAPP', mediaUrl, body: `Hi ${first}, here is your check-in code for ${gym} (${issued.member.memberNumber}). Show it at the door. It replaces any older card.` },
-      'qr-code',
-    );
+    // The gym's "Check-in QR code" text (an approved WhatsApp template is not used: the image goes with plain text).
+    const t = (await this.templates.resolve('QR_CODE')) ?? { body: DEFAULT_TEMPLATES.QR_CODE.body, whatsappContentSid: null, whatsappVariables: null };
+    const body = this.templates.render({ ...t, whatsappContentSid: null }, await this.templates.valuesFor(memberId), 'WHATSAPP').body;
+    const message = await this.messaging.sendChecked(memberId, { channel: 'WHATSAPP', mediaUrl, body }, 'qr-code');
     return { message, qr: issued };
   }
 

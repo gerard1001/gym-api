@@ -35,6 +35,7 @@ import type { ExpensesController } from '../expenses/expenses.controller';
 import type { EquipmentController } from '../equipment/equipment.controller';
 import type { TasksController } from '../tasks/tasks.controller';
 import type { MessagingController } from '../messaging/messaging.controller';
+import type { TemplatesController } from '../messaging/templates.controller';
 import type * as S from '../shared/responses';
 
 /** What JSON.stringify makes of a value: Dates become strings, undefined fields become optional. */
@@ -233,6 +234,13 @@ export type Contract = [
   Expect<Same<Returns<MessagingController['send']>, S.MessageSent>>,
   Expect<Same<Returns<MessagingController['consents']>, S.MemberConsent[]>>,
   Expect<Same<Returns<MessagingController['setConsent']>, S.MemberConsent[]>>,
+  Expect<Same<Returns<TemplatesController['list']>, S.MessageTemplateList>>,
+  Expect<Same<Returns<TemplatesController['preview']>, S.TemplatePreview>>,
+  Expect<Same<Returns<TemplatesController['createCustom']>, S.MessageTemplate>>,
+  Expect<Same<Returns<TemplatesController['updateCustom']>, S.MessageTemplate>>,
+  Expect<Same<Returns<TemplatesController['deleteCustom']>, S.OkResponse>>,
+  Expect<Same<Returns<TemplatesController['updateBuiltin']>, S.MessageTemplateList>>,
+  Expect<Same<Returns<TemplatesController['reset']>, S.MessageTemplateList>>,
 
   // before/after are free-form JSON (Prisma JsonValue), too recursive to compare; the rest must match.
   Expect<Same<Omit<Returns<AuditController['list']>['items'][number], 'before' | 'after'>, Omit<S.AuditEntry, 'before' | 'after'>>>,

@@ -407,6 +407,7 @@ model Tenant {
   messages              OutboundMessage[]
   consents              MemberConsent[]
   mediaFiles            MessageMedia[]
+  messageTemplates      MessageTemplate[]
 
   @@index([isListed, status])
   @@map("tenants")
@@ -1851,4 +1852,31 @@ model MessageMedia {
 
   @@index([expiresAt])
   @@map("message_media")
+}
+
+/**
+ * A gym's version of a message. Built-in keys (EXPIRING_SOON, RECEIPT…) override the default text;
+ * key CUSTOM is a gym's own template (several, by name). Text uses {{placeholders}}.
+ */
+model MessageTemplate {
+  id                 String         @id @default(uuid()) @db.Uuid
+  tenantId           String         @db.Uuid
+  key                String         @db.VarChar(40)
+  name               String         @db.VarChar(120)
+  body               String
+  purpose            MessagePurpose @default(UTILITY)
+  isActive           Boolean        @default(true)
+  /// Approved WhatsApp template (Twilio Content SID); used on WhatsApp instead of the text.
+  whatsappContentSid String?        @db.VarChar(64)
+  /// Placeholder per WhatsApp variable, in order: ["firstName", "validUntil"] → {"1": …, "2": …}.
+  whatsappVariables  Json?
+  updatedById        String?        @db.Uuid
+  createdAt          DateTime       @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime       @updatedAt @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@unique([tenantId, key, name])
+  @@index([tenantId, key])
+  @@map("message_templates")
 }
