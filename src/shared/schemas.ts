@@ -161,6 +161,10 @@ export const updateTenantSchema = z
     // Check-in at the door
     checkInWhenExpired: z.enum(DOOR_POLICIES),
     checkInWhenOwing: z.enum(DOOR_POLICIES),
+    /** Outside the branch's opening hours or on a closed day. */
+    checkInOutsideHours: z.enum(DOOR_POLICIES),
+    /** Minutes before opening that already count as open (0–180). */
+    checkInGraceMinutes: z.number().int().min(0).max(180),
   })
   .partial();
 
@@ -699,7 +703,12 @@ export const checkInSchema = z
 
 /** GET /attendance/status: a member id or a QR code. */
 export const doorStatusQuerySchema = z
-  .object({ memberId: z.string().uuid().optional(), qr: z.string().trim().min(8).max(200).optional() })
+  .object({
+    memberId: z.string().uuid().optional(),
+    qr: z.string().trim().min(8).max(200).optional(),
+    /** The desk's branch (opening hours); default the member's home branch. */
+    branchId: z.string().uuid().optional(),
+  })
   .superRefine((v, ctx) => {
     if (!v.memberId === !v.qr) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['memberId'], message: 'Send a member or a QR code' });
   });

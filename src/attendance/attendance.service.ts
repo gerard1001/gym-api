@@ -20,6 +20,8 @@ import { zonedDayStart } from '../common/tz';
 import { sha256 } from '../common/crypto';
 import { BranchesService } from '../branches/branches.service';
 import { ACTIVE_FREEZES, freezeOn, memberBalances, summarize } from '../members/membership.util';
+import { openingState, type OpeningState } from './opening-hours';
+import { fromDbTime } from '../common/db-values';
 
 /** Repeated check-ins within this window count once (a double scan, or scan + manual). */
 const REPEAT_WINDOW_MS = 10 * 60_000;
@@ -37,7 +39,7 @@ type Door = {
   subscription: Sub | null;
 };
 
-type Policies = { expired: DoorPolicy; owing: DoorPolicy };
+type Policies = { expired: DoorPolicy; owing: DoorPolicy; hours: DoorPolicy; graceMinutes: number };
 
 const MEMBER_FOR_DOOR = {
   subscriptions: { where: { status: { not: 'CANCELLED' as const } }, orderBy: { endDate: 'desc' as const }, include: ACTIVE_FREEZES },
@@ -74,7 +76,7 @@ export class AttendanceService {
    * not covered (expired, frozen, no visits left, not started) → checkInWhenExpired; owing →
    * checkInWhenOwing. The stricter one wins.
    */
-  private door(subs: Sub[], balance: number, today: CalendarDate, expiringSoonDays: number, policies: Policies): Door {
+  private door(subs: Sub[], balance: number, today: CalendarDate, expiringSoonDays: number, policies: Policies, opening: OpeningState): Door {
     const currency = currentTenant().currency;
     const covering = subs.filter((s) => s.status === 'ACTIVE' && fromDbDate(s.startDate) <= today && fromDbDate(s.endDate) >= today);
     const notFrozen = covering.filter((s) => !freezeOn(s.freezes, today));
@@ -121,37 +123,69 @@ export class AttendanceService {
       }
     }
 
-    // The gym's rules: not covered → checkInWhenExpired; owing → checkInWhenOwing. Stricter wins.
+    // The gym's rules: not covered → checkInWhenExpired; owing → checkInWhenOwing; closed →
+    // checkInOutsideHours. The strictest wins.
     const owes = balance > 0 ? `Owes ${formatMoney(balance, currency)}` : null;
+    const closed = opening.state !== 'OPEN';
     const rank: Record<DoorPolicy, number> = { ALLOW: 0, WARN: 1, BLOCK: 2 };
     const coverPolicy: DoorPolicy = usable ? 'ALLOW' : policies.expired;
     const owingPolicy: DoorPolicy = owes ? policies.owing : 'ALLOW';
-    const policy = rank[owingPolicy] > rank[coverPolicy] ? owingPolicy : coverPolicy;
-    // Status shown: the reason that decided it (owing only when it is the stricter problem).
-    const shownStatus: DoorStatus = owes && rank[owingPolicy] > rank[coverPolicy] ? 'OWING' : status;
+    const hoursPolicy: DoorPolicy = closed ? policies.hours : 'ALLOW';
+    const policy = [coverPolicy, owingPolicy, hoursPolicy].reduce((a, b) => (rank[b] > rank[a] ? b : a));
+    // Status shown: the reason that decided it (owing / closed only when stricter than the membership).
+    const shownStatus: DoorStatus =
+      closed && rank[hoursPolicy] > rank[coverPolicy] && rank[hoursPolicy] >= rank[owingPolicy]
+        ? (opening.state as 'OUTSIDE_HOURS' | 'CLOSED')
+        : owes && rank[owingPolicy] > rank[coverPolicy]
+          ? 'OWING'
+          : status;
+    const parts = [closed ? opening.message : null, message, owes].filter((x): x is string => !!x);
     return {
       status: shownStatus,
       allowed: policy !== 'BLOCK',
-      // Anything worth a second look: a rule that warns, not covered, or owing.
-      warning: policy === 'WARN' || !usable || !!owes || status === 'EXPIRING_SOON',
+      // Anything worth a second look: a rule that warns, not covered, owing, or closed.
+      warning: policy === 'WARN' || !usable || !!owes || closed || status === 'EXPIRING_SOON',
       blocked: policy === 'BLOCK',
-      message: owes ? `${message} · ${owes}` : message,
+      message: parts.join(' · '),
       subscription: usable,
     };
   }
 
   /** The gym's door rules (read per check-in, not cached on the shared service). */
   private async policies(): Promise<Policies> {
-    const t = await this.prisma.system.tenant.findUniqueOrThrow({ where: { id: currentTenant().id }, select: { checkInWhenExpired: true, checkInWhenOwing: true } });
-    return { expired: t.checkInWhenExpired, owing: t.checkInWhenOwing };
+    const t = await this.prisma.system.tenant.findUniqueOrThrow({
+      where: { id: currentTenant().id },
+      select: { checkInWhenExpired: true, checkInWhenOwing: true, checkInOutsideHours: true, checkInGraceMinutes: true },
+    });
+    return { expired: t.checkInWhenExpired, owing: t.checkInWhenOwing, hours: t.checkInOutsideHours, graceMinutes: t.checkInGraceMinutes };
   }
 
-  private async evaluate(memberId: string) {
+  /** Open or closed right now at a branch (no branch, or no hours set: open). */
+  private async opening(branchId: string | null, graceMinutes: number): Promise<OpeningState> {
+    if (!branchId) return { state: 'OPEN', message: null };
+    const now = new Date();
+    const [hours, closures] = await Promise.all([
+      this.prisma.db.branchOperatingHours.findMany({ where: { branchId } }),
+      this.prisma.db.branchClosure.findMany({ where: { branchId, startsAt: { lte: now }, endsAt: { gt: now } } }),
+    ]);
+    return openingState(
+      now,
+      currentTenant().timezone,
+      hours.map((h) => ({ dayOfWeek: h.dayOfWeek, opensAt: fromDbTime(h.opensAt), closesAt: fromDbTime(h.closesAt), isClosed: h.isClosed })),
+      closures.map((c) => ({ name: c.name, startsAt: c.startsAt, endsAt: c.endsAt })),
+      graceMinutes,
+    );
+  }
+
+  /** The door's answer for a member at a branch (default: their home branch). */
+  private async evaluate(memberId: string, branchId?: string | null) {
     const tenant = currentTenant();
     const today = gymToday();
     const member = await this.loadMember(memberId);
     const balance = (await memberBalances(this.prisma.db, tenant.id, [member.id])).get(member.id) ?? 0;
-    const door = this.door(member.subscriptions, balance, today, tenant.expiringSoonDays, await this.policies());
+    const policies = await this.policies();
+    const opening = await this.opening(branchId !== undefined ? branchId : member.branchId, policies.graceMinutes);
+    const door = this.door(member.subscriptions, balance, today, tenant.expiringSoonDays, policies, opening);
     const summary = summarize(member.subscriptions, today, tenant.expiringSoonDays);
     const sub = door.subscription;
     return {
@@ -189,9 +223,10 @@ export class AttendanceService {
   }
 
   /** What the door would say, without checking in (search result, scanner preview). */
-  async status(input: { memberId?: string; qr?: string }) {
+  async status(input: { memberId?: string; qr?: string; branchId?: string }) {
     const memberId = input.memberId ?? (await this.memberIdFromQr(input.qr!));
-    return (await this.evaluate(memberId)).view;
+    const branchId = input.branchId ? (await this.branches.assertBranch(input.branchId)).id : undefined;
+    return (await this.evaluate(memberId, branchId)).view;
   }
 
   // ---------- Check-in ----------
@@ -206,9 +241,10 @@ export class AttendanceService {
   async checkIn(input: z.infer<typeof checkInSchema>) {
     const method = input.qr ? ('QR' as const) : input.method;
     const memberId = input.memberId ?? (await this.memberIdFromQr(input.qr!));
-    const { member, door, view } = await this.evaluate(memberId);
+    const deskBranch = input.branchId ? (await this.branches.assertBranch(input.branchId)).id : undefined;
+    const { member, door, view } = await this.evaluate(memberId, deskBranch);
     if (member.archivedAt) throw new AppError('MEMBER_ARCHIVED', 'This member is archived — restore them first', HttpStatus.CONFLICT);
-    const branchId = input.branchId ? (await this.branches.assertBranch(input.branchId)).id : member.branchId;
+    const branchId = deskBranch ?? member.branchId;
 
     const recent = await this.prisma.db.attendanceRecord.findFirst({
       where: { memberId, allowed: true, voidedAt: null, checkedInAt: { gte: new Date(Date.now() - REPEAT_WINDOW_MS) } },
@@ -262,7 +298,7 @@ export class AttendanceService {
       }
       return row;
     });
-    const fresh = allowed ? (await this.evaluate(memberId)).view : view;
+    const fresh = allowed ? (await this.evaluate(memberId, branchId)).view : view;
     return {
       outcome: allowed ? ('CHECKED_IN' as const) : ('REFUSED' as const),
       ...fresh,

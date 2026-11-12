@@ -5791,10 +5791,10 @@
               ],
               "query": []
             },
-            "description": "ALLOW | WARN | BLOCK for not covered and for owing. settings.manage.",
+            "description": "ALLOW | WARN | BLOCK for not covered, owing, and outside opening hours (branch hours + closures); minutes before opening that count as open. settings.manage.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"checkInWhenExpired\": \"WARN\",\n  \"checkInWhenOwing\": \"ALLOW\"\n}",
+              "raw": "{\n  \"checkInWhenExpired\": \"WARN\",\n  \"checkInWhenOwing\": \"ALLOW\",\n  \"checkInOutsideHours\": \"WARN\",\n  \"checkInGraceMinutes\": 15\n}",
               "options": {
                 "raw": {
                   "language": "json"

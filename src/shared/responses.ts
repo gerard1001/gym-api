@@ -187,6 +187,10 @@ export interface TenantSettings {
   checkInWhenExpired: DoorPolicy;
   /** Door rule when the member owes money. Default ALLOW. */
   checkInWhenOwing: DoorPolicy;
+  /** Door rule outside the branch's opening hours or on a closed day. Default WARN. */
+  checkInOutsideHours: DoorPolicy;
+  /** Minutes before opening that already count as open. Default 15. */
+  checkInGraceMinutes: number;
   logoUrl: string | null;
   coverImageUrl: string | null;
   createdAt: IsoDateTime;

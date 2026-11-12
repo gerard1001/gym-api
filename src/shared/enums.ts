@@ -173,7 +173,8 @@ export const ATTENDANCE_METHODS = ['MANUAL', 'QR', 'KIOSK'] as const;
 export type AttendanceMethod = (typeof ATTENDANCE_METHODS)[number];
 
 /** Why a check-in got the result it did. */
-export const DOOR_STATUSES = ['ACTIVE', 'EXPIRING_SOON', 'EXPIRED', 'NO_MEMBERSHIP', 'UPCOMING', 'FROZEN', 'VISITS_USED_UP', 'OWING'] as const;
+/** OUTSIDE_HOURS = before opening / after closing; CLOSED = a closed day or a branch closure. */
+export const DOOR_STATUSES = ['ACTIVE', 'EXPIRING_SOON', 'EXPIRED', 'NO_MEMBERSHIP', 'UPCOMING', 'FROZEN', 'VISITS_USED_UP', 'OWING', 'OUTSIDE_HOURS', 'CLOSED'] as const;
 export type DoorStatus = (typeof DOOR_STATUSES)[number];
 
 export const CLASS_STATUSES = ['ACTIVE', 'ARCHIVED'] as const;

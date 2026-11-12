@@ -366,10 +366,14 @@ model Tenant {
   showPricesPublicly Boolean  @default(true)
 
   // Check-in at the door. WARN lets them in with a warning; BLOCK needs attendance.override.
-  checkInWhenExpired DoorPolicy @default(WARN)
-  checkInWhenOwing   DoorPolicy @default(ALLOW)
-  createdAt          DateTime   @default(now()) @db.Timestamptz(3)
-  updatedAt          DateTime   @updatedAt @db.Timestamptz(3)
+  checkInWhenExpired  DoorPolicy @default(WARN)
+  checkInWhenOwing    DoorPolicy @default(ALLOW)
+  /// Before opening / after closing / closed days (branch hours and closures).
+  checkInOutsideHours DoorPolicy @default(WARN)
+  /// Minutes before opening that already count as open.
+  checkInGraceMinutes Int        @default(15)
+  createdAt           DateTime   @default(now()) @db.Timestamptz(3)
+  updatedAt           DateTime   @updatedAt @db.Timestamptz(3)
 
   staff                 StaffMembership[]
   invitations           Invitation[]
