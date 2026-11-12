@@ -782,7 +782,7 @@ export interface InvitationDescription {
   email: string;
   role: StaffRole;
   gymName: string;
-  /** True when this email already has a GymDesk account: ask for the password only. */
+  /** True when this email already has a GymPin account: ask for the password only. */
   hasAccount: boolean;
 }
 

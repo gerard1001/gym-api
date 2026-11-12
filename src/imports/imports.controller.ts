@@ -20,7 +20,7 @@ export class ImportsController {
   /** A CSV to fill in, with an example row. */
   @Get('template.csv')
   @Header('Content-Type', 'text/csv; charset=utf-8')
-  @Header('Content-Disposition', 'attachment; filename="gymdesk-members-template.csv"')
+  @Header('Content-Disposition', 'attachment; filename="gympin-members-template.csv"')
   template() {
     return this.imports.template();
   }

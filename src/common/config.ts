@@ -24,7 +24,7 @@ export const config = {
     whatsappSandbox: (process.env.TWILIO_WHATSAPP_FROM ?? '').includes('+14155238886'),
   },
   /**
-   * This API's public URL (e.g. https://api.gymdesk.rw), so Twilio can call back with delivery
+   * This API's public URL (e.g. https://api.gympin.app), so Twilio can call back with delivery
    * status and STOP replies. Empty = no callbacks (status stays SENT).
    */
   publicApiUrl: (process.env.PUBLIC_API_URL ?? '').replace(/\/$/, ''),

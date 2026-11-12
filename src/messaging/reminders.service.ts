@@ -104,7 +104,7 @@ export class RemindersService implements OnModuleInit, OnModuleDestroy {
     if (this.running) return;
     this.running = true;
     try {
-      const [{ locked }] = await this.prisma.system.$queryRaw<{ locked: boolean }[]>`SELECT pg_try_advisory_lock(hashtext('gymdesk.reminders')) AS locked`;
+      const [{ locked }] = await this.prisma.system.$queryRaw<{ locked: boolean }[]>`SELECT pg_try_advisory_lock(hashtext('gympin.reminders')) AS locked`;
       if (!locked) return;
       try {
         const gyms = await this.prisma.system.tenant.findMany({
@@ -121,7 +121,7 @@ export class RemindersService implements OnModuleInit, OnModuleDestroy {
           }
         }
       } finally {
-        await this.prisma.system.$queryRaw`SELECT pg_advisory_unlock(hashtext('gymdesk.reminders'))`;
+        await this.prisma.system.$queryRaw`SELECT pg_advisory_unlock(hashtext('gympin.reminders'))`;
       }
     } catch (e) {
       this.log.error(`Reminder run failed: ${e instanceof Error ? e.message : String(e)}`);

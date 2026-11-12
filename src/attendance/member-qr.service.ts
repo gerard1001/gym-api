@@ -40,7 +40,9 @@ export class MemberQrService {
   async issue(memberId: string) {
     const m = await this.member(memberId);
     if (m.archivedAt) throw new AppError('MEMBER_ARCHIVED', 'Restore this member before giving them a QR code', HttpStatus.CONFLICT);
-    const token = `GD1-${newToken(24)}`;
+    // GP1- = GymPin, version 1. Older cards start with GD1- / GF1- (earlier product names) and keep
+    // working: codes are looked up by the hash of the whole text, whatever the prefix.
+    const token = `GP1-${newToken(24)}`;
     const code = await this.prisma.db.$transaction(async (tx) => {
       const replaced = await tx.memberQrCode.updateMany({ where: { memberId, revokedAt: null }, data: { revokedAt: new Date() } });
       const row = await tx.memberQrCode.create({

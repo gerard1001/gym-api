@@ -7505,7 +7505,7 @@
             "description": "Trial accounts only deliver to verified numbers.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"channel\": \"SMS\",\n  \"to\": \"+250789933604\",\n  \"body\": \"GymDesk test\"\n}",
+              "raw": "{\n  \"channel\": \"SMS\",\n  \"to\": \"+250789933604\",\n  \"body\": \"Test message from GymPin\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
