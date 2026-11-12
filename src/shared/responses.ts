@@ -139,6 +139,10 @@ export interface MeResponse {
     logoUrl: string | null;
   } | null;
   role: StaffRole | null;
+  /** The staff member's branch in this gym (null = none / all branches). */
+  branch: Ref | null;
+  /** Receptionist with a branch: check-in is locked to it (other branches → 403 WRONG_BRANCH). */
+  branchLocked: boolean;
   permissions: Permission[];
   /** Gyms the user can switch to; `permissions` is a count. */
   gyms: { id: string; name: string; role: StaffRole; permissions: number }[];
@@ -803,6 +807,8 @@ export interface StaffMember {
   lastLoginAt: IsoDateTime | null;
   /** The signed-in user. */
   isYou: boolean;
+  /** Receptionist without a branch in a gym with several branches: assign one. */
+  needsBranch: boolean;
 }
 
 export interface PendingInvitation {
@@ -1504,6 +1510,18 @@ export interface RetentionReport {
  */
 export interface DoorView {
   member: MemberRef & { phone: string; photoUrl: string | null; archivedAt: IsoDateTime | null };
+  /** Where the check-in counts: the desk's branch, else the staff member's, the member's, or the only one. null = unknown (whole gym). */
+  branch: Ref | null;
+  /** Open or closed right now there (message e.g. "Closed now — opens at 08:00"). */
+  opening: { state: 'OPEN' | 'OUTSIDE_HOURS' | 'CLOSED'; message: string | null };
+  /**
+   * Everything worth knowing, whatever the gym's rules: membership problems (EXPIRED, NO_MEMBERSHIP,
+   * UPCOMING, FROZEN, VISITS_USED_UP, EXPIRING_SOON), OWING, OUTSIDE_HOURS / CLOSED. Empty = all fine.
+   * Use it for chips; `status` is only the reason that decided the result.
+   */
+  issues: DoorStatus[];
+  /** Buttons that help: renew = sell/renew a membership (not covered, used up, ending soon); recordPayment = owes. */
+  actions: { renew: boolean; recordPayment: boolean };
   status: DoorStatus;
   allowed: boolean;
   warning: boolean;

@@ -43,6 +43,7 @@ export class StaffService {
       where: { acceptedAt: null, revokedAt: null, expiresAt: { gt: new Date() } },
       orderBy: { createdAt: 'desc' },
     });
+    const multiBranch = (await this.prisma.db.branch.count({ where: { status: 'ACTIVE' } })) > 1;
     return {
       staff: staff.map((s) => ({
         id: s.id,
@@ -59,9 +60,21 @@ export class StaffService {
         revokes: s.revokes,
         permissions: effectivePermissions(s.role, s.grants, s.revokes),
         isYou: s.userId === ctx().userId,
+        /** A receptionist without a branch in a gym with several: assign one (check-in uses it). */
+        needsBranch: multiBranch && s.role === 'RECEPTIONIST' && !s.branch,
       })),
       invitations: invitations.map((i) => ({ id: i.id, email: i.email, role: i.role, branchId: i.branchId, expiresAt: i.expiresAt, createdAt: i.createdAt })),
     };
+  }
+
+  /** In a gym with several branches, a receptionist works at one: their branch is required. */
+  private async branchRequired(role: string) {
+    if (role !== 'RECEPTIONIST') return false;
+    return (await this.prisma.db.branch.count({ where: { status: 'ACTIVE' } })) > 1;
+  }
+
+  private branchMissing() {
+    return new AppError('BRANCH_REQUIRED', 'Choose the branch this receptionist works at', HttpStatus.BAD_REQUEST, { fieldErrors: { branchId: 'Required for receptionists' } });
   }
 
   /** A staff manager can never hand out more access than they have themselves. */
@@ -78,6 +91,7 @@ export class StaffService {
     const tenant = currentTenant();
     this.assertCanGrant(effectivePermissions(input.role));
     if (input.branchId) await this.branches.assertBranch(input.branchId);
+    if (!input.branchId && (await this.branchRequired(input.role))) throw this.branchMissing();
     const user = await this.prisma.system.user.findUnique({ where: { email: input.email } });
     if (user) {
       const existing = await this.prisma.db.staffMembership.findFirst({ where: { userId: user.id } });
@@ -141,6 +155,8 @@ export class StaffService {
     this.assertCanGrant(next);
     if (input.branchId) await this.branches.assertBranch(input.branchId);
     const branchId = input.branchId !== undefined ? input.branchId : staff.branchId;
+    // Checked when the role or branch is being set (other edits don't force it on older records).
+    if ((input.role !== undefined || input.branchId !== undefined) && !branchId && (await this.branchRequired(role))) throw this.branchMissing();
 
     const updated = await this.prisma.db.$transaction(async (tx) => {
       const u = await tx.staffMembership.update({ where: { id }, data: { role, grants, revokes, branchId, status: input.status ?? staff.status } });

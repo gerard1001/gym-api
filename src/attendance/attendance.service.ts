@@ -37,6 +37,12 @@ type Door = {
   message: string;
   /** The membership the visit counts on. */
   subscription: Sub | null;
+  /** Everything worth knowing, whatever the gym's rules (membership, balance, opening). */
+  issues: DoorStatus[];
+  /** Sell / renew a membership would help (not covered, used up, ending soon). */
+  renew: boolean;
+  /** Taking a payment would help (owes money). */
+  recordPayment: boolean;
 };
 
 type Policies = { expired: DoorPolicy; owing: DoorPolicy; hours: DoorPolicy; graceMinutes: number };
@@ -140,7 +146,15 @@ export class AttendanceService {
           ? 'OWING'
           : status;
     const parts = [closed ? opening.message : null, message, owes].filter((x): x is string => !!x);
+    const issues: DoorStatus[] = [
+      ...(status !== 'ACTIVE' ? [status] : []),
+      ...(owes ? (['OWING'] as const) : []),
+      ...(closed ? [opening.state as 'OUTSIDE_HOURS' | 'CLOSED'] : []),
+    ];
     return {
+      issues,
+      renew: ['EXPIRED', 'NO_MEMBERSHIP', 'VISITS_USED_UP', 'EXPIRING_SOON'].includes(status),
+      recordPayment: !!owes,
       status: shownStatus,
       allowed: policy !== 'BLOCK',
       // Anything worth a second look: a rule that warns, not covered, owing, or closed.
@@ -160,9 +174,8 @@ export class AttendanceService {
     return { expired: t.checkInWhenExpired, owing: t.checkInWhenOwing, hours: t.checkInOutsideHours, graceMinutes: t.checkInGraceMinutes };
   }
 
-  /** Open or closed right now at a branch (no branch, or no hours set: open). */
-  private async opening(branchId: string | null, graceMinutes: number): Promise<OpeningState> {
-    if (!branchId) return { state: 'OPEN', message: null };
+  /** Open or closed right now at one branch (no hours set: open). */
+  private async openingAt(branchId: string, graceMinutes: number): Promise<OpeningState> {
     const now = new Date();
     const [hours, closures] = await Promise.all([
       this.prisma.db.branchOperatingHours.findMany({ where: { branchId } }),
@@ -177,6 +190,40 @@ export class AttendanceService {
     );
   }
 
+  /**
+   * Where the check-in happens: the desk's branch if sent, else the staff member's branch, else the
+   * member's home branch, else the gym's only active branch. null = unknown (several branches).
+   */
+  private async resolveBranch(deskBranchId: string | undefined, memberBranchId: string | null): Promise<string | null> {
+    const c = ctx();
+    const staff = c.staffMembershipId
+      ? await this.prisma.db.staffMembership.findUnique({ where: { id: c.staffMembershipId }, select: { branch: { select: { id: true, name: true, status: true } } } })
+      : null;
+    const own = staff?.branch?.status === 'ACTIVE' ? staff.branch : null;
+    // A receptionist with a branch checks members in only there.
+    if (c.role === 'RECEPTIONIST' && own && deskBranchId && deskBranchId !== own.id) {
+      throw new ForbiddenException({ code: 'WRONG_BRANCH', message: `You check members in at ${own.name} only` });
+    }
+    if (deskBranchId) return deskBranchId;
+    if (own) return own.id;
+    if (memberBranchId) return memberBranchId;
+    const active = await this.prisma.db.branch.findMany({ where: { status: 'ACTIVE' }, select: { id: true }, take: 2 });
+    return active.length === 1 ? active[0].id : null;
+  }
+
+  /** Open or closed now. Branch unknown: the gym counts as closed only when every active branch is. */
+  private async opening(branchId: string | null, graceMinutes: number): Promise<OpeningState> {
+    if (branchId) return this.openingAt(branchId, graceMinutes);
+    const branches = await this.prisma.db.branch.findMany({ where: { status: 'ACTIVE' }, select: { id: true, name: true }, orderBy: { name: 'asc' } });
+    if (!branches.length) return { state: 'OPEN', message: null };
+    const states = await Promise.all(branches.map(async (b) => ({ name: b.name, ...(await this.openingAt(b.id, graceMinutes)) })));
+    if (states.some((st) => st.state === 'OPEN')) return { state: 'OPEN', message: null };
+    return {
+      state: states.every((st) => st.state === 'CLOSED') ? 'CLOSED' : 'OUTSIDE_HOURS',
+      message: `All branches closed — ${states.map((st) => `${st.name}: ${(st.message ?? 'closed').replace(/^Closed now — /, '')}`).join(' · ')}`,
+    };
+  }
+
   /** The door's answer for a member at a branch (default: their home branch). */
   private async evaluate(memberId: string, branchId?: string | null) {
     const tenant = currentTenant();
@@ -184,13 +231,15 @@ export class AttendanceService {
     const member = await this.loadMember(memberId);
     const balance = (await memberBalances(this.prisma.db, tenant.id, [member.id])).get(member.id) ?? 0;
     const policies = await this.policies();
-    const opening = await this.opening(branchId !== undefined ? branchId : member.branchId, policies.graceMinutes);
+    const where = await this.resolveBranch(branchId ?? undefined, member.branchId);
+    const opening = await this.opening(where, policies.graceMinutes);
     const door = this.door(member.subscriptions, balance, today, tenant.expiringSoonDays, policies, opening);
     const summary = summarize(member.subscriptions, today, tenant.expiringSoonDays);
     const sub = door.subscription;
     return {
       member,
       door,
+      branchId: where,
       view: {
         member: {
           id: member.id,
@@ -200,6 +249,12 @@ export class AttendanceService {
           photoUrl: member.photoPath ? `/api/files/${member.photoPath}` : null,
           archivedAt: member.archivedAt,
         },
+        /** Where the check-in counts (null = branch unknown: whole gym). */
+        branch: where ? await this.prisma.db.branch.findUnique({ where: { id: where }, select: { id: true, name: true } }) : null,
+        /** Open or closed right now where the check-in counts. */
+        opening,
+        issues: door.issues,
+        actions: { renew: door.renew, recordPayment: door.recordPayment },
         status: door.status,
         allowed: door.allowed,
         warning: door.warning,
@@ -242,9 +297,8 @@ export class AttendanceService {
     const method = input.qr ? ('QR' as const) : input.method;
     const memberId = input.memberId ?? (await this.memberIdFromQr(input.qr!));
     const deskBranch = input.branchId ? (await this.branches.assertBranch(input.branchId)).id : undefined;
-    const { member, door, view } = await this.evaluate(memberId, deskBranch);
+    const { member, door, view, branchId } = await this.evaluate(memberId, deskBranch);
     if (member.archivedAt) throw new AppError('MEMBER_ARCHIVED', 'This member is archived — restore them first', HttpStatus.CONFLICT);
-    const branchId = deskBranch ?? member.branchId;
 
     const recent = await this.prisma.db.attendanceRecord.findFirst({
       where: { memberId, allowed: true, voidedAt: null, checkedInAt: { gte: new Date(Date.now() - REPEAT_WINDOW_MS) } },
@@ -298,7 +352,7 @@ export class AttendanceService {
       }
       return row;
     });
-    const fresh = allowed ? (await this.evaluate(memberId, branchId)).view : view;
+    const fresh = allowed ? (await this.evaluate(memberId, branchId ?? undefined)).view : view;
     return {
       outcome: allowed ? ('CHECKED_IN' as const) : ('REFUSED' as const),
       ...fresh,

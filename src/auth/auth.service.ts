@@ -132,6 +132,9 @@ export class AuthService {
     const tenant = c.tenant
       ? await this.prisma.system.tenant.findUniqueOrThrow({ where: { id: c.tenant.id } })
       : null;
+    const staffBranch = c.staffMembershipId
+      ? ((await this.prisma.db.staffMembership.findUnique({ where: { id: c.staffMembershipId }, select: { branch: { select: { id: true, name: true, status: true } } } }))?.branch ?? null)
+      : null;
     return {
       user: {
         id: user.id,
@@ -156,6 +159,9 @@ export class AuthService {
         logoUrl: tenant.logoPath ? `/api/files/${tenant.logoPath}` : null,
       },
       role: c.role ?? null,
+      /** The staff member's branch in this gym; receptionists check in only here (branchLocked). */
+      branch: staffBranch && staffBranch.status === 'ACTIVE' ? { id: staffBranch.id, name: staffBranch.name } : null,
+      branchLocked: c.role === 'RECEPTIONIST' && staffBranch?.status === 'ACTIVE',
       permissions: c.tenant ? [...c.permissions] : [],
       gyms: memberships.map((m) => ({
         id: m.tenant.id,
