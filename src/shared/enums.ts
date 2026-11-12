@@ -242,3 +242,7 @@ export const MESSAGE_PURPOSES = ['UTILITY', 'MARKETING'] as const;
 export type MessagePurpose = (typeof MESSAGE_PURPOSES)[number];
 export const MESSAGE_STATUSES = ['QUEUED', 'SENT', 'DELIVERED', 'READ', 'FAILED', 'UNDELIVERED', 'SKIPPED'] as const;
 export type MessageStatus = (typeof MESSAGE_STATUSES)[number];
+
+/** What a reminder rule reacts to. */
+export const REMINDER_TRIGGERS = ['EXPIRING', 'EXPIRED', 'BALANCE_DUE', 'INACTIVE', 'BIRTHDAY', 'RECEIPT', 'WELCOME'] as const;
+export type ReminderTrigger = (typeof REMINDER_TRIGGERS)[number];

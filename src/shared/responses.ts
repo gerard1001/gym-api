@@ -8,6 +8,7 @@
  */
 import type { CalendarDate } from './dates';
 import type {
+  ReminderTrigger,
   MessageChannel,
   MessagePurpose,
   MessageStatus,
@@ -2109,4 +2110,61 @@ export interface TemplatePreview {
   /** Typos: not a placeholder we know. */
   unknown: string[];
   length: number;
+}
+
+// ---------- Reminders ----------
+
+/** GET /reminder-rules (items), POST, PATCH /reminder-rules/:id. */
+export interface ReminderRule {
+  id: string;
+  trigger: ReminderTrigger;
+  /** EXPIRING: days before the end (0 = last day); EXPIRED: days after; INACTIVE: days without a visit; BALANCE_DUE: every N days; others 0. */
+  days: number;
+  channel: MessageChannel;
+  /** When WhatsApp is not possible for a member, use SMS. */
+  smsFallback: boolean;
+  /** null = the trigger's built-in message. */
+  templateKey: TemplateKey | null;
+  templateName: string | null;
+  /** Name of the template actually used. */
+  usesTemplate: string;
+  /** Gym-time hour (0–23) from which it goes out. */
+  sendHour: number;
+  isActive: boolean;
+  /** RECEIPT / WELCOME: sent shortly after the event (within 15 minutes), not at the send hour. */
+  immediate: boolean;
+  lastRunOn: CalendarDate | null;
+  /** Sent on lastRunOn. */
+  lastSent: number;
+  createdAt: IsoDateTime;
+  updatedAt: IsoDateTime;
+}
+
+/**
+ * POST /reminders/run. Per rule: candidates found today, sent / failed / skipped (no consent…),
+ * alreadySent (earlier run), retryLater (daily limit or channel off — tried again next run),
+ * waiting (one reminder per member per day). Receipts, welcomes and birthdays are not limited.
+ * With dryRun nothing is sent and `preview` lists up to 50 members with the channel and text.
+ */
+export interface ReminderRunResult {
+  dryRun: boolean;
+  ranAt: IsoDateTime;
+  today: CalendarDate;
+  rules: {
+    ruleId: string;
+    trigger: ReminderTrigger;
+    days: number;
+    /** Why the rule did nothing, e.g. "The template is switched off or missing". */
+    note: string | null;
+    candidates: number;
+    sent: number;
+    failed: number;
+    skipped: number;
+    alreadySent: number;
+    retryLater: number;
+    /** Got another reminder today (max one per member per day: expiring › expired › owing › not visiting); goes out on a later day. */
+    waiting: number;
+    /** channel null = cannot be reached (no consent / channel off). */
+    preview: { member: MemberRef; channel: MessageChannel | null; text: string }[];
+  }[];
 }

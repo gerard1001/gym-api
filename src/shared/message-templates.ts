@@ -91,3 +91,14 @@ export function renderTemplate(body: string, values: Partial<Record<TemplatePlac
     .replace(/[ \t]{2,}/g, ' ')
     .trim();
 }
+
+/** The built-in message each reminder trigger uses unless a rule picks another template. */
+export const TRIGGER_TEMPLATE: Record<'EXPIRING' | 'EXPIRED' | 'BALANCE_DUE' | 'INACTIVE' | 'BIRTHDAY' | 'RECEIPT' | 'WELCOME', BuiltinTemplateKey> = {
+  EXPIRING: 'EXPIRING_SOON',
+  EXPIRED: 'EXPIRED',
+  BALANCE_DUE: 'BALANCE_DUE',
+  INACTIVE: 'INACTIVE',
+  BIRTHDAY: 'BIRTHDAY',
+  RECEIPT: 'RECEIPT',
+  WELCOME: 'WELCOME',
+};

@@ -315,6 +315,16 @@ enum MessageStatus {
   SKIPPED
 }
 
+enum ReminderTrigger {
+  EXPIRING
+  EXPIRED
+  BALANCE_DUE
+  INACTIVE
+  BIRTHDAY
+  RECEIPT
+  WELCOME
+}
+
 enum RefundStatus {
   REQUESTED
   REJECTED
@@ -408,6 +418,7 @@ model Tenant {
   consents              MemberConsent[]
   mediaFiles            MessageMedia[]
   messageTemplates      MessageTemplate[]
+  reminderRules         ReminderRule[]
 
   @@index([isListed, status])
   @@map("tenants")
@@ -1879,4 +1890,36 @@ model MessageTemplate {
   @@unique([tenantId, key, name])
   @@index([tenantId, key])
   @@map("message_templates")
+}
+
+/**
+ * When to message members automatically. Each member gets each occasion once (idempotency key per
+ * rule, member and occasion), so runs can repeat safely.
+ */
+model ReminderRule {
+  id           String          @id @default(uuid()) @db.Uuid
+  tenantId     String          @db.Uuid
+  trigger      ReminderTrigger
+  /// EXPIRING: days before the end; EXPIRED: days after; INACTIVE: days without a visit;
+  /// BALANCE_DUE: repeat every N days while owing; others: 0.
+  days         Int             @default(0)
+  channel      MessageChannel  @default(WHATSAPP)
+  /// When WhatsApp is off or the member opted out of it, send by SMS instead.
+  smsFallback  Boolean         @default(true)
+  /// Template used; null = the trigger's built-in message.
+  templateKey  String?         @db.VarChar(40)
+  templateName String?         @db.VarChar(120)
+  /// Gym-time hour (0–23) from which time-based reminders go out. Receipts and welcomes go out at once.
+  sendHour     Int             @default(9)
+  isActive     Boolean         @default(true)
+  lastRunOn    DateTime?       @db.Date
+  lastSent     Int             @default(0)
+  createdById  String?         @db.Uuid
+  createdAt    DateTime        @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime        @updatedAt @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@unique([tenantId, trigger, days, channel])
+  @@map("reminder_rules")
 }

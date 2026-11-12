@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { ASSIGNABLE_ROLES, PERMISSIONS } from './permissions';
 import {
   CLASS_STATUSES,
+  REMINDER_TRIGGERS,
   MESSAGE_CHANNELS,
   MESSAGE_PURPOSES,
   MESSAGE_STATUSES,
@@ -1046,6 +1047,49 @@ export const updateCustomTemplateSchema = z.object({
   isActive: z.boolean(),
   ...whatsappTemplate,
 }).partial();
+
+const reminderFields = {
+  trigger: z.enum(REMINDER_TRIGGERS),
+  /** EXPIRING: days before the end (0 = last day); EXPIRED: days after (1 = the day after); INACTIVE: days without a visit; BALANCE_DUE: repeat every N days. */
+  days: z.number().int().min(0).max(365).default(0),
+  channel: z.enum(MESSAGE_CHANNELS).default('WHATSAPP'),
+  smsFallback: z.boolean().default(true),
+  /** Another template than the trigger's built-in one (CUSTOM needs templateName). */
+  templateKey: z.enum(TEMPLATE_KEYS).nullable().optional(),
+  templateName: z.string().trim().max(120).nullable().optional(),
+  sendHour: z.number().int().min(0).max(23).default(9),
+  isActive: z.boolean().default(true),
+};
+function refineReminder(v: { trigger?: string; days?: number; templateKey?: string | null; templateName?: string | null }, ctx: z.RefinementCtx) {
+  if ((v.trigger === 'BALANCE_DUE' || v.trigger === 'INACTIVE') && v.days !== undefined && v.days < 1) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['days'], message: 'At least 1 day' });
+  }
+  if (v.templateKey === 'CUSTOM' && !v.templateName) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['templateName'], message: 'Choose the template' });
+}
+/** POST /reminder-rules (settings.manage) */
+export const reminderRuleSchema = z.object(reminderFields).superRefine(refineReminder);
+/** PATCH /reminder-rules/:id (trigger cannot change) */
+export const updateReminderRuleSchema = z
+  .object({
+    days: z.number().int().min(0).max(365),
+    channel: z.enum(MESSAGE_CHANNELS),
+    smsFallback: z.boolean(),
+    templateKey: z.enum(TEMPLATE_KEYS).nullable(),
+    templateName: z.string().trim().max(120).nullable(),
+    sendHour: z.number().int().min(0).max(23),
+    isActive: z.boolean(),
+  })
+  .partial()
+  .superRefine(refineReminder);
+
+/** POST /reminder-rules/starter-set */
+export const reminderStarterSchema = z.object({ channel: z.enum(MESSAGE_CHANNELS).default('WHATSAPP') });
+
+/** POST /reminders/run: send what is due now (ignores the send hour), or only list it with dryRun. */
+export const runRemindersSchema = z.object({
+  dryRun: z.boolean().default(false),
+  ruleId: z.string().uuid().optional(),
+});
 
 /** POST /message-templates/preview: render a text (or a saved template) for a member, or with sample values. */
 export const templatePreviewSchema = z.object({

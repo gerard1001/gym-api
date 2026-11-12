@@ -58,6 +58,8 @@ import { MediaController, MessagingController, TwilioWebhooksController } from '
 import { MessagingService } from './messaging/messaging.service';
 import { TemplatesController } from './messaging/templates.controller';
 import { TemplatesService } from './messaging/templates.service';
+import { RemindersController } from './messaging/reminders.controller';
+import { RemindersService } from './messaging/reminders.service';
 import { ReportsService } from './reports/reports.service';
 import { AdminController } from './admin/admin.controller';
 import { HealthController } from './health.controller';
@@ -105,6 +107,7 @@ import { PublicController } from './public/public.controller';
     TwilioWebhooksController,
     MediaController,
     TemplatesController,
+    RemindersController,
     AdminController,
   ],
   providers: [
@@ -118,6 +121,7 @@ import { PublicController } from './public/public.controller';
     TasksService,
     MessagingService,
     TemplatesService,
+    RemindersService,
     AuthService,
     SessionService,
     AuthTokensService,

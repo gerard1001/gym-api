@@ -167,6 +167,10 @@
     {
       "key": "templateId",
       "value": ""
+    },
+    {
+      "key": "reminderRuleId",
+      "value": ""
     }
   ],
   "item": [
@@ -7914,6 +7918,217 @@
             "body": {
               "mode": "raw",
               "raw": "{\n  \"channel\": \"SMS\",\n  \"templateKey\": \"EXPIRING_SOON\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Reminders",
+      "description": "Automatic reminders. Background runs every 15 minutes (REMINDERS_ENABLED); nobody gets the same reminder twice; max one nudge per member per day.",
+      "item": [
+        {
+          "name": "List reminder rules",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/reminder-rules",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "reminder-rules"
+              ]
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Add recommended reminders",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/reminder-rules/starter-set",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "reminder-rules",
+                "starter-set"
+              ]
+            },
+            "description": "Only while the gym has none: expiring 7 & 1 days, expired 1 day, owing every 7 days, not visiting 14 days, receipt, welcome.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"channel\": \"WHATSAPP\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Add birthday reminder (SMS)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/reminder-rules",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "reminder-rules"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"trigger\": \"BIRTHDAY\",\n  \"channel\": \"SMS\",\n  \"sendHour\": 8\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) pm.collectionVariables.set('reminderRuleId', pm.response.json().id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Change rule",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/reminder-rules/{{reminderRuleId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "reminder-rules",
+                "{{reminderRuleId}}"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"sendHour\": 10,\n  \"isActive\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Delete rule",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/reminder-rules/{{reminderRuleId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "reminder-rules",
+                "{{reminderRuleId}}"
+              ]
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Preview who gets what (dry run)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/reminders/run",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "reminders",
+                "run"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"dryRun\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Run reminders now",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/reminders/run",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "reminders",
+                "run"
+              ]
+            },
+            "description": "Ignores the send hour. Safe to repeat.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"dryRun\": false\n}",
               "options": {
                 "raw": {
                   "language": "json"

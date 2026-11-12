@@ -30,4 +30,6 @@ export const config = {
   publicApiUrl: (process.env.PUBLIC_API_URL ?? '').replace(/\/$/, ''),
   /** Messages a gym may send per day (cost guard). */
   messagesPerGymPerDay: Number(process.env.MESSAGES_PER_GYM_PER_DAY ?? 500),
+  /** Background reminder runs (every 15 minutes). false = only "run now" from the API. */
+  remindersEnabled: process.env.REMINDERS_ENABLED !== 'false',
 };

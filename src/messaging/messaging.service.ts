@@ -26,11 +26,20 @@ const RANK: Record<string, number> = { QUEUED: 0, SENT: 1, DELIVERED: 2, READ: 3
 const STOP_WORDS = new Set(['stop', 'stopall', 'unsubscribe', 'cancel', 'end', 'quit', 'hagarika', 'arret', 'arrêt']);
 const START_WORDS = new Set(['start', 'unstop', 'yes', 'subscribe']);
 
+/** Thrown to automated senders (retryLater) for a passing problem; nothing was recorded. */
+export class RetryLater extends Error {
+  constructor(readonly code: 'DAILY_LIMIT' | 'CHANNEL_OFF') {
+    super(code);
+  }
+}
+
 export type SendOptions = {
   kind?: string;
   idempotencyKey?: string | null;
   /** Automated sends record SKIPPED instead of failing the request. */
   skipQuietly?: boolean;
+  /** With skipQuietly: don't record passing problems (daily limit, channel off), so a later run retries. */
+  retryLater?: boolean;
 };
 
 /**
@@ -181,6 +190,9 @@ export class MessagingService {
     };
     if (blocker) {
       if (!opts.skipQuietly) throw new AppError(blocker.code, blocker.message, blocker.status);
+      // Automated sends: a passing problem (limit reached, channel off) is not recorded, so the
+      // same idempotency key can go out on a later run.
+      if (opts.retryLater && (blocker.code === 'DAILY_LIMIT' || blocker.code === 'CHANNEL_OFF')) throw new RetryLater(blocker.code);
       const skipped = await this.prisma.db.outboundMessage.create({ data: { ...base, status: 'SKIPPED', errorCode: blocker.code, errorMessage: blocker.message } });
       return { message: skipped, replayed: false };
     }
@@ -257,6 +269,17 @@ export class MessagingService {
   }
 
   /** Whether a member accepts this kind of message on this channel. */
+  /**
+   * The channel to use for an automated message: the preferred one if it is set up and the member
+   * accepts it, else SMS when fallback is on; null when neither works (recorded as a skip by the caller).
+   */
+  async pickChannel(memberId: string, purpose: MessagePurpose, preferred: MessageChannel, smsFallback: boolean): Promise<MessageChannel | null> {
+    const ok = async (ch: MessageChannel) => this.provider.channels().includes(ch) && (await this.allowed(memberId, ch, purpose));
+    if (await ok(preferred)) return preferred;
+    if (preferred === 'WHATSAPP' && smsFallback && (await ok('SMS'))) return 'SMS';
+    return null;
+  }
+
   private async allowed(memberId: string, channel: MessageChannel, purpose: MessagePurpose) {
     const c = await this.prisma.db.memberConsent.findUnique({ where: { memberId_channel: { memberId, channel } } });
     return purpose === 'MARKETING' ? (c?.marketing ?? false) : (c?.utility ?? true);

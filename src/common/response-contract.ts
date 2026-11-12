@@ -36,6 +36,7 @@ import type { EquipmentController } from '../equipment/equipment.controller';
 import type { TasksController } from '../tasks/tasks.controller';
 import type { MessagingController } from '../messaging/messaging.controller';
 import type { TemplatesController } from '../messaging/templates.controller';
+import type { RemindersController } from '../messaging/reminders.controller';
 import type * as S from '../shared/responses';
 
 /** What JSON.stringify makes of a value: Dates become strings, undefined fields become optional. */
@@ -241,6 +242,12 @@ export type Contract = [
   Expect<Same<Returns<TemplatesController['deleteCustom']>, S.OkResponse>>,
   Expect<Same<Returns<TemplatesController['updateBuiltin']>, S.MessageTemplateList>>,
   Expect<Same<Returns<TemplatesController['reset']>, S.MessageTemplateList>>,
+  Expect<Same<Returns<RemindersController['list']>, S.ReminderRule[]>>,
+  Expect<Same<Returns<RemindersController['create']>, S.ReminderRule>>,
+  Expect<Same<Returns<RemindersController['starter']>, S.ReminderRule[]>>,
+  Expect<Same<Returns<RemindersController['update']>, S.ReminderRule>>,
+  Expect<Same<Returns<RemindersController['remove']>, S.OkResponse>>,
+  Expect<Same<Returns<RemindersController['run']>, S.ReminderRunResult>>,
 
   // before/after are free-form JSON (Prisma JsonValue), too recursive to compare; the rest must match.
   Expect<Same<Omit<Returns<AuditController['list']>['items'][number], 'before' | 'after'>, Omit<S.AuditEntry, 'before' | 'after'>>>,
