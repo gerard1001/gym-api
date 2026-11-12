@@ -14,6 +14,9 @@ import { requestContext } from '../common/request-context';
  */
 export const TENANT_MODELS = new Set<string>([
   'AttendanceRecord',
+  'MessageMedia',
+  'MemberConsent',
+  'OutboundMessage',
   'Task',
   'Equipment',
   'EquipmentMaintenance',

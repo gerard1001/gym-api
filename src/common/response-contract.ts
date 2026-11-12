@@ -34,6 +34,7 @@ import type { ImportsController } from '../imports/imports.controller';
 import type { ExpensesController } from '../expenses/expenses.controller';
 import type { EquipmentController } from '../equipment/equipment.controller';
 import type { TasksController } from '../tasks/tasks.controller';
+import type { MessagingController } from '../messaging/messaging.controller';
 import type * as S from '../shared/responses';
 
 /** What JSON.stringify makes of a value: Dates become strings, undefined fields become optional. */
@@ -173,6 +174,7 @@ export type Contract = [
   Expect<Same<Returns<AttendanceController['qrStatus']>, S.MemberQrStatus>>,
   Expect<Same<Returns<AttendanceController['issueQr']>, S.MemberQrIssued>>,
   Expect<Same<Returns<AttendanceController['revokeQr']>, S.MemberQrRevoked>>,
+  Expect<Same<Returns<AttendanceController['sendQr']>, S.MemberQrSent>>,
   Expect<Same<Returns<ClassesController['listClasses']>, S.GymClassListItem[]>>,
   Expect<Same<Returns<ClassesController['createClass']>, S.GymClass>>,
   Expect<Same<Returns<ClassesController['getClass']>, S.GymClass>>,
@@ -224,6 +226,13 @@ export type Contract = [
   Expect<Same<Returns<TasksController['update']>, S.TaskItem>>,
   Expect<Same<Returns<TasksController['complete']>, S.TaskCompleted>>,
   Expect<Same<Returns<TasksController['cancel']>, S.TaskItem>>,
+  Expect<Same<Returns<MessagingController['status']>, S.MessagingStatus>>,
+  Expect<Same<Returns<MessagingController['test']>, S.OutboundMessage>>,
+  Expect<Same<Returns<MessagingController['list']>, S.MessageList>>,
+  Expect<Same<Returns<MessagingController['get']>, S.OutboundMessage>>,
+  Expect<Same<Returns<MessagingController['send']>, S.MessageSent>>,
+  Expect<Same<Returns<MessagingController['consents']>, S.MemberConsent[]>>,
+  Expect<Same<Returns<MessagingController['setConsent']>, S.MemberConsent[]>>,
 
   // before/after are free-form JSON (Prisma JsonValue), too recursive to compare; the rest must match.
   Expect<Same<Omit<Returns<AuditController['list']>['items'][number], 'before' | 'after'>, Omit<S.AuditEntry, 'before' | 'after'>>>,

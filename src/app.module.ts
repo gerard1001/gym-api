@@ -54,6 +54,8 @@ import { EquipmentController } from './equipment/equipment.controller';
 import { EquipmentService } from './equipment/equipment.service';
 import { TasksController } from './tasks/tasks.controller';
 import { TasksService } from './tasks/tasks.service';
+import { MediaController, MessagingController, TwilioWebhooksController } from './messaging/messaging.controller';
+import { MessagingService } from './messaging/messaging.service';
 import { ReportsService } from './reports/reports.service';
 import { AdminController } from './admin/admin.controller';
 import { HealthController } from './health.controller';
@@ -97,6 +99,9 @@ import { PublicController } from './public/public.controller';
     ExpensesController,
     EquipmentController,
     TasksController,
+    MessagingController,
+    TwilioWebhooksController,
+    MediaController,
     AdminController,
   ],
   providers: [
@@ -108,6 +113,7 @@ import { PublicController } from './public/public.controller';
     ExpensesService,
     EquipmentService,
     TasksService,
+    MessagingService,
     AuthService,
     SessionService,
     AuthTokensService,

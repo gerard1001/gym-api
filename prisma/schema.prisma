@@ -294,6 +294,27 @@ enum TaskRepeat {
   MONTHLY
 }
 
+enum MessageChannel {
+  WHATSAPP
+  SMS
+}
+
+/// UTILITY = about the member's own membership (reminders, receipts); MARKETING = offers (opt-in only).
+enum MessagePurpose {
+  UTILITY
+  MARKETING
+}
+
+enum MessageStatus {
+  QUEUED
+  SENT
+  DELIVERED
+  READ
+  FAILED
+  UNDELIVERED
+  SKIPPED
+}
+
 enum RefundStatus {
   REQUESTED
   REJECTED
@@ -383,6 +404,9 @@ model Tenant {
   equipment             Equipment[]
   maintenance           EquipmentMaintenance[]
   tasks                 Task[]
+  messages              OutboundMessage[]
+  consents              MemberConsent[]
+  mediaFiles            MessageMedia[]
 
   @@index([isListed, status])
   @@map("tenants")
@@ -521,6 +545,8 @@ model Member {
   qrCodes              MemberQrCode[]
   classBookings        ClassBooking[]
   tasks                Task[]
+  messages             OutboundMessage[]
+  consents             MemberConsent[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, memberNumber])
@@ -1733,4 +1759,96 @@ model Task {
   @@index([tenantId, status, dueDate])
   @@index([tenantId, assignedToId, status])
   @@map("tasks")
+}
+
+// ---------- Section 10: communication ----------
+
+/**
+ * A member's choice per channel. No row = defaults: utility messages allowed, marketing not.
+ * Replying STOP opts out of that channel entirely.
+ */
+model MemberConsent {
+  id          String         @id @default(uuid()) @db.Uuid
+  tenantId    String         @db.Uuid
+  memberId    String         @db.Uuid
+  channel     MessageChannel
+  utility     Boolean        @default(true)
+  marketing   Boolean        @default(false)
+  /// STAFF (set at the desk), MEMBER_REPLY (STOP / START), IMPORT…
+  source      String         @db.VarChar(40)
+  updatedById String?        @db.Uuid
+  createdAt   DateTime       @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime       @updatedAt @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+  member Member @relation(fields: [tenantId, memberId], references: [tenantId, id])
+
+  @@unique([memberId, channel])
+  @@index([tenantId, memberId])
+  @@map("member_consents")
+}
+
+/**
+ * Every message sent (or not sent, with why), and its delivery status from the provider.
+ */
+model OutboundMessage {
+  id             String         @id @default(uuid()) @db.Uuid
+  tenantId       String         @db.Uuid
+  memberId       String?        @db.Uuid
+  channel        MessageChannel
+  purpose        MessagePurpose @default(UTILITY)
+  /// E.164 phone.
+  to             String         @db.VarChar(32)
+  /// The text sent (for WhatsApp templates, as filled in, when known).
+  body           String?
+  /// Image sent with it (e.g. the member's QR code).
+  mediaUrl       String?
+  /// WhatsApp template (Twilio Content SID) and its variables.
+  contentSid     String?        @db.VarChar(64)
+  variables      Json?
+  /// Template / reminder that produced it, e.g. "manual", "reminder.expiring".
+  kind           String         @default("manual") @db.VarChar(80)
+  status         MessageStatus  @default(QUEUED)
+  /// twilio | log (no provider configured: written to the server log only).
+  provider       String         @db.VarChar(20)
+  providerId     String?        @unique @db.VarChar(64)
+  errorCode      String?        @db.VarChar(40)
+  errorMessage   String?
+  /// Same key in the same gym = same message (no double send).
+  idempotencyKey String?        @db.VarChar(200)
+  sentById       String?        @db.Uuid
+  sentAt         DateTime?      @db.Timestamptz(3)
+  deliveredAt    DateTime?      @db.Timestamptz(3)
+  readAt         DateTime?      @db.Timestamptz(3)
+  createdAt      DateTime       @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime       @updatedAt @db.Timestamptz(3)
+
+  tenant Tenant  @relation(fields: [tenantId], references: [id])
+  member Member? @relation(fields: [memberId], references: [id])
+
+  @@unique([tenantId, idempotencyKey])
+  @@index([tenantId, createdAt])
+  @@index([tenantId, memberId, createdAt])
+  @@map("outbound_messages")
+}
+
+/**
+ * An image a message points to (WhatsApp fetches it from MediaUrl), e.g. a member's QR code.
+ * Served publicly by an unguessable token, and only until it expires (one hour).
+ */
+model MessageMedia {
+  id          String   @id @default(uuid()) @db.Uuid
+  tenantId    String   @db.Uuid
+  /// Random, 43 characters (base64url of 32 bytes).
+  token       String   @unique @db.VarChar(64)
+  contentType String   @db.VarChar(60)
+  data        Bytes
+  expiresAt   DateTime @db.Timestamptz(3)
+  fetchCount  Int      @default(0)
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@index([expiresAt])
+  @@map("message_media")
 }

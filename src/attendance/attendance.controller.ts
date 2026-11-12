@@ -64,6 +64,13 @@ export class AttendanceController {
     return this.qr.issue(id);
   }
 
+  /** New code sent as an image on WhatsApp (replaces the old one). */
+  @Post('members/:id/qr-code/send')
+  @RequirePermissions('members.edit', 'messages.send')
+  sendQr(@Param('id', ParseUUIDPipe) id: string) {
+    return this.qr.sendByWhatsApp(id);
+  }
+
   @Delete('members/:id/qr-code')
   @HttpCode(200)
   @RequirePermissions('members.edit')

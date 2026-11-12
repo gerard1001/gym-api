@@ -234,3 +234,11 @@ export const TASK_PRIORITIES = ['LOW', 'NORMAL', 'HIGH', 'URGENT'] as const;
 export type TaskPriority = (typeof TASK_PRIORITIES)[number];
 export const TASK_REPEATS = ['NONE', 'DAILY', 'WEEKLY', 'MONTHLY'] as const;
 export type TaskRepeat = (typeof TASK_REPEATS)[number];
+
+export const MESSAGE_CHANNELS = ['WHATSAPP', 'SMS'] as const;
+export type MessageChannel = (typeof MESSAGE_CHANNELS)[number];
+/** UTILITY = about their own membership (allowed unless they opted out); MARKETING = offers (opt-in only). */
+export const MESSAGE_PURPOSES = ['UTILITY', 'MARKETING'] as const;
+export type MessagePurpose = (typeof MESSAGE_PURPOSES)[number];
+export const MESSAGE_STATUSES = ['QUEUED', 'SENT', 'DELIVERED', 'READ', 'FAILED', 'UNDELIVERED', 'SKIPPED'] as const;
+export type MessageStatus = (typeof MESSAGE_STATUSES)[number];

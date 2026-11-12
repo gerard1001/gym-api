@@ -2,6 +2,9 @@ import { z } from 'zod';
 import { ASSIGNABLE_ROLES, PERMISSIONS } from './permissions';
 import {
   CLASS_STATUSES,
+  MESSAGE_CHANNELS,
+  MESSAGE_PURPOSES,
+  MESSAGE_STATUSES,
   TASK_PRIORITIES,
   TASK_REPEATS,
   TASK_STATUSES,
@@ -968,6 +971,51 @@ export const taskListQuerySchema = z.object({
   equipmentId: z.string().uuid().optional(),
   branchId: z.string().uuid().optional(),
   q: z.string().trim().max(100).optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(200).default(50),
+});
+
+// ---------- Messaging ----------
+const messageContent = {
+  channel: z.enum(MESSAGE_CHANNELS),
+  /** Free text. WhatsApp only delivers free text within 24 h of the member writing to you — otherwise use a template. */
+  body: z.string().trim().min(1).max(1600).optional(),
+  /** WhatsApp template (Twilio Content SID, "HX…") with its variables {"1": "12/1", "2": "3pm"}. */
+  contentSid: z.string().trim().regex(/^HX[0-9a-fA-F]{32}$/, 'Use a Twilio Content SID (HX…)').optional(),
+  variables: z.record(z.string().regex(/^\d{1,2}$/), z.string().max(500)).optional(),
+};
+function refineMessage(v: { channel: string; body?: string; contentSid?: string }, ctx: z.RefinementCtx) {
+  if (!v.body && !v.contentSid) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['body'], message: 'Write a message or choose a template' });
+  if (v.body && v.contentSid) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['contentSid'], message: 'Send either text or a template' });
+  if (v.contentSid && v.channel !== 'WHATSAPP') ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['contentSid'], message: 'Templates are for WhatsApp' });
+}
+
+/** POST /members/:id/messages */
+export const sendMemberMessageSchema = z
+  .object({
+    ...messageContent,
+    /** MARKETING needs messages.marketing and the member's marketing opt-in. */
+    purpose: z.enum(MESSAGE_PURPOSES).default('UTILITY'),
+  })
+  .superRefine(refineMessage);
+
+/** POST /messaging/test (settings.manage): send to any number to check the setup. */
+export const testMessageSchema = z.object({ ...messageContent, to: phoneSchema }).superRefine(refineMessage);
+
+/** PUT /members/:id/consents */
+export const memberConsentSchema = z.object({
+  channel: z.enum(MESSAGE_CHANNELS),
+  utility: z.boolean().optional(),
+  marketing: z.boolean().optional(),
+});
+
+export const messageListQuerySchema = z.object({
+  from: calendarDate.optional(),
+  to: calendarDate.optional(),
+  memberId: z.string().uuid().optional(),
+  channel: z.enum(MESSAGE_CHANNELS).optional(),
+  status: z.enum(MESSAGE_STATUSES).optional(),
+  kind: z.string().trim().max(80).optional(),
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(200).default(50),
 });

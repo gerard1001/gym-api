@@ -19,6 +19,8 @@ export async function createApp(): Promise<INestApplication> {
     requestContext.run({ ip: req.ip, method: req.method, permissions: new Set() }, next),
   );
   app.useBodyParser('json', { limit: '1mb' });
+  // Provider callbacks (Twilio) post forms.
+  app.useBodyParser('urlencoded', { extended: false, limit: '100kb' });
   app.setGlobalPrefix('api');
   app.enableShutdownHooks();
   return app;

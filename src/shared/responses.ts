@@ -8,6 +8,9 @@
  */
 import type { CalendarDate } from './dates';
 import type {
+  MessageChannel,
+  MessagePurpose,
+  MessageStatus,
   TaskPriority,
   TaskRepeat,
   TaskStatus,
@@ -1984,4 +1987,84 @@ export interface TaskList extends Paginated<TaskItem> {
 export interface TaskCompleted {
   task: TaskItem;
   next: TaskItem | null;
+}
+
+// ---------- Messaging ----------
+
+/** GET /messaging/status */
+export interface MessagingStatus {
+  /** "twilio", or "log" = not set up, messages only written to the server log. */
+  provider: string;
+  channels: { WHATSAPP: { enabled: boolean; sandbox: boolean }; SMS: { enabled: boolean } };
+  /** Delivery status and STOP replies come back from the provider. */
+  callbacks: boolean;
+  /** Images can be sent on WhatsApp (show "Send QR code on WhatsApp"). Needs PUBLIC_API_URL with Twilio. */
+  images: boolean;
+  dailyLimit: number;
+  sentToday: number;
+}
+
+/** GET / PUT /members/:id/consents — always both channels. */
+export interface MemberConsent {
+  channel: MessageChannel;
+  /** Messages about their own membership (default true; STOP turns it off). */
+  utility: boolean;
+  /** Offers and promotions (default false; opt-in only). */
+  marketing: boolean;
+  /** STAFF, MEMBER_REPLY…; null = never changed. */
+  source: string | null;
+  updatedAt: IsoDateTime | null;
+}
+
+export interface OutboundMessage {
+  id: string;
+  member: MemberRef | null;
+  channel: MessageChannel;
+  purpose: MessagePurpose;
+  to: string;
+  body: string | null;
+  contentSid: string | null;
+  variables: Record<string, string> | null;
+  /** Image sent with it (public for one hour). */
+  mediaUrl: string | null;
+  /** manual, test, qr-code, reminder.… */
+  kind: string;
+  /** SKIPPED = not sent (errorCode says why: NO_CONSENT, CHANNEL_OFF, DAILY_LIMIT…). */
+  status: MessageStatus;
+  provider: string;
+  errorCode: string | null;
+  errorMessage: string | null;
+  sentBy: string | null;
+  sentAt: IsoDateTime | null;
+  deliveredAt: IsoDateTime | null;
+  readAt: IsoDateTime | null;
+  createdAt: IsoDateTime;
+}
+
+/**
+ * POST /members/:id/messages. Errors: 409 NO_CONSENT, CHANNEL_OFF, MEMBER_ARCHIVED; 429
+ * DAILY_LIMIT; 403 for MARKETING without messages.marketing. A provider error is not an HTTP
+ * error: the message comes back FAILED with errorCode / errorMessage.
+ */
+export interface MessageSent extends OutboundMessage {
+  /** Same Idempotency-Key as before: nothing new was sent. */
+  replayed: boolean;
+}
+
+/** GET /messages?from&to&memberId&channel&status&kind (default last 30 days). */
+export interface MessageList extends Paginated<OutboundMessage> {
+  from: CalendarDate;
+  to: CalendarDate;
+  byStatus: Partial<Record<MessageStatus, number>>;
+}
+
+/**
+ * POST /members/:id/qr-code/send. Makes a NEW code (older cards stop working) and sends it as an
+ * image. `qr` is the new code too, so staff can print it if WhatsApp fails (message.status FAILED,
+ * e.g. "not on WhatsApp"). Errors before anything changes: 409 NO_CONSENT, CHANNEL_OFF,
+ * MEMBER_ARCHIVED, MEDIA_NEEDS_PUBLIC_URL; 429 DAILY_LIMIT.
+ */
+export interface MemberQrSent {
+  message: OutboundMessage;
+  qr: MemberQrIssued;
 }

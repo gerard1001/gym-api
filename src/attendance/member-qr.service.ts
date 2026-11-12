@@ -4,6 +4,8 @@ import { AuditService } from '../audit/audit.service';
 import { AppError, notFound } from '../common/errors';
 import { ctx, currentTenant } from '../common/request-context';
 import { newToken, sha256 } from '../common/crypto';
+import QRCode from 'qrcode';
+import { MessagingService } from '../messaging/messaging.service';
 
 /**
  * A member's QR code for check-in (printed card or shown on a phone). The code itself is shown
@@ -15,6 +17,7 @@ export class MemberQrService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    private readonly messaging: MessagingService,
   ) {}
 
   private async member(memberId: string) {
@@ -57,6 +60,29 @@ export class MemberQrService {
       member: { id: m.id, fullName: m.fullName, memberNumber: m.memberNumber },
       issuedAt: code.issuedAt,
     };
+  }
+
+  /**
+   * Sends the member a NEW check-in code as an image on WhatsApp (the old one stops working).
+   * Everything that could stop the message is checked first, so a card is never replaced for
+   * nothing. If WhatsApp itself rejects it (not on WhatsApp…), the new code is returned to print.
+   */
+  async sendByWhatsApp(memberId: string) {
+    await this.messaging.assertCanMessage(memberId, 'WHATSAPP', 'UTILITY');
+    if (!this.messaging.canSendMedia) {
+      throw new AppError('MEDIA_NEEDS_PUBLIC_URL', 'Sending images needs PUBLIC_API_URL so WhatsApp can fetch them', HttpStatus.CONFLICT);
+    }
+    const issued = await this.issue(memberId);
+    const png = await QRCode.toBuffer(issued.qr, { type: 'png', width: 600, margin: 2, errorCorrectionLevel: 'M' });
+    const mediaUrl = await this.messaging.storeMedia(png, 'image/png');
+    const gym = currentTenant().name;
+    const first = issued.member.fullName.split(/\s+/)[0];
+    const message = await this.messaging.sendChecked(
+      memberId,
+      { channel: 'WHATSAPP', mediaUrl, body: `Hi ${first}, here is your check-in code for ${gym} (${issued.member.memberNumber}). Show it at the door. It replaces any older card.` },
+      'qr-code',
+    );
+    return { message, qr: issued };
   }
 
   async revoke(memberId: string) {
