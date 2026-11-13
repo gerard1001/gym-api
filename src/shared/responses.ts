@@ -339,6 +339,11 @@ export interface MemberListItem {
   membership: MembershipInfo;
   /** What the member owes on their own memberships (positive = owes). */
   balance: number;
+  /**
+   * "I paid" claims from the member page waiting for staff to confirm. null = none waiting, or the
+   * caller lacks payments.view. Not money received yet: the membership is created on Confirm.
+   */
+  paymentWaiting: { count: number; amount: number } | null;
 }
 
 export interface Freeze {
@@ -458,6 +463,8 @@ export interface MemberDetail {
   membership: MembershipInfo;
   balance: number;
   credit: number;
+  /** As on MemberListItem; show a banner with Confirm / Reject (GET /payment-claims?memberId=<id>). */
+  paymentWaiting: { count: number; amount: number } | null;
   money: { due: number; received: number; paid: number; owed: number; credit: number; pendingRefunds: number; balance: number };
   subscriptions: SubscriptionSummary[];
   payments: MemberPayment[];

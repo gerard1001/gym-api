@@ -17,6 +17,7 @@ export const TENANT_MODELS = new Set<string>([
   'PaymentClaim',
   'MemberAccessLink',
   'ReminderRule',
+  'MessageTemplate',
   'MessageMedia',
   'MemberConsent',
   'OutboundMessage',
