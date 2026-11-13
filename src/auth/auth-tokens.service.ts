@@ -4,6 +4,8 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AppError } from '../common/errors';
 import { config } from '../common/config';
 import { newToken, sha256 } from '../common/crypto';
+import { MailService } from '../mail/mail.service';
+import { passwordReset, verifyEmail } from '../mail/emails';
 
 const TTL_MINUTES: Record<AuthTokenPurpose, number> = {
   PASSWORD_RESET: 60,
@@ -19,17 +21,19 @@ const LINK_PATH: Record<AuthTokenPurpose, string> = {
 
 /**
  * Single-use tokens (password reset, email verification). Only the SHA-256 hash is stored.
- *
- * There is no mail provider yet: outside production the token and link are written to the
- * server log so they can be used from Postman. In production nothing secret is logged.
+ * The link is emailed (Mailjet); outside production it is also written to the server log so it
+ * can be used from Postman. In production nothing secret is logged.
  */
 @Injectable()
 export class AuthTokensService {
   private readonly logger = new Logger('AuthTokens');
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly mail: MailService,
+  ) {}
 
-  async issue(purpose: AuthTokenPurpose, user: Pick<User, 'id' | 'email'>) {
+  async issue(purpose: AuthTokenPurpose, user: Pick<User, 'id' | 'email' | 'fullName'>, opts: { isNewGym?: boolean } = {}) {
     const token = newToken();
     const now = new Date();
     await this.prisma.system.$transaction([
@@ -48,7 +52,7 @@ export class AuthTokensService {
         },
       }),
     ]);
-    this.deliver(purpose, user.email, token);
+    await this.deliver(purpose, user, token, opts);
   }
 
   /** Atomically marks the token used and returns its user id; throws if invalid, used or expired. */
@@ -65,12 +69,11 @@ export class AuthTokensService {
     return row.userId;
   }
 
-  private deliver(purpose: AuthTokenPurpose, email: string, token: string) {
-    if (process.env.NODE_ENV === 'production') {
-      this.logger.warn(`${purpose} requested for a user, but no mail provider is configured — nothing was sent`);
-      return;
-    }
+  private async deliver(purpose: AuthTokenPurpose, user: Pick<User, 'email' | 'fullName'>, token: string, opts: { isNewGym?: boolean }) {
     const link = `${config.webOrigin}${LINK_PATH[purpose]}?token=${token}`;
-    this.logger.log(`[dev only] ${purpose} for ${email}\n  token: ${token}\n  link:  ${link}`);
+    if (process.env.NODE_ENV !== 'production') this.logger.log(`[dev only] ${purpose} for ${user.email}\n  token: ${token}\n  link:  ${link}`);
+    const email = purpose === 'PASSWORD_RESET' ? passwordReset(user.fullName, link) : purpose === 'EMAIL_VERIFY' ? verifyEmail(user.fullName, link, !!opts.isNewGym) : null;
+    if (!email) return;
+    await this.mail.send({ to: { email: user.email, name: user.fullName }, category: purpose === 'PASSWORD_RESET' ? 'password-reset' : 'verify-email', ...email });
   }
 }

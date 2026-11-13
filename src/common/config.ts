@@ -30,6 +30,16 @@ export const config = {
   publicApiUrl: (process.env.PUBLIC_API_URL ?? '').replace(/\/$/, ''),
   /** Messages a gym may send per day (cost guard). */
   messagesPerGymPerDay: Number(process.env.MESSAGES_PER_GYM_PER_DAY ?? 500),
+  /**
+   * Email through Mailjet. Without key + secret + MAIL_FROM ("GymPin <no-reply@gympin.app>") emails
+   * are only logged. MAILJET_SANDBOX=true validates with Mailjet but delivers nothing.
+   */
+  mail: {
+    apiKey: process.env.MAILJET_API_KEY ?? '',
+    apiSecret: process.env.MAILJET_API_SECRET ?? '',
+    from: process.env.MAIL_FROM ?? '',
+    sandbox: process.env.MAILJET_SANDBOX === 'true',
+  },
   /** Background reminder runs (every 15 minutes). false = only "run now" from the API. */
   remindersEnabled: process.env.REMINDERS_ENABLED !== 'false',
 };

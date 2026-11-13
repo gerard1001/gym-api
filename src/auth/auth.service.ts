@@ -13,6 +13,8 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AppError } from '../common/errors';
 import { ctx } from '../common/request-context';
 import { AuditService, diff } from '../audit/audit.service';
+import { MailService } from '../mail/mail.service';
+import { passwordChanged } from '../mail/emails';
 import { AuthTokensService } from './auth-tokens.service';
 import { SessionService } from './session.service';
 
@@ -40,6 +42,7 @@ export class AuthService {
     private readonly audit: AuditService,
     private readonly tokens: AuthTokensService,
     private readonly sessions: SessionService,
+    private readonly mail: MailService,
   ) {}
 
   /** Create a gym and its owner. An existing user (correct password) can register another gym. */
@@ -54,7 +57,7 @@ export class AuthService {
     }
     const passwordHash = existing ? null : await hashPassword(input.password);
 
-    return this.prisma.system.$transaction(async (tx) => {
+    const result = await this.prisma.system.$transaction(async (tx) => {
       const tenant = await tx.tenant.create({
         data: {
           name: input.gymName,
@@ -85,6 +88,9 @@ export class AuthService {
       );
       return { user, tenant };
     });
+    // Welcome + confirm the address (not awaited: sign-up stays fast; sending never throws).
+    if (!result.user.emailVerifiedAt) void this.tokens.issue('EMAIL_VERIFY', result.user, { isNewGym: true }).catch(() => undefined);
+    return result;
   }
 
   async validateLogin(input: z.infer<typeof loginSchema>) {
@@ -219,6 +225,7 @@ export class AuthService {
       await tx.user.update({ where: { id: user.id }, data: { passwordHash } });
       await this.audit.log({ tenantId: null, action: 'user.password_changed', entityType: 'User', entityId: user.id, summary: 'Changed password' }, tx);
     });
+    void this.mail.send({ to: { email: user.email, name: user.fullName }, category: 'password-changed', ...passwordChanged(user.fullName, 'changed') });
     // Sign out other devices; keep this session.
     await this.sessions.revokeAllForUser(user.id, c.sessionId);
   }
@@ -246,6 +253,7 @@ export class AuthService {
       return u;
     });
     await this.sessions.revokeAllForUser(user.id);
+    void this.mail.send({ to: { email: user.email, name: user.fullName }, category: 'password-changed', ...passwordChanged(user.fullName, 'reset') });
   }
 
   async requestEmailVerification() {

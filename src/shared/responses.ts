@@ -851,14 +851,17 @@ export interface StaffListResponse {
   invitations: PendingInvitation[];
 }
 
-/** POST /staff/invitations. `inviteUrl` is shown once (email is not sent yet). */
+/** POST /staff/invitations: emails the invitation (emailSent); `inviteUrl` is shown once as a fallback. */
 export interface InvitationCreated {
   id: string;
   email: string;
   role: StaffRole;
   branchId: string | null;
   expiresAt: IsoDateTime;
+  /** Shown once; share it another way if the email does not arrive. */
   inviteUrl: string;
+  /** The invitation was emailed. false = not sent (show "Copy the link and send it yourself"). */
+  emailSent: boolean;
 }
 
 /** PATCH /staff/:id */

@@ -4,6 +4,7 @@ import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { PrismaModule } from './prisma/prisma.module';
 import { AuditModule } from './audit/audit.module';
 import { EventsModule } from './events/events.module';
+import { MailModule } from './mail/mail.service';
 import { FilesModule } from './files/files.module';
 import { AuthGuard } from './common/auth.guard';
 import { CsrfGuard } from './common/csrf.guard';
@@ -79,6 +80,7 @@ import { PublicController } from './public/public.controller';
     PrismaModule,
     AuditModule,
     EventsModule,
+    MailModule,
     FilesModule,
   ],
   controllers: [

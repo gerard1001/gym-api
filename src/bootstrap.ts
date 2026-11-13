@@ -12,7 +12,9 @@ export async function createApp(): Promise<INestApplication> {
     logger: process.env.NODE_ENV === 'test' ? ['error'] : ['log', 'warn', 'error'],
   });
   app.set('trust proxy', config.trustProxy);
-  app.use(helmet());
+  // HSTS ("https only for this host") only when served over https: in development it would pin
+  // localhost to https in the browser, for every port.
+  app.use(helmet({ strictTransportSecurity: config.cookieSecure ? undefined : false }));
   app.use(cookieParser());
   // Every request runs inside its own context store (tenant, user, permissions).
   app.use((req: { ip?: string; method?: string }, _res: unknown, next: () => void) =>

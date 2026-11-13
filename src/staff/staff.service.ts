@@ -17,6 +17,8 @@ import { newToken, sha256 } from '../common/crypto';
 import { hashPassword, verifyPassword } from '../auth/auth.service';
 import { SessionService } from '../auth/session.service';
 import { BranchesService } from '../branches/branches.service';
+import { MailService } from '../mail/mail.service';
+import { staffInvitation } from '../mail/emails';
 import { fromDbDate, toDbDate } from '../common/db-dates';
 
 const INVITE_TTL_DAYS = 7;
@@ -28,6 +30,7 @@ export class StaffService {
     private readonly audit: AuditService,
     private readonly sessions: SessionService,
     private readonly branches: BranchesService,
+    private readonly mail: MailService,
   ) {}
 
   async list() {
@@ -121,14 +124,23 @@ export class StaffService {
       );
       return inv;
     });
+    const inviteUrl = `${config.webOrigin}/invite/${token}`;
+    const branch = input.branchId ? await this.prisma.db.branch.findUnique({ where: { id: input.branchId }, select: { name: true } }) : null;
+    const mail = await this.mail.send({
+      to: { email: invitation.email },
+      category: 'staff-invitation',
+      ...staffInvitation({ gymName: tenant.name, inviterName: ctx().userName ?? null, role: invitation.role, branchName: branch?.name ?? null, url: inviteUrl, expiresAt: invitation.expiresAt, hasAccount: !!user }),
+    });
     return {
       id: invitation.id,
       email: invitation.email,
       role: invitation.role,
       branchId: invitation.branchId,
       expiresAt: invitation.expiresAt,
-      // No email provider in Phase 1: the owner shares this link (WhatsApp, SMS...).
-      inviteUrl: `${config.webOrigin}/invite/${token}`,
+      /** Also shown to the inviter, to share another way (WhatsApp, SMS) if the email does not arrive. */
+      inviteUrl,
+      /** The invitation email went out (false: no mail provider, or the provider refused it). */
+      emailSent: mail.sent,
     };
   }
 

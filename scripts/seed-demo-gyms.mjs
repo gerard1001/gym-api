@@ -5,8 +5,9 @@
  *
  *   API=http://localhost:4055/api node scripts/seed-demo-gyms.mjs
  *
- * Run it against a server started with REMINDERS_ENABLED=false and no Twilio credentials, so no
- * real messages go out. Every staff password is ruta1001. Gyms whose owner email already exists
+ * Run it against a server started with REMINDERS_ENABLED=false, no Twilio credentials and no
+ * Mailjet key (MAILJET_API_KEY=), so no real messages or emails go out (the .test addresses would
+ * bounce and hurt the sender's reputation). Every staff password is ruta1001. Gyms whose owner email already exists
  * are skipped, so it is safe to re-run. Check-in history (past days) is written straight to the
  * database at the end, because the API only checks people in "now".
  */
