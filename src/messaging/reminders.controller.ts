@@ -4,8 +4,10 @@ import { reminderRuleSchema, reminderStarterSchema, runRemindersSchema, updateRe
 import { RequirePermissions } from '../common/decorators';
 import { ZodPipe } from '../common/zod.pipe';
 import { RemindersService } from './reminders.service';
+import { RequireFeature } from '../saas/saas.guard';
 
 /** Automatic reminders: see them with members.view; change and run them with settings.manage. */
+@RequireFeature('reminders')
 @Controller()
 export class RemindersController {
   constructor(private readonly reminders: RemindersService) {}

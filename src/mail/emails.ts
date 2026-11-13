@@ -126,3 +126,90 @@ export function staffJoined(p: { recipientName: string | null; gymName: string; 
     }),
   };
 }
+
+// ---------- GymPin billing (to gym owners) ----------
+const rwf = (n: number) => `RWF ${n.toLocaleString('en-US')}`;
+
+export function saasTrialEnding(p: { name: string | null; gymName: string; planName: string; daysLeft: number; endsOn: string; billingUrl: string }) {
+  return {
+    subject: p.daysLeft <= 1 ? `Your GymPin trial for ${p.gymName} ends today` : `Your GymPin trial for ${p.gymName} ends in ${p.daysLeft} days`,
+    ...render({
+      preheader: `Trial ends on ${p.endsOn}.`,
+      heading: `Hi ${first(p.name)}, your trial ends on ${p.endsOn}`,
+      lines: [`${p.gymName} is trying GymPin ${p.planName}. To keep working without a break, choose a plan and pay the first invoice before the trial ends.`, 'Your members, payments and history stay exactly as they are.'],
+      button: { label: 'Choose a plan', url: p.billingUrl },
+    }),
+  };
+}
+
+export function saasInvoiceIssued(p: { name: string | null; gymName: string; number: string; description: string; total: number; dueOn: string; payToLines: string[]; billingUrl: string }) {
+  return {
+    subject: `GymPin invoice ${p.number}: ${rwf(p.total)} due ${p.dueOn}`,
+    ...render({
+      preheader: `${rwf(p.total)} due on ${p.dueOn}.`,
+      heading: `Invoice ${p.number} for ${p.gymName}`,
+      lines: [`${p.description}: ${rwf(p.total)}, due on ${p.dueOn}.`, ...(p.payToLines.length ? ['How to pay:', ...p.payToLines] : []), 'After paying, tap "We paid" on the invoice and enter the transaction ID so we can confirm it.'],
+      button: { label: 'View the invoice', url: p.billingUrl },
+    }),
+  };
+}
+
+export function saasPastDue(p: { name: string | null; gymName: string; number: string; total: number; readOnlyOn: string; billingUrl: string }) {
+  return {
+    subject: `Payment overdue for ${p.gymName} — GymPin invoice ${p.number}`,
+    ...render({
+      preheader: `Pay before ${p.readOnlyOn} to avoid interruption.`,
+      heading: `Invoice ${p.number} is overdue`,
+      lines: [`${rwf(p.total)} for ${p.gymName} is still unpaid. Everything keeps working until ${p.readOnlyOn}; after that GymPin becomes read-only until it is paid.`, 'Already paid? Tap "We paid" on the invoice so we can confirm it.'],
+      button: { label: 'Pay now', url: p.billingUrl },
+    }),
+  };
+}
+
+export function saasSuspended(p: { name: string | null; gymName: string; total: number; billingUrl: string }) {
+  return {
+    subject: `${p.gymName} is read-only on GymPin until the invoice is paid`,
+    ...render({
+      preheader: 'Your data is safe. Pay to continue.',
+      heading: `${p.gymName} is now read-only`,
+      lines: [`The GymPin invoice of ${rwf(p.total)} was not paid in time. Your staff can still sign in and see everything, but nothing can be changed until it is paid.`, 'No data is deleted. As soon as the payment is confirmed, everything works again.'],
+      button: { label: 'Pay now', url: p.billingUrl },
+    }),
+  };
+}
+
+export function saasPaymentConfirmed(p: { name: string | null; gymName: string; amount: number; number: string; paidInFull: boolean; billingUrl: string }) {
+  return {
+    subject: `Payment received — thank you (${rwf(p.amount)})`,
+    ...render({
+      preheader: `${rwf(p.amount)} for invoice ${p.number}.`,
+      heading: 'Payment received',
+      lines: [`We received ${rwf(p.amount)} from ${p.gymName} for invoice ${p.number}.`, p.paidInFull ? 'The invoice is paid. Thank you!' : 'Part of the invoice is still open — see the details on the billing page.'],
+      button: { label: 'Billing', url: p.billingUrl },
+    }),
+  };
+}
+
+export function saasPaymentRejected(p: { name: string | null; gymName: string; amount: number; reason: string; billingUrl: string }) {
+  return {
+    subject: 'We could not confirm your GymPin payment',
+    ...render({
+      preheader: p.reason,
+      heading: 'Payment not confirmed',
+      lines: [`We could not confirm the payment of ${rwf(p.amount)} reported by ${p.gymName}: ${p.reason}`, 'Please check the transaction ID and report it again, or contact us.'],
+      button: { label: 'Billing', url: p.billingUrl },
+    }),
+  };
+}
+
+export function saasPaymentReported(p: { gymName: string; amount: number; method: string; reference: string | null; payerPhone: string | null; number: string; adminUrl: string }) {
+  return {
+    subject: `[GymPin admin] ${p.gymName} reports a payment of ${rwf(p.amount)}`,
+    ...render({
+      preheader: `Invoice ${p.number}.`,
+      heading: 'Payment to confirm',
+      lines: [`${p.gymName} says they paid ${rwf(p.amount)} by ${p.method} for invoice ${p.number}.`, p.reference ? `Transaction ID: ${p.reference}` : `Sent from: ${p.payerPhone ?? 'unknown'}`],
+      button: { label: 'Open billing admin', url: p.adminUrl },
+    }),
+  };
+}

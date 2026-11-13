@@ -5,6 +5,8 @@ import { PrismaModule } from './prisma/prisma.module';
 import { AuditModule } from './audit/audit.module';
 import { EventsModule } from './events/events.module';
 import { MailModule } from './mail/mail.service';
+import { SaasModule } from './saas/saas.module';
+import { SaasGuard } from './saas/saas.guard';
 import { FilesModule } from './files/files.module';
 import { AuthGuard } from './common/auth.guard';
 import { CsrfGuard } from './common/csrf.guard';
@@ -81,6 +83,7 @@ import { PublicController } from './public/public.controller';
     AuditModule,
     EventsModule,
     MailModule,
+    SaasModule,
     FilesModule,
   ],
   controllers: [
@@ -159,6 +162,7 @@ import { PublicController } from './public/public.controller';
     { provide: APP_GUARD, useClass: ThrottlerGuard },
     { provide: APP_GUARD, useClass: CsrfGuard },
     { provide: APP_GUARD, useClass: AuthGuard },
+    { provide: APP_GUARD, useClass: SaasGuard },
     { provide: APP_FILTER, useClass: AllExceptionsFilter },
   ],
 })

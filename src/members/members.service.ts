@@ -20,6 +20,7 @@ import { StorageService } from '../files/storage.service';
 import { PaymentsService } from '../payments/payments.service';
 import { paymentMoney, WITH_MONEY } from '../payments/ledger.service';
 import { ACTIVE_FREEZES, memberBalances, membersOwing, membershipStatusWhere, presentSubscription, SUBS_FOR_SUMMARY, summarize } from './membership.util';
+import { SaasService } from '../saas/saas.service';
 
 type CreateInput = z.infer<typeof createMemberSchema>;
 type UpdateInput = z.infer<typeof updateMemberSchema>;
@@ -34,6 +35,7 @@ export class MembersService {
     private readonly storage: StorageService,
     private readonly branches: BranchesService,
     private readonly payments: PaymentsService,
+    private readonly saas: SaasService,
   ) {}
 
   // ---------- Queries ----------
@@ -259,6 +261,7 @@ export class MembersService {
   // ---------- Mutations ----------
 
   async create(input: CreateInput) {
+    await this.saas.assertCanAdd('members');
     const { confirmDuplicate, ...data } = input;
     const duplicates = await this.findDuplicates(data.phone);
     if (duplicates.length && !confirmDuplicate) {
@@ -342,6 +345,7 @@ export class MembersService {
     const member = await this.prisma.db.member.findUnique({ where: { id } });
     if (!member) throw notFound('Member');
     if (!member.archivedAt) throw new AppError('NOT_ARCHIVED', 'This member is not archived');
+    await this.saas.assertCanAdd('members');
     if (member.mergedIntoId) throw new AppError('MERGED', 'This record was merged into another member and cannot be restored');
     await this.prisma.db.$transaction(async (tx) => {
       await tx.member.update({ where: { id }, data: { archivedAt: null, archivedReason: null } });

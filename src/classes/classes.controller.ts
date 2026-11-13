@@ -12,11 +12,13 @@ import {
 import { RequirePermissions } from '../common/decorators';
 import { ZodPipe } from '../common/zod.pipe';
 import { ClassesService } from './classes.service';
+import { RequireFeature } from '../saas/saas.guard';
 
 /**
  * Classes and the timetable. Reading needs members.view; planning classes and sessions needs
  * classes.manage; booking members and marking who came needs classes.book.
  */
+@RequireFeature('classes')
 @Controller()
 export class ClassesController {
   constructor(private readonly classes: ClassesService) {}

@@ -433,6 +433,10 @@ model Tenant {
   messageTemplates      MessageTemplate[]
   reminderRules         ReminderRule[]
   memberAccessLinks     MemberAccessLink[]
+  saasSubscription      TenantSaasSubscription?
+  saasInvoices          SaasInvoice[]
+  saasPayments          SaasPayment[]
+  saasNotices           SaasNotice[]
   paymentClaims         PaymentClaim[]
 
   @@index([isListed, status])
@@ -2012,4 +2016,153 @@ model PaymentClaim {
   @@index([tenantId, status, createdAt])
   @@index([tenantId, memberId])
   @@map("payment_claims")
+}
+
+// ---------- GymPin plans & billing (the platform charging gyms) ----------
+// Platform-owned: read across gyms by platform admins, so NOT in TENANT_MODELS; gym-facing
+// code always filters by the current gym explicitly.
+
+/// A GymPin plan (Starter, Growth, Pro). Prices in RWF, before VAT. null limit = unlimited.
+model SaasPlan {
+  id               String   @id @default(uuid()) @db.Uuid
+  code             String   @unique @db.VarChar(40)
+  name             String   @db.VarChar(80)
+  description      String?
+  monthlyPrice     Int
+  /// Paid once a year (usually 10 months' price).
+  annualPrice      Int
+  maxMembers       Int?
+  maxBranches      Int?
+  maxStaff         Int?
+  messagesPerMonth Int?
+  /// Feature keys (SAAS_FEATURES) this plan includes.
+  features         String[]
+  isPublic         Boolean  @default(true)
+  status           String   @default("ACTIVE") @db.VarChar(20)
+  sortOrder        Int      @default(0)
+  createdAt        DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime @updatedAt @db.Timestamptz(3)
+
+  subscriptions TenantSaasSubscription[] @relation("currentPlan")
+  scheduled     TenantSaasSubscription[] @relation("scheduledPlan")
+  invoices      SaasInvoice[]
+
+  @@map("saas_plans")
+}
+
+/// A gym's GymPin subscription (one per gym).
+model TenantSaasSubscription {
+  id                 String    @id @default(uuid()) @db.Uuid
+  tenantId           String    @unique @db.Uuid
+  planId             String    @db.Uuid
+  /// MONTH | YEAR
+  interval           String    @default("MONTH") @db.VarChar(10)
+  /// TRIALING | ACTIVE | PAST_DUE | SUSPENDED | CANCELLED
+  status             String    @db.VarChar(20)
+  trialEndsAt        DateTime? @db.Date
+  currentPeriodStart DateTime? @db.Date
+  currentPeriodEnd   DateTime? @db.Date
+  /// Stop at the end of the current period (no new invoice).
+  cancelAtPeriodEnd  Boolean   @default(false)
+  /// Downgrade waiting for the end of the period.
+  scheduledPlanId    String?   @db.Uuid
+  scheduledInterval  String?   @db.VarChar(10)
+  /// Money GymPin owes the gym (overpayment, goodwill); used on the next invoices.
+  creditBalance      Int       @default(0)
+  suspendedAt        DateTime? @db.Timestamptz(3)
+  createdAt          DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime  @updatedAt @db.Timestamptz(3)
+
+  tenant        Tenant    @relation(fields: [tenantId], references: [id])
+  plan          SaasPlan  @relation("currentPlan", fields: [planId], references: [id])
+  scheduledPlan SaasPlan? @relation("scheduledPlan", fields: [scheduledPlanId], references: [id])
+
+  @@index([status])
+  @@map("tenant_saas_subscriptions")
+}
+
+/// An invoice from GymPin to a gym.
+model SaasInvoice {
+  id           String    @id @default(uuid()) @db.Uuid
+  tenantId     String    @db.Uuid
+  number       String    @unique @db.VarChar(30)
+  planId       String    @db.Uuid
+  interval     String    @db.VarChar(10)
+  /// RENEWAL (next period) | UPGRADE (difference for the rest of the period) | MANUAL
+  kind         String    @db.VarChar(20)
+  description  String
+  periodStart  DateTime  @db.Date
+  periodEnd    DateTime  @db.Date
+  subtotal     Int
+  /// Credit used from the gym's balance.
+  creditApplied Int      @default(0)
+  vatRate      Decimal   @default(0) @db.Decimal(5, 2)
+  vatAmount    Int       @default(0)
+  total        Int
+  amountPaid   Int       @default(0)
+  /// OPEN | PAID | VOID
+  status       String    @db.VarChar(10)
+  issuedOn     DateTime  @db.Date
+  dueOn        DateTime  @db.Date
+  paidAt       DateTime? @db.Timestamptz(3)
+  voidReason   String?
+  createdAt    DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime  @updatedAt @db.Timestamptz(3)
+
+  tenant   Tenant        @relation(fields: [tenantId], references: [id])
+  plan     SaasPlan      @relation(fields: [planId], references: [id])
+  payments SaasPayment[]
+
+  @@index([tenantId, status])
+  @@index([status, dueOn])
+  @@map("saas_invoices")
+}
+
+/// Money a gym paid GymPin: reported by the gym ("we paid", PENDING) or recorded by a platform admin.
+model SaasPayment {
+  id           String    @id @default(uuid()) @db.Uuid
+  tenantId     String    @db.Uuid
+  invoiceId    String    @db.Uuid
+  amount       Int
+  method       PaymentMethod
+  reference    String?   @db.VarChar(120)
+  payerPhone   String?   @db.VarChar(20)
+  paidAt       DateTime  @db.Timestamptz(3)
+  note         String?
+  /// PENDING | CONFIRMED | REJECTED
+  status       String    @db.VarChar(10)
+  reportedById String?   @db.Uuid
+  decidedById  String?   @db.Uuid
+  decidedAt    DateTime? @db.Timestamptz(3)
+  rejectReason String?
+  createdAt    DateTime  @default(now()) @db.Timestamptz(3)
+
+  tenant  Tenant      @relation(fields: [tenantId], references: [id])
+  invoice SaasInvoice @relation(fields: [invoiceId], references: [id])
+
+  @@index([status, createdAt])
+  @@index([tenantId])
+  @@map("saas_payments")
+}
+
+/// Billing emails already sent (each once).
+model SaasNotice {
+  id        String   @id @default(uuid()) @db.Uuid
+  tenantId  String   @db.Uuid
+  key       String   @db.VarChar(120)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@unique([tenantId, key])
+  @@map("saas_notices")
+}
+
+/// Platform-wide settings edited by platform admins (e.g. how gyms pay GymPin).
+model PlatformSetting {
+  key       String   @id @db.VarChar(80)
+  value     Json
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  @@map("platform_settings")
 }

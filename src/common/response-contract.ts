@@ -21,6 +21,7 @@ import type { SubscriptionsService } from '../subscriptions/subscriptions.servic
 import type { TenantController } from '../tenant/tenant.controller';
 import type { AuditController } from '../audit/audit.controller';
 import type { EventsController } from '../events/events.controller';
+import type { AdminSaasController, PublicSaasPlansController, SaasController } from '../saas/saas.controller';
 import type { BillingAccountsController } from '../billing/billing-accounts.controller';
 import type { BranchesController } from '../branches/branches.controller';
 import type { DiscountsController, PromotionsController } from '../discounts/discounts.controller';
@@ -264,6 +265,21 @@ export type Contract = [
   Expect<Same<Returns<PaymentClaimsController['confirm']>, S.PaymentClaim>>,
   Expect<Same<Returns<PaymentClaimsController['reject']>, S.PaymentClaim>>,
   Expect<Same<Returns<EventsController['get']>, S.Attention>>,
+  Expect<Same<Returns<SaasController['overview']>, S.SaasOverview>>,
+  Expect<Same<Returns<SaasController['plans']>, S.SaasPlanInfo[]>>,
+  Expect<Same<Returns<PublicSaasPlansController['list']>, S.SaasPlanInfo[]>>,
+  Expect<Same<Returns<SaasController['changePlan']>, S.SaasChangePlanResult>>,
+  Expect<Same<Returns<SaasController['cancel']>, S.SaasOverview>>,
+  Expect<Same<Returns<SaasController['resume']>, S.SaasOverview>>,
+  Expect<Same<Returns<SaasController['invoice']>, S.SaasInvoiceDocument>>,
+  Expect<Same<Returns<SaasController['reportPayment']>, S.SaasPaymentInfo>>,
+  Expect<Same<Returns<AdminSaasController['plans']>, S.SaasAdminPlan[]>>,
+  Expect<Same<Returns<AdminSaasController['createPlan']>, S.SaasPlanInfo>>,
+  Expect<Same<Returns<AdminSaasController['settings']>, S.SaasSettingsInfo>>,
+  Expect<Same<Returns<AdminSaasController['tenants']>, S.SaasAdminTenantRow[]>>,
+  Expect<Same<Returns<AdminSaasController['tenant']>, S.SaasAdminTenantDetail>>,
+  Expect<Same<Returns<AdminSaasController['confirm']>, S.SaasAdminTenantDetail>>,
+  Expect<Same<Returns<AdminSaasController['pending']>, S.SaasPendingPayment[]>>,
 
   // before/after are free-form JSON (Prisma JsonValue), too recursive to compare; the rest must match.
   Expect<Same<Omit<Returns<AuditController['list']>['items'][number], 'before' | 'after'>, Omit<S.AuditEntry, 'before' | 'after'>>>,

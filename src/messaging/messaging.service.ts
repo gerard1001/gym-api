@@ -19,6 +19,7 @@ import { zonedDayStart } from '../common/tz';
 import { makeProvider, mapTwilioStatus, twilioErrorText, type MessageProvider } from './providers';
 import { newToken } from '../common/crypto';
 import { TemplatesService } from './templates.service';
+import { SaasService } from '../saas/saas.service';
 
 const CHANNELS: MessageChannel[] = ['WHATSAPP', 'SMS'];
 /** Later statuses never go back to earlier ones (callbacks can arrive out of order). */
@@ -56,6 +57,7 @@ export class MessagingService {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly templates: TemplatesService,
+    private readonly saas: SaasService,
   ) {}
 
   // ---------- Setup ----------
@@ -172,6 +174,15 @@ export class MessagingService {
     if (!blocker) {
       const sentToday = await this.prisma.db.outboundMessage.count({ where: { createdAt: { gte: zonedDayStart(gymToday(), tenant.timezone) }, status: { not: 'SKIPPED' } } });
       if (sentToday >= config.messagesPerGymPerDay) blocker = { code: 'DAILY_LIMIT', message: `The daily limit of ${config.messagesPerGymPerDay} messages is reached`, status: HttpStatus.TOO_MANY_REQUESTS };
+    }
+    if (!blocker) {
+      // The GymPin plan's monthly allowance.
+      try {
+        await this.saas.assertCanAdd('messages');
+      } catch (e) {
+        if (e instanceof AppError) blocker = { code: 'PLAN_LIMIT', message: e.message, status: HttpStatus.PAYMENT_REQUIRED };
+        else throw e;
+      }
     }
     const base = {
       tenantId: tenant.id,

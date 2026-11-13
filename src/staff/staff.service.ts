@@ -23,6 +23,7 @@ import { maskEmail } from '../mail/mail.service';
 import { randomInt, timingSafeEqual } from 'node:crypto';
 import { Logger } from '@nestjs/common';
 import { fromDbDate, toDbDate } from '../common/db-dates';
+import { SaasService } from '../saas/saas.service';
 
 const INVITE_TTL_DAYS = 3;
 /** Email code for new accounts joining from an invitation. */
@@ -40,6 +41,7 @@ export class StaffService {
     private readonly sessions: SessionService,
     private readonly branches: BranchesService,
     private readonly mail: MailService,
+    private readonly saas: SaasService,
   ) {}
 
   private readonly logger = new Logger('StaffInvitations');
@@ -106,6 +108,9 @@ export class StaffService {
     this.assertCanGrant(effectivePermissions(input.role));
     if (input.branchId) await this.branches.assertBranch(input.branchId);
     if (!input.branchId && (await this.branchRequired(input.role))) throw this.branchMissing();
+    // Re-sending to someone already invited replaces that invite, so it adds nobody.
+    const replacing = await this.prisma.db.invitation.count({ where: { email: input.email, acceptedAt: null, revokedAt: null, expiresAt: { gt: new Date() } } });
+    if (!replacing) await this.saas.assertCanAdd('staff');
     const user = await this.prisma.system.user.findUnique({ where: { email: input.email } });
     if (user) {
       const existing = await this.prisma.db.staffMembership.findFirst({ where: { userId: user.id } });

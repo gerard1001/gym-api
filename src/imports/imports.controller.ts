@@ -7,11 +7,13 @@ import { RequirePermissions } from '../common/decorators';
 import { ZodPipe } from '../common/zod.pipe';
 import { ImportsService } from './imports.service';
 import { MAX_IMPORT_BYTES } from './import-parse';
+import { RequireFeature } from '../saas/saas.guard';
 
 /**
  * Members from a spreadsheet: upload → map columns (rows are checked) → review and fix → run.
  * Everything needs members.import.
  */
+@RequireFeature('imports')
 @Controller('imports')
 @RequirePermissions('members.import')
 export class ImportsController {

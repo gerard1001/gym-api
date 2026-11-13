@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { SAAS_FEATURES, SAAS_INTERVALS, SAAS_PAYMENT_METHODS, SAAS_STATUSES } from './saas';
 import { ASSIGNABLE_ROLES, PERMISSIONS } from './permissions';
 import {
   CLASS_STATUSES,
@@ -1650,4 +1651,72 @@ export const promotionListQuerySchema = z.object({
 export const validatePromotionCodeSchema = z.object({
   code: z.string().trim().min(1).max(40),
   memberId: z.string().uuid().optional(),
+});
+
+// ---------- GymPin plan & billing ----------
+const saasInterval = z.enum(SAAS_INTERVALS);
+
+/** POST /saas/change-plan (owner). Trial: switches now. Upgrade: now, with an invoice for the rest of the period. Downgrade / interval change: at the end of the period. */
+export const saasChangePlanSchema = z.object({ planId: z.string().uuid(), interval: saasInterval.default('MONTH') });
+
+/** POST /saas/invoices/:id/payments: "we paid GymPin" (a platform admin confirms). */
+export const saasReportPaymentSchema = z
+  .object({
+    amount: z.number().int().min(1, 'Enter the amount you paid'),
+    method: z.enum(SAAS_PAYMENT_METHODS),
+    reference: z.string().trim().max(120).optional().nullable().transform((v) => v || null),
+    payerPhone: optionalPhone,
+    paidAt: z.string().datetime({ offset: true, message: 'Enter the date and time from your payment message' }),
+    note: optionalText(500),
+  })
+  .superRefine((v, ctx) => {
+    if (!v.reference && !v.payerPhone) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['reference'], message: 'Enter the transaction ID, or the number you paid from' });
+  });
+
+/** Platform admin: create / edit a GymPin plan. */
+export const saasPlanSchema = z.object({
+  code: z.string().trim().toUpperCase().regex(/^[A-Z0-9_]{2,40}$/, 'Use letters, numbers and _'),
+  name: trimmed(80).min(2),
+  description: optionalText(500),
+  monthlyPrice: money,
+  annualPrice: money,
+  maxMembers: z.number().int().min(1).nullable().default(null),
+  maxBranches: z.number().int().min(1).nullable().default(null),
+  maxStaff: z.number().int().min(1).nullable().default(null),
+  messagesPerMonth: z.number().int().min(0).nullable().default(null),
+  features: z.array(z.enum(SAAS_FEATURES)).default([]).transform((f) => [...new Set(f)]),
+  isPublic: z.boolean().default(true),
+  status: z.enum(['ACTIVE', 'ARCHIVED']).default('ACTIVE'),
+  sortOrder: z.number().int().min(0).max(1000).default(0),
+});
+export const updateSaasPlanSchema = saasPlanSchema.omit({ code: true }).partial();
+
+/** Platform admin settings for billing gyms. */
+export const saasSettingsSchema = z.object({
+  trialDays: z.number().int().min(0).max(90),
+  /** Plan a new gym tries (its code). */
+  trialPlanCode: z.string().trim().toUpperCase().min(2).max(40),
+  /** Days after the due date before the gym becomes read-only. */
+  graceDays: z.number().int().min(0).max(60),
+  /** Renewal invoices are issued this many days before the period ends. */
+  invoiceDaysBefore: z.number().int().min(1).max(30),
+  /** VAT % added to invoices (0 = not charged). */
+  vatRate: z.number().min(0).max(50),
+  /** How gyms pay GymPin (shown on invoices). */
+  payTo: gymPaymentDetailsSchema.omit({ enabled: true }),
+}).partial();
+
+export const saasCreditSchema = z.object({ amount: z.number().int().min(1), reason: trimmed(300).min(3, 'Give a reason') });
+export const saasExtendTrialSchema = z.object({ days: z.number().int().min(1).max(90), reason: trimmed(300).min(3, 'Give a reason') });
+export const saasAdminChangePlanSchema = z.object({ planId: z.string().uuid(), interval: saasInterval.default('MONTH'), reason: trimmed(300).min(3, 'Give a reason') });
+export const saasRecordPaymentSchema = z.object({
+  amount: z.number().int().min(1),
+  method: z.enum(PAYMENT_METHODS),
+  reference: z.string().trim().max(120).optional().nullable().transform((v) => v || null),
+  paidAt: z.string().datetime({ offset: true }).optional(),
+  note: optionalText(500),
+});
+export const saasTenantListQuerySchema = z.object({
+  status: z.enum([...SAAS_STATUSES, 'all']).default('all'),
+  q: z.string().trim().max(100).optional(),
 });

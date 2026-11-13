@@ -9,6 +9,7 @@ import { MessagingService } from '../messaging/messaging.service';
 import { MemberLinksService } from './member-links.service';
 import { PortalService } from './portal.service';
 import { PaymentClaimsService } from './payment-claims.service';
+import { RequireFeature } from '../saas/saas.guard';
 
 /**
  * The member's own page (opened from a personal link — no account). The link token is sent in
@@ -61,6 +62,7 @@ export class PortalController {
 }
 
 /** Staff share or stop a member's page link. */
+@RequireFeature('member_page')
 @Controller('members/:id')
 export class MemberPageLinkController {
   constructor(

@@ -5,6 +5,7 @@ import { notFound } from '../common/errors';
 import { config } from '../common/config';
 import { ctx, currentTenant } from '../common/request-context';
 import { newToken, sha256 } from '../common/crypto';
+import { SaasService } from '../saas/saas.service';
 
 /** How long a member page link works. */
 export const MEMBER_LINK_DAYS = 30;
@@ -19,6 +20,7 @@ export class MemberLinksService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    private readonly saas: SaasService,
   ) {}
 
   /** A new link for a member of the current gym. */
@@ -52,6 +54,8 @@ export class MemberLinksService {
     if (!link || link.revokedAt || link.member.mergedIntoId) throw new NotFoundException({ code: 'LINK_INVALID', message: 'This link is not valid. Ask the gym for a new one.' });
     if (link.expiresAt < new Date()) throw new NotFoundException({ code: 'LINK_EXPIRED', message: 'This link has expired. Ask the gym for a new one.' });
     if (link.tenant.status !== 'ACTIVE') throw new NotFoundException({ code: 'LINK_INVALID', message: 'This gym is not available' });
+    // The member page is part of the gym's GymPin plan.
+    if (!(await this.saas.hasFeature(link.tenant.id, 'member_page'))) throw new NotFoundException({ code: 'LINK_INVALID', message: 'This page is not available — please contact the gym' });
     await this.prisma.system.memberAccessLink.update({ where: { id: link.id }, data: { lastUsedAt: new Date() } });
     return link;
   }

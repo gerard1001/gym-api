@@ -8739,6 +8739,656 @@
           "response": []
         }
       ]
+    },
+    {
+      "name": "GymPin plan & billing",
+      "item": [
+        {
+          "name": "My GymPin plan, usage & invoices",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/saas",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "saas"
+              ]
+            },
+            "description": "settings.manage. readOnly = unpaid/ended: writes answer 402 GYM_READ_ONLY."
+          },
+          "response": []
+        },
+        {
+          "name": "GymPin plans",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/saas/plans",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "saas",
+                "plans"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Change plan (owner)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/saas/change-plan",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "saas",
+                "change-plan"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"planId\": \"{{saasPlanId}}\",\n  \"interval\": \"MONTH\"\n}"
+            },
+            "description": "Trial: switches now. Upgrade: now + UPGRADE invoice for the rest of the period. Downgrade / yearly↔monthly: from the next period."
+          },
+          "response": []
+        },
+        {
+          "name": "Cancel at period end (owner)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/saas/cancel",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "saas",
+                "cancel"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Undo cancel (owner)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/saas/resume",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "saas",
+                "resume"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "GymPin invoice (printable)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/saas/invoices/{{saasInvoiceId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "saas",
+                "invoices",
+                "{{saasInvoiceId}}"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "We paid GymPin",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/saas/invoices/{{saasInvoiceId}}/payments",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "saas",
+                "invoices",
+                "{{saasInvoiceId}}",
+                "payments"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": 35000,\n  \"method\": \"MTN_MOMO\",\n  \"reference\": \"31899990001\",\n  \"paidAt\": \"2026-11-13T09:30:00+02:00\"\n}"
+            },
+            "description": "A platform admin confirms it. Transaction ID or payerPhone required."
+          },
+          "response": []
+        },
+        {
+          "name": "Pricing (public)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/public/saas-plans",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "public",
+                "saas-plans"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Platform admin: GymPin billing",
+      "item": [
+        {
+          "name": "Plans",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/saas/plans",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "saas",
+                "plans"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Create plan",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/saas/plans",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "saas",
+                "plans"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"code\": \"BASIC\",\n  \"name\": \"Basic\",\n  \"monthlyPrice\": 10000,\n  \"annualPrice\": 100000,\n  \"maxMembers\": 80,\n  \"maxBranches\": 1,\n  \"maxStaff\": 2,\n  \"messagesPerMonth\": 100,\n  \"features\": [],\n  \"isPublic\": true,\n  \"sortOrder\": 0\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Edit plan",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/saas/plans/{{saasPlanId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "saas",
+                "plans",
+                "{{saasPlanId}}"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"monthlyPrice\": 30000\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Billing settings",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/saas/settings",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "saas",
+                "settings"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Save billing settings",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/saas/settings",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "saas",
+                "settings"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"trialDays\": 14,\n  \"trialPlanCode\": \"GROWTH\",\n  \"graceDays\": 7,\n  \"invoiceDaysBefore\": 7,\n  \"vatRate\": 0,\n  \"payTo\": {\n    \"momoPayCode\": \"123456\",\n    \"momoName\": \"GYMPIN LTD\",\n    \"bankName\": \"Bank of Kigali\",\n    \"bankAccount\": \"000-111-222\",\n    \"bankAccountName\": \"GymPin Ltd\",\n    \"note\": \"Use the invoice number as the reference\"\n  }\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Gyms",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/saas/tenants?status=all",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "saas",
+                "tenants"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "all"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "One gym's billing",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/saas/tenants/{{tenantId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "saas",
+                "tenants",
+                "{{tenantId}}"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Add credit",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/saas/tenants/{{tenantId}}/credit",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "saas",
+                "tenants",
+                "{{tenantId}}",
+                "credit"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": 5000,\n  \"reason\": \"Goodwill for the outage\"\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Extend trial",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/saas/tenants/{{tenantId}}/extend-trial",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "saas",
+                "tenants",
+                "{{tenantId}}",
+                "extend-trial"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"days\": 14,\n  \"reason\": \"Onboarding took longer\"\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Move gym to a plan",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/saas/tenants/{{tenantId}}/change-plan",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "saas",
+                "tenants",
+                "{{tenantId}}",
+                "change-plan"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"planId\": \"{{saasPlanId}}\",\n  \"interval\": \"MONTH\",\n  \"reason\": \"Agreed by phone\"\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Refresh one gym now",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/saas/tenants/{{tenantId}}/refresh",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "saas",
+                "tenants",
+                "{{tenantId}}",
+                "refresh"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Payments to confirm",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/saas/payments",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "saas",
+                "payments"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Confirm payment",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/saas/payments/{{saasPaymentId}}/confirm",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "saas",
+                "payments",
+                "{{saasPaymentId}}",
+                "confirm"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Reject payment",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/saas/payments/{{saasPaymentId}}/reject",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "saas",
+                "payments",
+                "{{saasPaymentId}}",
+                "reject"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"No payment with this transaction ID\"\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Record a payment",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/saas/invoices/{{saasInvoiceId}}/payments",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "saas",
+                "invoices",
+                "{{saasInvoiceId}}",
+                "payments"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": 35000,\n  \"method\": \"BANK_TRANSFER\",\n  \"reference\": \"FT1234567\"\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Void invoice",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/saas/invoices/{{saasInvoiceId}}/void",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "saas",
+                "invoices",
+                "{{saasInvoiceId}}",
+                "void"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Issued by mistake\"\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Run billing job now",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/saas/run",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "saas",
+                "run"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            }
+          },
+          "response": []
+        }
+      ]
     }
   ],
   "auth": {

@@ -16,6 +16,7 @@ import { AppError, notFound } from '../common/errors';
 import { ctx, currentTenant } from '../common/request-context';
 import { decimalToNumber, fromDbTime, toDbTime } from '../common/db-values';
 import { toZonedIso } from '../common/tz';
+import { SaasService } from '../saas/saas.service';
 
 type BranchInput = z.infer<typeof branchSchema>;
 type BranchUpdate = z.infer<typeof updateBranchSchema>;
@@ -28,6 +29,7 @@ export class BranchesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    private readonly saas: SaasService,
   ) {}
 
   // ---------- Presenters ----------
@@ -123,6 +125,7 @@ export class BranchesService {
   }
 
   async create(input: BranchInput) {
+    await this.saas.assertCanAdd('branches');
     await this.assertUniqueName(input.name);
     return this.prisma.db.$transaction(async (tx) => {
       const b = await tx.branch.create({ data: { ...input, tenantId: currentTenant().id } });

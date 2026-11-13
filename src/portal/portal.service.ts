@@ -15,6 +15,7 @@ import { currentTenant, gymToday } from '../common/request-context';
 import { memberBalances, presentSubscription, SUBS_FOR_SUMMARY, summarize } from '../members/membership.util';
 import { presentPricing } from '../discounts/pricing';
 import { SubscriptionsService } from '../subscriptions/subscriptions.service';
+import { SaasService } from '../saas/saas.service';
 
 /** At most this many claims waiting at once per member. */
 const MAX_PENDING = 3;
@@ -31,6 +32,7 @@ export class PortalService {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly subscriptions: SubscriptionsService,
+    private readonly saas: SaasService,
   ) {}
 
   private async paymentDetails() {
@@ -166,6 +168,8 @@ export class PortalService {
 
   /** "I paid": recorded for staff to check and confirm. */
   async claim(memberId: string, input: z.infer<typeof portalClaimSchema>) {
+    // A read-only gym (unpaid GymPin plan) takes payments at the desk only.
+    if ((await this.saas.state(currentTenant().id))?.readOnly) throw new AppError('CLAIMS_OFF', 'Online payments are paused — please pay at the desk', HttpStatus.CONFLICT);
     const details = await this.paymentDetails();
     if (!details?.enabled) throw new AppError('CLAIMS_OFF', 'This gym does not take payments this way — pay at the desk', HttpStatus.CONFLICT);
     const m = await this.prisma.db.member.findUniqueOrThrow({ where: { id: memberId }, select: { fullName: true, archivedAt: true } });

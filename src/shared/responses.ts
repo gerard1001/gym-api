@@ -68,6 +68,7 @@ import type {
 import type { Permission, StaffRole } from './permissions';
 import type { OverlapResolution, RevenueGrouping } from './schemas';
 import type { TemplateKey, TemplatePlaceholder } from './message-templates';
+import type { SaasFeature, SaasInterval, SaasLimit, SaasStatus } from './saas';
 
 /** ISO 8601 timestamp, e.g. "2026-11-11T08:30:00.000Z". */
 export type IsoDateTime = string;
@@ -144,6 +145,8 @@ export interface MeResponse {
   /** Receptionist with a branch: check-in is locked to it (other branches → 403 WRONG_BRANCH). */
   branchLocked: boolean;
   permissions: Permission[];
+  /** The gym's GymPin plan for banners / upgrade prompts; null = no plan (nothing limited). */
+  gymPlan: GymPlanSummary | null;
   /** Gyms the user can switch to; `permissions` is a count. */
   gyms: { id: string; name: string; role: StaffRole; permissions: number }[];
 }
@@ -818,8 +821,8 @@ export interface InvitationDescription {
 
 /**
  * POST /invitations/:token/send-code (new accounts). Errors: 409 NO_CODE_NEEDED (has an account),
- * 429 CODE_RECENTLY_SENT (details.retryAfterSeconds) / TOO_MANY_CODES (5 per invitation),
- * 503 EMAIL_FAILED. Accept errors for the code: 400 CODE_REQUIRED, CODE_WRONG (details.attemptsLeft),
+ * 429 CODE_RECENTLY_SENT (retryAfterSeconds) / TOO_MANY_CODES (5 per invitation),
+ * 503 EMAIL_FAILED. Accept errors for the code: 400 CODE_REQUIRED, CODE_WRONG (attemptsLeft),
  * CODE_EXPIRED (15 min, or 5 wrong tries: send a new one).
  */
 export interface InvitationCodeSent {
@@ -2376,4 +2379,187 @@ export interface Attention {
   overdueInvoices: { count: number; amount: number } | null;
   /** equipment.report */
   equipmentOutOfOrder: number | null;
+}
+
+// ---------- GymPin plan & billing ----------
+
+/**
+ * On /auth/me. readOnly = unpaid (SUSPENDED) or ended (CANCELLED): every change answers
+ * 402 GYM_READ_ONLY except /saas (paying) and /auth. A missing feature answers
+ * 402 FEATURE_NOT_IN_PLAN (feature, upgradeTo — top-level fields of the error); a full limit 402 PLAN_LIMIT
+ * (limit, max, used).
+ */
+export interface GymPlanSummary {
+  status: SaasStatus;
+  readOnly: boolean;
+  plan: { code: string; name: string };
+  features: SaasFeature[];
+  limits: Record<SaasLimit, number | null>;
+  trialEndsAt: CalendarDate | null;
+  /** Including today; null when not trialing. */
+  trialDaysLeft: number | null;
+  /** Open GymPin invoices still to pay. */
+  amountDue: number;
+  dueOn: CalendarDate | null;
+}
+
+/** GET /saas/plans, GET /public/saas-plans (pricing). Prices in RWF before VAT; null limit = unlimited. */
+export interface SaasPlanInfo {
+  id: string;
+  code: string;
+  name: string;
+  description: string | null;
+  monthlyPrice: number;
+  /** Paid once a year. */
+  annualPrice: number;
+  limits: Record<SaasLimit, number | null>;
+  features: SaasFeature[];
+  isPublic: boolean;
+  status: 'ACTIVE' | 'ARCHIVED';
+  sortOrder: number;
+}
+
+export interface SaasPaymentInfo {
+  id: string;
+  amount: number;
+  method: PaymentMethod;
+  reference: string | null;
+  payerPhone: string | null;
+  paidAt: IsoDateTime;
+  note: string | null;
+  /** PENDING = reported by the gym, waiting for GymPin to confirm. */
+  status: 'PENDING' | 'CONFIRMED' | 'REJECTED';
+  rejectReason: string | null;
+  createdAt: IsoDateTime;
+}
+
+export interface SaasInvoiceInfo {
+  id: string;
+  /** e.g. GP-2026-00012 */
+  number: string;
+  /** RENEWAL = next period; UPGRADE = difference for the rest of the period. */
+  kind: 'RENEWAL' | 'UPGRADE' | 'MANUAL';
+  description: string;
+  plan: { code: string; name: string };
+  interval: SaasInterval;
+  periodStart: CalendarDate;
+  periodEnd: CalendarDate;
+  subtotal: number;
+  /** Taken from the gym's GymPin credit. */
+  creditApplied: number;
+  vatRate: number;
+  vatAmount: number;
+  total: number;
+  amountPaid: number;
+  /** Still to pay (0 unless OPEN). */
+  amountDue: number;
+  status: 'OPEN' | 'PAID' | 'VOID';
+  issuedOn: CalendarDate;
+  dueOn: CalendarDate;
+  overdue: boolean;
+  paidAt: IsoDateTime | null;
+  voidReason: string | null;
+  payments: SaasPaymentInfo[];
+}
+
+/** GET /saas/invoices/:id: printable. */
+export interface SaasInvoiceDocument extends SaasInvoiceInfo {
+  billedTo: { name: string; address: string | null; phone: string; email: string };
+  payTo: SaasPayTo;
+}
+
+/** How to pay GymPin (set by platform admins). */
+export interface SaasPayTo {
+  momoPayCode?: string | null;
+  momoNumber?: string | null;
+  momoName?: string | null;
+  airtelNumber?: string | null;
+  airtelName?: string | null;
+  bankName?: string | null;
+  bankAccount?: string | null;
+  bankAccountName?: string | null;
+  note?: string | null;
+}
+
+/** GET /saas (settings.manage): the gym's GymPin plan, usage and invoices. */
+export interface SaasOverview {
+  status: SaasStatus;
+  readOnly: boolean;
+  plan: SaasPlanInfo;
+  interval: SaasInterval;
+  trialEndsAt: CalendarDate | null;
+  trialDaysLeft: number | null;
+  currentPeriodStart: CalendarDate | null;
+  currentPeriodEnd: CalendarDate | null;
+  /** Ends at the end of the period (POST /saas/resume to undo). */
+  cancelAtPeriodEnd: boolean;
+  /** A downgrade / interval change from `from`. */
+  scheduledChange: { plan: { code: string; name: string }; interval: SaasInterval; from: CalendarDate | null } | null;
+  creditBalance: number;
+  usage: Record<SaasLimit, number>;
+  limits: Record<SaasLimit, number | null>;
+  /** Already above a limit (after a downgrade): adding more is blocked. */
+  overLimits: SaasLimit[];
+  /** Latest 12 (not void). */
+  invoices: SaasInvoiceInfo[];
+  amountDue: number;
+  payTo: SaasPayTo;
+  vatRate: number;
+  /** Days after the due date before read-only. */
+  graceDays: number;
+}
+
+/**
+ * POST /saas/change-plan (owner). effective NOW: trial switch or upgrade (an UPGRADE invoice for the
+ * rest of the period); PERIOD_END: downgrade / interval change (scheduledChange). Errors:
+ * 409 OVER_PLAN_LIMITS (over[]), NO_CHANGE; 403 OWNER_ONLY.
+ */
+export interface SaasChangePlanResult extends SaasOverview {
+  effective: 'NOW' | 'PERIOD_END';
+}
+
+/** GET /admin/saas/tenants */
+export interface SaasAdminTenantRow {
+  tenantId: string;
+  gymName: string;
+  gymStatus: TenantStatus;
+  owner: { fullName: string; email: string } | null;
+  status: SaasStatus;
+  plan: { code: string; name: string };
+  interval: SaasInterval;
+  trialEndsAt: CalendarDate | null;
+  currentPeriodEnd: CalendarDate | null;
+  cancelAtPeriodEnd: boolean;
+  members: number;
+  amountDue: number;
+  oldestDueOn: CalendarDate | null;
+  /** Payments the gym reported, waiting for confirmation. */
+  pendingPayments: number;
+  creditBalance: number;
+}
+
+/** GET /admin/saas/tenants/:id (and the answer of every admin action on a gym): all invoices. */
+export interface SaasAdminTenantDetail extends SaasOverview {
+  gym: { id: string; name: string; email: string; phone: string };
+}
+
+/** GET /admin/saas/payments: reported by gyms, oldest first. */
+export interface SaasPendingPayment extends SaasPaymentInfo {
+  gym: { id: string; name: string };
+  invoice: { id: string; number: string; amountDue: number };
+}
+
+/** GET/PUT /admin/saas/settings */
+export interface SaasSettingsInfo {
+  trialDays: number;
+  trialPlanCode: string;
+  graceDays: number;
+  invoiceDaysBefore: number;
+  vatRate: number;
+  payTo: SaasPayTo;
+}
+
+/** GET /admin/saas/plans: every plan, with how many gyms use it. */
+export interface SaasAdminPlan extends SaasPlanInfo {
+  gyms: number;
 }

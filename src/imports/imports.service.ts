@@ -23,6 +23,7 @@ import { zonedDateTime } from '../common/tz';
 import { toCsv } from '../common/csv';
 import { PaymentsService } from '../payments/payments.service';
 import { guessMapping, parseAmountText, parseDate, parseGender, parseMethod, readSheet, SheetError, type DateOrder } from './import-parse';
+import { SaasService } from '../saas/saas.service';
 
 type Options = z.infer<typeof importMappingSchema>;
 type Mapping = Options['mapping'];
@@ -61,6 +62,7 @@ export class ImportsService {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly payments: PaymentsService,
+    private readonly saas: SaasService,
   ) {}
 
   // ---------- Template ----------
@@ -528,6 +530,9 @@ export class ImportsService {
     const job = await this.loadJob(id);
     if (!job.mapping) throw new AppError('NOT_MAPPED', 'Choose the columns first', HttpStatus.CONFLICT);
     if (job.status === 'CANCELLED') throw new AppError('IMPORT_CANCELLED', 'This import was cancelled — upload the file again', HttpStatus.CONFLICT);
+    // Every row to import may add a member: check the plan's member limit first.
+    const importing = await this.prisma.db.importRow.count({ where: { jobId: id, status: { in: (job.options as { duplicates?: string } | null)?.duplicates === 'IMPORT' ? ['VALID', 'DUPLICATE', 'FAILED'] : ['VALID', 'FAILED'] } } });
+    if (importing) await this.saas.assertCanAdd('members', importing);
     const stale = job.status === 'IMPORTING' && job.updatedAt < new Date(Date.now() - 10 * 60_000);
     const claimed = await this.prisma.db.importJob.updateMany({
       where: { id, OR: [{ status: { in: ['VALIDATED', 'COMPLETED_WITH_ERRORS', 'FAILED'] } }, ...(stale ? [{ status: 'IMPORTING' as const }] : [])] },

@@ -19,12 +19,14 @@ import { AuditService } from '../audit/audit.service';
 import { AppError, notFound } from '../common/errors';
 import { config } from '../common/config';
 import { ctx, currentTenant, gymToday, runAsTenant } from '../common/request-context';
+import { withLease } from '../common/lease';
 import { fromDbDate, toDbDate } from '../common/db-dates';
 import { zonedDayStart } from '../common/tz';
 import { memberBalances, SUBS_FOR_SUMMARY, summarize } from '../members/membership.util';
 import { MessagingService, RetryLater } from './messaging.service';
 import { TemplatesService } from './templates.service';
 import { CLAIM_PAYMENT_NOTE } from '../portal/claim-note';
+import { SaasService } from '../saas/saas.service';
 
 const EVERY_MS = 15 * 60_000;
 /** Receipts and welcomes look back this far (and never before the rule existed). */
@@ -84,6 +86,7 @@ export class RemindersService implements OnModuleInit, OnModuleDestroy {
     private readonly audit: AuditService,
     private readonly messaging: MessagingService,
     private readonly templates: TemplatesService,
+    private readonly saas: SaasService,
   ) {}
 
   // ---------- Background runs ----------
@@ -105,14 +108,15 @@ export class RemindersService implements OnModuleInit, OnModuleDestroy {
     if (this.running) return;
     this.running = true;
     try {
-      const [{ locked }] = await this.prisma.system.$queryRaw<{ locked: boolean }[]>`SELECT pg_try_advisory_lock(hashtext('gympin.reminders')) AS locked`;
-      if (!locked) return;
-      try {
+      await withLease(this.prisma.system, 'reminders', 30, async () => {
         const gyms = await this.prisma.system.tenant.findMany({
           where: { status: 'ACTIVE', reminderRules: { some: { isActive: true } } },
           select: { id: true, name: true, currency: true, timezone: true, renewalMode: true, expiringSoonDays: true },
         });
         for (const g of gyms) {
+          // Not in the gym's GymPin plan, or the gym is read-only.
+          const plan = await this.saas.state(g.id);
+          if (plan && (plan.readOnly || !plan.features.includes('reminders'))) continue;
           try {
             const res = await runAsTenant(g, () => this.run({ dryRun: false, respectHour: true }));
             const sent = res.rules.reduce((t, r) => t + r.sent, 0);
@@ -121,9 +125,7 @@ export class RemindersService implements OnModuleInit, OnModuleDestroy {
             this.log.error(`Reminders for ${g.name} failed: ${e instanceof Error ? e.message : String(e)}`);
           }
         }
-      } finally {
-        await this.prisma.system.$queryRaw`SELECT pg_advisory_unlock(hashtext('gympin.reminders'))`;
-      }
+      });
     } catch (e) {
       this.log.error(`Reminder run failed: ${e instanceof Error ? e.message : String(e)}`);
     } finally {

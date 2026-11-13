@@ -14,11 +14,13 @@ import { RequirePermissions } from '../common/decorators';
 import { ZodPipe } from '../common/zod.pipe';
 import { uploadOptions } from '../files/storage.service';
 import { ExpensesService } from './expenses.service';
+import { RequireFeature } from '../saas/saas.guard';
 
 /**
  * Expenses: expenses.record to record (and see your own), expenses.manage to see all, approve,
  * pay, void and manage categories.
  */
+@RequireFeature('expenses')
 @Controller()
 export class ExpensesController {
   constructor(private readonly expenses: ExpensesService) {}
