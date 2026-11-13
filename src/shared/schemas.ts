@@ -1804,3 +1804,17 @@ export const attendanceNowQuerySchema = z.object({
   hours: z.coerce.number().min(0.5).max(12).default(2),
   branchId: z.string().uuid().optional(),
 });
+
+/**
+ * GET /members/print.pdf: a printable member list (for the door during power or internet cuts).
+ * which: covered = active, expiring soon, frozen or starting soon (default); expiring; expired; all.
+ * ticks: empty boxes per member for a paper check-in log (0–7).
+ */
+export const memberPrintQuerySchema = z.object({
+  which: z.enum(['covered', 'expiring', 'expired', 'all']).default('covered'),
+  branchId: z.string().uuid().optional(),
+  sort: z.enum(['name', 'number', 'validUntil']).default('name'),
+  ticks: z.coerce.number().int().min(0).max(7).default(0),
+  /** A4 portrait when the columns fit, else landscape (auto); or force one (a wide list then gets smaller text). */
+  orientation: z.enum(['auto', 'portrait', 'landscape']).default('auto'),
+});

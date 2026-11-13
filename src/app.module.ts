@@ -50,6 +50,7 @@ import { AttendanceController } from './attendance/attendance.controller';
 import { CalendarController } from './calendar/calendar.controller';
 import { CalendarService } from './calendar/calendar.service';
 import { MemberCalendarService } from './members/member-calendar.service';
+import { MemberListPdfService } from './members/member-list-pdf.service';
 import { AttendanceService } from './attendance/attendance.service';
 import { MemberQrService } from './attendance/member-qr.service';
 import { ClassesController } from './classes/classes.controller';
@@ -172,6 +173,7 @@ import { PublicController } from './public/public.controller';
     GracefulShutdown,
     CalendarService,
     MemberCalendarService,
+    MemberListPdfService,
   ],
 })
 export class AppModule {}

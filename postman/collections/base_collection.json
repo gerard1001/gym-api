@@ -1667,6 +1667,48 @@
               ]
             }
           }
+        },
+        {
+          "name": "Printable member list (PDF)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/members/print.pdf?which=covered&sort=name&ticks=0&orientation=auto",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "members",
+                "print.pdf"
+              ],
+              "query": [
+                {
+                  "key": "which",
+                  "value": "covered"
+                },
+                {
+                  "key": "sort",
+                  "value": "name"
+                },
+                {
+                  "key": "ticks",
+                  "value": "0"
+                },
+                {
+                  "key": "branchId",
+                  "value": "",
+                  "disabled": true
+                },
+                {
+                  "key": "orientation",
+                  "value": "auto"
+                }
+              ]
+            },
+            "description": "which: covered (default) | expiring | expired | all. sort: name | number | validUntil. ticks: 0–7 empty boxes for a paper check-in log. Phones only with members.export. X-Member-Count header. Logged in the audit log. orientation: auto (A4 portrait when it fits, else landscape) | portrait | landscape."
+          },
+          "response": []
         }
       ]
     },
