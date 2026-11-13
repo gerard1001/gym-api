@@ -144,6 +144,8 @@ export const gymPaymentDetailsSchema = z.object({
   enabled: z.boolean().default(false),
   /** MTN MoMo merchant / pay code (dial *182*8*1*code#). */
   momoPayCode: optionalText(40),
+  /** Merchant name shown after dialling the pay code (often not the MoMo number's name). */
+  momoPayCodeName: optionalText(120),
   momoNumber: optionalPhone,
   momoName: optionalText(120),
   airtelNumber: optionalPhone,

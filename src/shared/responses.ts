@@ -210,7 +210,10 @@ export interface TenantSettings {
 export interface GymPaymentDetails {
   enabled: boolean;
   momoPayCode: string | null;
+  /** Merchant name for the pay code (*182*8*1*code#). */
+  momoPayCodeName: string | null;
   momoNumber: string | null;
+  /** Name on the MoMo number. */
   momoName: string | null;
   airtelNumber: string | null;
   airtelName: string | null;
@@ -2482,6 +2485,7 @@ export interface SaasInvoiceDocument extends SaasInvoiceInfo {
 /** How to pay GymPin (set by platform admins). */
 export interface SaasPayTo {
   momoPayCode?: string | null;
+  momoPayCodeName?: string | null;
   momoNumber?: string | null;
   momoName?: string | null;
   airtelNumber?: string | null;

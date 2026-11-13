@@ -107,7 +107,7 @@ export class SaasBillingService implements OnModuleInit, OnModuleDestroy {
   private payToLines(st: SaasSettings) {
     const p = st.payTo ?? {};
     return [
-      p.momoPayCode && `MTN MoMo Pay: code ${p.momoPayCode}${p.momoName ? ` (${p.momoName})` : ''}`,
+      p.momoPayCode && `MTN MoMo Pay: code ${p.momoPayCode}${p.momoPayCodeName ? ` (${p.momoPayCodeName})` : ''}`,
       p.momoNumber && `MTN MoMo: ${p.momoNumber}${p.momoName ? ` (${p.momoName})` : ''}`,
       p.airtelNumber && `Airtel Money: ${p.airtelNumber}${p.airtelName ? ` (${p.airtelName})` : ''}`,
       p.bankAccount && `Bank: ${p.bankName ?? ''} ${p.bankAccount}${p.bankAccountName ? ` (${p.bankAccountName})` : ''}`.trim(),
