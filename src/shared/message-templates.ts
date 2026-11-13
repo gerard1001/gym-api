@@ -1,5 +1,5 @@
 /** Built-in messages a gym can edit; CUSTOM templates are the gym's own. */
-export const TEMPLATE_KEYS = ['EXPIRING_SOON', 'EXPIRED', 'RECEIPT', 'BALANCE_DUE', 'WELCOME', 'INACTIVE', 'BIRTHDAY', 'QR_CODE', 'CUSTOM'] as const;
+export const TEMPLATE_KEYS = ['EXPIRING_SOON', 'EXPIRED', 'RECEIPT', 'BALANCE_DUE', 'WELCOME', 'INACTIVE', 'BIRTHDAY', 'QR_CODE', 'MEMBER_PAGE', 'CLAIM_CONFIRMED', 'CLAIM_REJECTED', 'CUSTOM'] as const;
 export type TemplateKey = (typeof TEMPLATE_KEYS)[number];
 export type BuiltinTemplateKey = Exclude<TemplateKey, 'CUSTOM'>;
 
@@ -17,6 +17,8 @@ export const TEMPLATE_PLACEHOLDERS = {
   amount: 'Payment amount (receipts)',
   receiptNumber: 'Receipt number (receipts)',
   daysSinceVisit: 'Days since last visit',
+  memberPageLink: "Link to the member's own page (renew, pay, see their membership); valid 30 days",
+  reason: 'Why a payment was not confirmed',
 } as const;
 export type TemplatePlaceholder = keyof typeof TEMPLATE_PLACEHOLDERS;
 
@@ -64,6 +66,24 @@ export const DEFAULT_TEMPLATES: Record<BuiltinTemplateKey, BuiltinTemplate> = {
     description: "On the member's birthday.",
     purpose: 'UTILITY',
     body: 'Happy birthday {{firstName}}! 🎉 Everyone at {{gymName}} wishes you a great year.',
+  },
+  MEMBER_PAGE: {
+    name: 'Link to their page',
+    description: 'Sent when staff share the member page (renew and pay online).',
+    purpose: 'UTILITY',
+    body: 'Hi {{firstName}}, see your {{gymName}} membership and renew here: {{memberPageLink}}',
+  },
+  CLAIM_CONFIRMED: {
+    name: 'Payment confirmed',
+    description: 'After staff confirm a payment the member sent from their page.',
+    purpose: 'UTILITY',
+    body: 'Thank you {{firstName}}! {{gymName}} confirmed your payment of {{amount}}. Your membership is valid until {{validUntil}}.',
+  },
+  CLAIM_REJECTED: {
+    name: 'Payment not confirmed',
+    description: 'When staff cannot confirm a payment the member sent from their page.',
+    purpose: 'UTILITY',
+    body: 'Hi {{firstName}}, {{gymName}} could not confirm your payment: {{reason}}. Please contact us on {{gymPhone}}.',
   },
   QR_CODE: {
     name: 'Check-in QR code',

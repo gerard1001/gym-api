@@ -24,6 +24,7 @@ import { zonedDayStart } from '../common/tz';
 import { memberBalances, SUBS_FOR_SUMMARY, summarize } from '../members/membership.util';
 import { MessagingService, RetryLater } from './messaging.service';
 import { TemplatesService } from './templates.service';
+import { CLAIM_PAYMENT_NOTE } from '../portal/claim-note';
 
 const EVERY_MS = 15 * 60_000;
 /** Receipts and welcomes look back this far (and never before the rule existed). */
@@ -277,7 +278,15 @@ export class RemindersService implements OnModuleInit, OnModuleDestroy {
       case 'RECEIPT': {
         const since = new Date(Math.max(Date.now() - EVENT_LOOKBACK_MS, rule.createdAt.getTime()));
         const pays = await this.prisma.db.payment.findMany({
-          where: { status: 'COMPLETED', memberId: { not: null }, createdAt: { gte: since }, paidAt: { gte: new Date(Date.now() - EVENT_LOOKBACK_MS) }, member: { archivedAt: null } },
+          where: {
+            status: 'COMPLETED',
+            memberId: { not: null },
+            createdAt: { gte: since },
+            paidAt: { gte: new Date(Date.now() - EVENT_LOOKBACK_MS) },
+            member: { archivedAt: null },
+            // Confirmed member-page payments already got "payment confirmed".
+            NOT: { notes: { startsWith: CLAIM_PAYMENT_NOTE } },
+          },
           include: { member: { select: { id: true, fullName: true, memberNumber: true } } },
         });
         return pays.map((p) => ({ ...ref(p.member!), occasion: `payment-${p.id}`, extra: { amount: formatMoney(p.amount, p.currency), receiptNumber: p.receiptNumber } }));
@@ -358,13 +367,13 @@ export class RemindersService implements OnModuleInit, OnModuleDestroy {
         if (opts.dryRun) {
           if (nudge && channel) nudgedToday.add(c.memberId);
           if (r.preview.length < PREVIEW_LIMIT) {
-            const values = await this.templates.valuesFor(c.memberId, c.extra);
+            const values = await this.templates.valuesFor(c.memberId, c.extra, { forBody: template.body });
             r.preview.push({ member: { id: c.memberId, fullName: c.fullName, memberNumber: c.memberNumber }, channel, text: this.templates.render(template, values, channel ?? rule.channel).body });
           }
           continue;
         }
         try {
-          const values = await this.templates.valuesFor(c.memberId, c.extra);
+          const values = await this.templates.valuesFor(c.memberId, c.extra, { forBody: template.body, send: true });
           const content = this.templates.render(template, values, channel ?? rule.channel);
           const { message } = await this.messaging.sendToMemberInternal(
             c.memberId,

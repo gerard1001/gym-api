@@ -195,10 +195,26 @@ export interface TenantSettings {
   checkInOutsideHours: DoorPolicy;
   /** Minutes before opening that already count as open. Default 15. */
   checkInGraceMinutes: number;
+  /** How members pay the gym directly (member page); null = not set. */
+  paymentDetails: GymPaymentDetails | null;
   logoUrl: string | null;
   coverImageUrl: string | null;
   createdAt: IsoDateTime;
   updatedAt: IsoDateTime;
+}
+
+/** How members can pay the gym directly; `enabled` turns on "I paid" claims on the member page. */
+export interface GymPaymentDetails {
+  enabled: boolean;
+  momoPayCode: string | null;
+  momoNumber: string | null;
+  momoName: string | null;
+  airtelNumber: string | null;
+  airtelName: string | null;
+  bankName: string | null;
+  bankAccount: string | null;
+  bankAccountName: string | null;
+  note: string | null;
 }
 
 // ---------- Public directory ----------
@@ -725,6 +741,8 @@ export interface DashboardOps {
   owing: (MemberRef & { phone: string; balance: number })[];
   /** Refunds waiting for approval. */
   refundRequests: { count: number; amount: number };
+  /** Payments members sent from their page, waiting to be confirmed (GET /payment-claims). */
+  paymentsToConfirm: { count: number; amount: number };
   /** Issued, not fully paid (amount = still due), and those past their due date. */
   invoices: { open: { count: number; amount: number }; overdue: { count: number; amount: number } };
   /** Latest 6 payments taken today (gym timezone). */
@@ -2189,4 +2207,144 @@ export interface ReminderRunResult {
     /** channel null = cannot be reached (no consent / channel off). */
     preview: { member: MemberRef; channel: MessageChannel | null; text: string }[];
   }[];
+}
+
+// ---------- Member page (pay the gym, then claim) ----------
+
+/** POST /members/:id/page-link: a new personal link (valid 30 days) to copy and share. */
+export interface MemberPageLink {
+  url: string;
+  expiresAt: IsoDateTime;
+}
+
+/** DELETE /members/:id/page-links: how many links were stopped. */
+export interface MemberPageLinksRevoked {
+  ok: boolean;
+  revoked: number;
+}
+
+export interface PortalClaim {
+  id: string;
+  kind: 'RENEW' | 'BALANCE';
+  planName: string | null;
+  amount: number;
+  /** What it cost when they sent it. */
+  expectedAmount: number | null;
+  method: PaymentMethod;
+  /** Transaction ID; null for a plain transfer to a number. */
+  reference: string | null;
+  /** Number the money came from. */
+  payerPhone: string | null;
+  payerName: string | null;
+  paidAt: IsoDateTime;
+  status: 'PENDING' | 'CONFIRMED' | 'REJECTED' | 'CANCELLED';
+  rejectReason: string | null;
+  createdAt: IsoDateTime;
+}
+
+/**
+ * GET /portal/me (header X-Member-Link: <token from /m/<token>>). The member's own page.
+ * Errors: 404 LINK_INVALID / LINK_EXPIRED ("Ask the gym for a new one").
+ */
+export interface PortalMe {
+  gym: { name: string; phone: string; email: string; address: string | null; currency: string };
+  member: { fullName: string; memberNumber: string; phone: string; archived: boolean };
+  membership: { status: MembershipStatus; validUntil: CalendarDate | null; daysLeft: number | null; currentPlan: string | null };
+  /** Latest 5 (not cancelled). */
+  memberships: { planName: string; priceOptionName: string | null; startDate: CalendarDate; endDate: CalendarDate; state: SubscriptionState; price: number; amountPaid: number; balance: number }[];
+  /** Owed on their own memberships. */
+  balance: number;
+  /** Latest 5. */
+  payments: { receiptNumber: string; amount: number; method: PaymentMethod; paidAt: IsoDateTime; paidOn: CalendarDate }[];
+  /** Latest 10 "I paid" claims. */
+  claims: PortalClaim[];
+  /** How to pay the gym (MoMo code, numbers, bank, note); null = the gym does not take payments this way. */
+  payTo: GymPaymentDetails | null;
+  /** "I paid" is possible now (payment details on, not archived, fewer than 3 waiting). */
+  canClaim: boolean;
+  linkExpiresAt: IsoDateTime;
+}
+
+/** GET /portal/plans: plans the gym offers publicly. */
+export interface PortalPlan {
+  id: string;
+  name: string;
+  description: string | null;
+  benefits: string[];
+  options: { id: string; label: string; pricingKind: PricingKind; durationValue: number | null; durationUnit: DurationUnit | null; visitLimit: number | null; price: number; basePrice: number; onSale: boolean; isDefault: boolean }[];
+}
+
+/**
+ * POST /portal/preview {planId | priceOptionId, promotionCode?}: price and dates as the desk would
+ * sell it today (starts after the current membership). 400 PLAN_NOT_AVAILABLE for non-public plans;
+ * PROMOTION_CODE_INVALID for an unknown code (discounts.notApplied says why a code does not apply).
+ */
+export interface PortalPreview {
+  planName: string;
+  option: { id: string; label: string; pricingKind: PricingKind };
+  startDate: CalendarDate;
+  endDate: CalendarDate;
+  listPrice: number;
+  discountAmount: number;
+  /** What to pay. */
+  price: number;
+  discounts: SalePricing;
+}
+
+/**
+ * A claim as staff see it (GET /payment-claims, …/confirm, …/reject). Compare amount with
+ * expectedAmount (`mismatch`) and the reference with the MoMo / bank statement before confirming.
+ */
+export interface PaymentClaim {
+  id: string;
+  member: MemberRef & { phone: string };
+  kind: 'RENEW' | 'BALANCE';
+  planId: string | null;
+  priceOptionId: string | null;
+  planName: string | null;
+  promotionCode: string | null;
+  expectedAmount: number | null;
+  amount: number;
+  mismatch: boolean;
+  method: PaymentMethod;
+  /** Member's transaction ID (null for a transfer to a number); once confirmed without one, the gym's ID typed at confirm. */
+  reference: string | null;
+  /** Number the money came from — match it with the last digits in the gym's "You have received… from NAME (*****915)" message. */
+  payerPhone: string | null;
+  payerName: string | null;
+  paidAt: IsoDateTime;
+  /** Waiting only: other waiting/confirmed claims with the same method and amount within 10 minutes — maybe the same payment. */
+  similarClaimIds: string[];
+  note: string | null;
+  status: 'PENDING' | 'CONFIRMED' | 'REJECTED' | 'CANCELLED';
+  decidedBy: string | null;
+  decidedAt: IsoDateTime | null;
+  rejectReason: string | null;
+  subscriptionId: string | null;
+  paymentId: string | null;
+  createdAt: IsoDateTime;
+}
+
+/** GET /payment-claims?status=PENDING (default)|CONFIRMED|REJECTED|CANCELLED|all&memberId */
+export interface PaymentClaimList extends Paginated<PaymentClaim> {
+  /** Waiting, whatever the filter. */
+  pending: number;
+}
+
+/**
+ * GET /attention: counts for the sidebar badges. A part is null when the caller cannot act on it
+ * (hide that badge). Refetch on the live `change` events: claims → paymentsToConfirm,
+ * refunds → refundRequests, tasks → tasks, invoices / payments → overdueInvoices, equipment → equipmentOutOfOrder.
+ */
+export interface Attention {
+  /** payments.record */
+  paymentsToConfirm: { count: number; amount: number } | null;
+  /** payments.reverse */
+  refundRequests: { count: number; amount: number } | null;
+  /** The caller's own open tasks (all of them with tasks.manage). */
+  tasks: { overdue: number; dueToday: number };
+  /** payments.view; amount = still due. */
+  overdueInvoices: { count: number; amount: number } | null;
+  /** equipment.report */
+  equipmentOutOfOrder: number | null;
 }

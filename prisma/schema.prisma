@@ -325,6 +325,13 @@ enum ReminderTrigger {
   WELCOME
 }
 
+enum PaymentClaimStatus {
+  PENDING
+  CONFIRMED
+  REJECTED
+  CANCELLED
+}
+
 enum RefundStatus {
   REQUESTED
   REJECTED
@@ -372,6 +379,8 @@ model Tenant {
   checkInOutsideHours DoorPolicy @default(WARN)
   /// Minutes before opening that already count as open.
   checkInGraceMinutes Int        @default(15)
+  /// How members can pay the gym directly (MoMo code / numbers, bank, note) — shown on the member page.
+  paymentDetails      Json?
   createdAt           DateTime   @default(now()) @db.Timestamptz(3)
   updatedAt           DateTime   @updatedAt @db.Timestamptz(3)
 
@@ -423,6 +432,8 @@ model Tenant {
   mediaFiles            MessageMedia[]
   messageTemplates      MessageTemplate[]
   reminderRules         ReminderRule[]
+  memberAccessLinks     MemberAccessLink[]
+  paymentClaims         PaymentClaim[]
 
   @@index([isListed, status])
   @@map("tenants")
@@ -563,6 +574,8 @@ model Member {
   tasks                Task[]
   messages             OutboundMessage[]
   consents             MemberConsent[]
+  accessLinks          MemberAccessLink[]
+  paymentClaims        PaymentClaim[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, memberNumber])
@@ -1926,4 +1939,70 @@ model ReminderRule {
 
   @@unique([tenantId, trigger, days, channel])
   @@map("reminder_rules")
+}
+
+// ---------- Member page (pay the gym, then claim) ----------
+
+/**
+ * A personal link that opens a member's own page without an account. Only the token's hash is
+ * kept; links expire and can be revoked. A member can have several (one per message sent).
+ */
+model MemberAccessLink {
+  id          String    @id @default(uuid()) @db.Uuid
+  tenantId    String    @db.Uuid
+  memberId    String    @db.Uuid
+  tokenHash   String    @unique
+  expiresAt   DateTime  @db.Timestamptz(3)
+  revokedAt   DateTime? @db.Timestamptz(3)
+  lastUsedAt  DateTime? @db.Timestamptz(3)
+  createdById String?   @db.Uuid
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+  member Member @relation(fields: [tenantId, memberId], references: [tenantId, id])
+
+  @@index([tenantId, memberId])
+  @@map("member_access_links")
+}
+
+/**
+ * "I paid": a member paid the gym directly (MoMo, Airtel, bank) and sends the transaction ID.
+ * Staff check it against their statement and confirm (membership + payment are created) or reject.
+ */
+model PaymentClaim {
+  id             String             @id @default(uuid()) @db.Uuid
+  tenantId       String             @db.Uuid
+  memberId       String             @db.Uuid
+  /// RENEW = a membership (planId / priceOptionId); BALANCE = towards what they owe.
+  kind           String             @db.VarChar(20)
+  planId         String?            @db.Uuid
+  priceOptionId  String?            @db.Uuid
+  /// What it cost when the member claimed (for staff to compare).
+  expectedAmount Int?
+  /// What the member says they paid.
+  amount         Int
+  method         PaymentMethod
+  /// Transaction ID from the MoMo / bank message (a plain transfer to a number has none).
+  reference      String?            @db.VarChar(120)
+  /// Number the money came from; with no reference, staff match on amount + time + sender.
+  payerPhone     String?            @db.VarChar(20)
+  payerName      String?            @db.VarChar(80)
+  paidAt         DateTime           @db.Timestamptz(3)
+  note           String?
+  promotionCode  String?            @db.VarChar(40)
+  status         PaymentClaimStatus @default(PENDING)
+  decidedById    String?            @db.Uuid
+  decidedAt      DateTime?          @db.Timestamptz(3)
+  rejectReason   String?
+  subscriptionId String?            @db.Uuid
+  paymentId      String?            @db.Uuid
+  createdAt      DateTime           @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime           @updatedAt @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+  member Member @relation(fields: [tenantId, memberId], references: [tenantId, id])
+
+  @@index([tenantId, status, createdAt])
+  @@index([tenantId, memberId])
+  @@map("payment_claims")
 }

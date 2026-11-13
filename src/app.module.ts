@@ -3,6 +3,7 @@ import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { PrismaModule } from './prisma/prisma.module';
 import { AuditModule } from './audit/audit.module';
+import { EventsModule } from './events/events.module';
 import { FilesModule } from './files/files.module';
 import { AuthGuard } from './common/auth.guard';
 import { CsrfGuard } from './common/csrf.guard';
@@ -60,6 +61,10 @@ import { TemplatesController } from './messaging/templates.controller';
 import { TemplatesService } from './messaging/templates.service';
 import { RemindersController } from './messaging/reminders.controller';
 import { RemindersService } from './messaging/reminders.service';
+import { MemberLinksService } from './portal/member-links.service';
+import { MemberPageLinkController, PaymentClaimsController, PortalController } from './portal/portal.controller';
+import { PortalService } from './portal/portal.service';
+import { PaymentClaimsService } from './portal/payment-claims.service';
 import { ReportsService } from './reports/reports.service';
 import { AdminController } from './admin/admin.controller';
 import { HealthController } from './health.controller';
@@ -73,6 +78,7 @@ import { PublicController } from './public/public.controller';
     }),
     PrismaModule,
     AuditModule,
+    EventsModule,
     FilesModule,
   ],
   controllers: [
@@ -108,6 +114,9 @@ import { PublicController } from './public/public.controller';
     MediaController,
     TemplatesController,
     RemindersController,
+    PortalController,
+    MemberPageLinkController,
+    PaymentClaimsController,
     AdminController,
   ],
   providers: [
@@ -122,6 +131,9 @@ import { PublicController } from './public/public.controller';
     MessagingService,
     TemplatesService,
     RemindersService,
+    MemberLinksService,
+    PortalService,
+    PaymentClaimsService,
     AuthService,
     SessionService,
     AuthTokensService,

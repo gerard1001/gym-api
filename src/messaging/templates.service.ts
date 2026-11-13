@@ -25,6 +25,8 @@ import { AuditService } from '../audit/audit.service';
 import { AppError, notFound } from '../common/errors';
 import { ctx, currentTenant, gymToday } from '../common/request-context';
 import { memberBalances, SUBS_FOR_SUMMARY, summarize } from '../members/membership.util';
+import { MemberLinksService } from '../portal/member-links.service';
+import { config } from '../common/config';
 
 const BUILTIN = TEMPLATE_KEYS.filter((k): k is BuiltinTemplateKey => k !== 'CUSTOM');
 
@@ -53,6 +55,7 @@ export class TemplatesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    private readonly links: MemberLinksService,
   ) {}
 
   private effective(key: TemplateKey, row: MessageTemplate | undefined): EffectiveTemplate {
@@ -177,7 +180,18 @@ export class TemplatesService {
   // ---------- Filling in ----------
 
   /** Placeholder values for a member; `extra` adds payment details for receipts. */
-  async valuesFor(memberId: string, extra: Partial<Record<TemplatePlaceholder, string>> = {}): Promise<Partial<Record<TemplatePlaceholder, string>>> {
+  /**
+   * Placeholder values for a member; `extra` adds payment details for receipts. With `forBody`,
+   * a real member page link is made only if that text uses {{memberPageLink}} and it is being sent
+   * (`send`); previews and dry runs get a stand-in so no unused links are created.
+   */
+  async valuesFor(
+    memberId: string,
+    extra: Partial<Record<TemplatePlaceholder, string>> = {},
+    opts: { forBody?: string; send?: boolean } = {},
+  ): Promise<Partial<Record<TemplatePlaceholder, string>>> {
+    const wantsLink = !!opts.forBody && templatePlaceholders(opts.forBody).includes('memberPageLink');
+    const memberPageLink = wantsLink ? (opts.send ? (await this.links.create(memberId)).url : `${config.webOrigin}/m/…`) : undefined;
     const tenant = currentTenant();
     const today = gymToday();
     const m = await this.prisma.db.member.findUnique({ where: { id: memberId }, include: { subscriptions: SUBS_FOR_SUMMARY } });
@@ -199,6 +213,7 @@ export class TemplatesService {
       daysLeft: s.daysLeft != null ? String(Math.max(0, s.daysLeft)) : '',
       balance: formatMoney(Math.max(0, balance), tenant.currency),
       daysSinceVisit: m.lastVisitAt ? String(Math.floor((Date.now() - m.lastVisitAt.getTime()) / 86_400_000)) : '',
+      ...(memberPageLink ? { memberPageLink } : {}),
       ...extra,
     };
   }
@@ -224,7 +239,7 @@ export class TemplatesService {
       body = t?.body;
     }
     if (!body) throw new AppError('VALIDATION_FAILED', 'Send a text or choose a template', 400, { fieldErrors: { body: 'Required' } });
-    const values = input.memberId ? await this.valuesFor(input.memberId) : await this.sampleValues();
+    const values = input.memberId ? await this.valuesFor(input.memberId, {}, { forBody: body }) : await this.sampleValues();
     const used = templatePlaceholders(body);
     return {
       text: renderTemplate(body, values),
@@ -252,6 +267,8 @@ export class TemplatesService {
       amount: formatMoney(30000, tenant.currency),
       receiptNumber: 'R000123',
       daysSinceVisit: '14',
+      memberPageLink: `${config.webOrigin}/m/…`,
+      reason: 'No payment with this transaction ID',
     };
   }
 }

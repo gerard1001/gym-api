@@ -119,7 +119,7 @@ export class DashboardController {
     const db = this.prisma.db;
     const todayRange = { gte: zonedDayStart(today, tz), lt: zonedDayStart(addDays(today, 1), tz) };
     const unpaidInvoices = { status: { in: ['ISSUED', 'PARTIALLY_PAID'] as ('ISSUED' | 'PARTIALLY_PAID')[] } };
-    const [openInvoices, overdueInvoices, pendingRefunds, balances, todayPayments] = await Promise.all([
+    const [openInvoices, overdueInvoices, pendingRefunds, balances, todayPayments, pendingClaims] = await Promise.all([
       db.invoice.aggregate({ where: unpaidInvoices, _sum: { total: true, amountPaid: true }, _count: { _all: true } }),
       db.invoice.aggregate({ where: { ...unpaidInvoices, dueDate: { lt: toDbDate(today) } }, _sum: { total: true, amountPaid: true }, _count: { _all: true } }),
       db.paymentRefund.aggregate({ where: { status: 'REQUESTED' }, _sum: { amount: true }, _count: { _all: true } }),
@@ -130,6 +130,7 @@ export class DashboardController {
         take: 6,
         include: { member: { select: { id: true, fullName: true, memberNumber: true } }, billingAccount: { select: { id: true, name: true } } },
       }),
+      db.paymentClaim.aggregate({ where: { status: 'PENDING' }, _sum: { amount: true }, _count: { _all: true } }),
     ]);
     const invoiceSum = (a: typeof openInvoices) => ({ count: a._count._all, amount: (a._sum.total ?? 0) - (a._sum.amountPaid ?? 0) });
     const owing = [...balances].filter(([, b]) => b > 0);
@@ -145,6 +146,8 @@ export class DashboardController {
       outstanding: { total: outstanding, members: owing.length },
       owing: topOwingIds.map(([id, balance]) => ({ ...owingById.get(id)!, balance })).filter((m) => m.id),
       refundRequests: { count: pendingRefunds._count._all, amount: pendingRefunds._sum.amount ?? 0 },
+      /** Payments members sent from their page, waiting to be confirmed. */
+      paymentsToConfirm: { count: pendingClaims._count._all, amount: pendingClaims._sum.amount ?? 0 },
       /** Issued, not fully paid (amount = what is still due), and those past their due date. */
       invoices: { open: invoiceSum(openInvoices), overdue: invoiceSum(overdueInvoices) },
       /** Latest payments taken today (gym timezone). */

@@ -44,6 +44,9 @@ importers:
       libphonenumber-js:
         specifier: 1.13.15
         version: 1.13.15
+      pg:
+        specifier: 8.23.1
+        version: 8.23.1
       qrcode:
         specifier: 1.5.4
         version: 1.5.4
@@ -72,6 +75,9 @@ importers:
       '@types/node':
         specifier: 22.20.5
         version: 22.20.5
+      '@types/pg':
+        specifier: 8.23.1
+        version: 8.23.1
       '@types/qrcode':
         specifier: 1.5.5
         version: 1.5.5

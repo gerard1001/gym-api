@@ -136,6 +136,22 @@ export const acceptInvitationSchema = z.object({
   password: password.optional(),
 });
 
+/** How members can pay the gym directly (shown on their page). Turn `enabled` on to accept "I paid" claims. */
+export const gymPaymentDetailsSchema = z.object({
+  enabled: z.boolean().default(false),
+  /** MTN MoMo merchant / pay code (dial *182*8*1*code#). */
+  momoPayCode: optionalText(40),
+  momoNumber: optionalPhone,
+  momoName: optionalText(120),
+  airtelNumber: optionalPhone,
+  airtelName: optionalText(120),
+  bankName: optionalText(120),
+  bankAccount: optionalText(60),
+  bankAccountName: optionalText(120),
+  /** Extra words for members, e.g. "Use your member ID as the reference". */
+  note: optionalText(500),
+});
+
 export const updateTenantSchema = z
   .object({
     name: trimmed(120).min(2),
@@ -165,6 +181,8 @@ export const updateTenantSchema = z
     checkInOutsideHours: z.enum(DOOR_POLICIES),
     /** Minutes before opening that already count as open (0–180). */
     checkInGraceMinutes: z.number().int().min(0).max(180),
+    /** How members pay the gym directly; shown on the member page. null removes it. */
+    paymentDetails: gymPaymentDetailsSchema.nullable(),
   })
   .partial();
 
@@ -1127,6 +1145,83 @@ export const messageListQuerySchema = z.object({
   kind: z.string().trim().max(80).optional(),
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(200).default(50),
+});
+
+// ---------- Member page (pay the gym, then claim) ----------
+/** Methods a member can pay the gym with remotely. */
+export const CLAIM_METHODS = ['MTN_MOMO', 'AIRTEL_MONEY', 'BANK_TRANSFER'] as const;
+
+/** POST /members/:id/page-link/send */
+export const sendMemberPageLinkSchema = z.object({ channel: z.enum(MESSAGE_CHANNELS).default('WHATSAPP') });
+
+/** POST /portal/preview — what a renewal would cost and when it would run. */
+export const portalPreviewSchema = z
+  .object({
+    planId: z.string().uuid().optional(),
+    priceOptionId: z.string().uuid().optional(),
+    promotionCode: z.string().trim().max(40).optional(),
+  })
+  .refine((v) => v.planId || v.priceOptionId, { message: 'Choose a plan', path: ['planId'] });
+
+/**
+ * POST /portal/claims — "I paid": the member paid the gym directly. A MoMo Pay / bank payment has a
+ * transaction ID; a plain MoMo/Airtel transfer to a number does not, so then the sender's number
+ * (and the exact time) is what staff match against the gym's own "You have received…" message.
+ */
+export const portalClaimSchema = z
+  .object({
+    /** RENEW = for a membership (planId / priceOptionId); BALANCE = towards what they owe. */
+    kind: z.enum(['RENEW', 'BALANCE']),
+    planId: z.string().uuid().optional(),
+    priceOptionId: z.string().uuid().optional(),
+    promotionCode: z.string().trim().max(40).optional(),
+    amount: z.number().int().min(1, 'Enter the amount you paid'),
+    method: z.enum(CLAIM_METHODS),
+    /** Transaction ID (TxId / TransactionId) from the payment message, when it has one. */
+    reference: z
+      .string()
+      .trim()
+      .max(120)
+      .optional()
+      .nullable()
+      .transform((v) => v || null)
+      .refine((v) => v == null || v.length >= 4, 'Enter the full transaction ID'),
+    /** Number the money was sent from (prefill with the member's phone). Required without a reference. */
+    payerPhone: optionalPhone,
+    /** Name on the sending account, if not the member's (e.g. a relative paid). */
+    payerName: optionalText(80),
+    /** When they paid, with the time from the payment message (within the last 30 days). */
+    paidAt: z.string({ required_error: 'Enter when you paid' }).datetime({ offset: true, message: 'Enter the date and time from your payment message' }),
+    note: optionalText(500),
+  })
+  .superRefine((v, ctx) => {
+    if (v.kind === 'RENEW' && !v.planId && !v.priceOptionId) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['planId'], message: 'Choose a plan' });
+    if (v.kind === 'BALANCE' && (v.planId || v.priceOptionId)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['planId'], message: 'A balance payment has no plan' });
+    if (!v.reference && !v.payerPhone) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['payerPhone'], message: 'Enter the number you paid from, or the transaction ID' });
+    }
+  });
+
+export const claimListQuerySchema = z.object({
+  status: z.enum(['PENDING', 'CONFIRMED', 'REJECTED', 'CANCELLED', 'all']).default('PENDING'),
+  memberId: z.string().uuid().optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(200).default(50),
+});
+
+/** POST /payment-claims/:id/confirm — staff may correct the amount after checking their statement. */
+export const confirmClaimSchema = z.object({
+  amount: z.number().int().min(1).optional(),
+  /** Transaction ID from the gym's own message (e.g. "FT Id: 31894822486"); recorded on the payment. */
+  reference: z.string().trim().max(120).optional().nullable().transform((v) => v || null),
+  /** Tell the member by WhatsApp / SMS (default true). */
+  notify: z.boolean().default(true),
+});
+
+/** POST /payment-claims/:id/reject */
+export const rejectClaimSchema = z.object({
+  reason: trimmed(300).min(3, 'Say why, e.g. "No payment with this transaction ID"'),
+  notify: z.boolean().default(true),
 });
 
 // ---------- Classes ----------

@@ -309,7 +309,7 @@ export class MessagingService {
     if (input.templateKey) {
       const t = await this.templates.resolve(input.templateKey, input.templateName);
       if (!t) throw new AppError('TEMPLATE_OFF', 'This message is switched off in the templates', HttpStatus.CONFLICT);
-      content = this.templates.render(t, await this.templates.valuesFor(memberId), input.channel);
+      content = this.templates.render(t, await this.templates.valuesFor(memberId, {}, { forBody: t.body, send: true }), input.channel);
       purpose = t.purpose;
       kind = input.templateKey === 'CUSTOM' ? `template:${t.name}`.slice(0, 80) : `template.${input.templateKey.toLowerCase()}`;
     }

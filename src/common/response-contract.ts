@@ -20,6 +20,7 @@ import type { PublicController } from '../public/public.controller';
 import type { SubscriptionsService } from '../subscriptions/subscriptions.service';
 import type { TenantController } from '../tenant/tenant.controller';
 import type { AuditController } from '../audit/audit.controller';
+import type { EventsController } from '../events/events.controller';
 import type { BillingAccountsController } from '../billing/billing-accounts.controller';
 import type { BranchesController } from '../branches/branches.controller';
 import type { DiscountsController, PromotionsController } from '../discounts/discounts.controller';
@@ -37,6 +38,7 @@ import type { TasksController } from '../tasks/tasks.controller';
 import type { MessagingController } from '../messaging/messaging.controller';
 import type { TemplatesController } from '../messaging/templates.controller';
 import type { RemindersController } from '../messaging/reminders.controller';
+import type { MemberPageLinkController, PaymentClaimsController, PortalController } from '../portal/portal.controller';
 import type * as S from '../shared/responses';
 
 /** What JSON.stringify makes of a value: Dates become strings, undefined fields become optional. */
@@ -248,6 +250,19 @@ export type Contract = [
   Expect<Same<Returns<RemindersController['update']>, S.ReminderRule>>,
   Expect<Same<Returns<RemindersController['remove']>, S.OkResponse>>,
   Expect<Same<Returns<RemindersController['run']>, S.ReminderRunResult>>,
+  Expect<Same<Returns<PortalController['me']>, S.PortalMe>>,
+  Expect<Same<Returns<PortalController['plans']>, S.PortalPlan[]>>,
+  Expect<Same<Returns<PortalController['preview']>, S.PortalPreview>>,
+  Expect<Same<Returns<PortalController['claim']>, S.PortalClaim>>,
+  Expect<Same<Returns<PortalController['cancel']>, S.PortalClaim>>,
+  Expect<Same<Returns<MemberPageLinkController['create']>, S.MemberPageLink>>,
+  Expect<Same<Returns<MemberPageLinkController['send']>, S.MessageSent>>,
+  Expect<Same<Returns<MemberPageLinkController['revoke']>, S.MemberPageLinksRevoked>>,
+  Expect<Same<Returns<PaymentClaimsController['list']>, S.PaymentClaimList>>,
+  Expect<Same<Returns<PaymentClaimsController['get']>, S.PaymentClaim>>,
+  Expect<Same<Returns<PaymentClaimsController['confirm']>, S.PaymentClaim>>,
+  Expect<Same<Returns<PaymentClaimsController['reject']>, S.PaymentClaim>>,
+  Expect<Same<Returns<EventsController['get']>, S.Attention>>,
 
   // before/after are free-form JSON (Prisma JsonValue), too recursive to compare; the rest must match.
   Expect<Same<Omit<Returns<AuditController['list']>['items'][number], 'before' | 'after'>, Omit<S.AuditEntry, 'before' | 'after'>>>,

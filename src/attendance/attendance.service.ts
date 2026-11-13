@@ -18,6 +18,7 @@ import { ctx, currentTenant, gymToday, hasPermission } from '../common/request-c
 import { fromDbDate } from '../common/db-dates';
 import { zonedDayStart } from '../common/tz';
 import { sha256 } from '../common/crypto';
+import { EventsService } from '../events/events.service';
 import { BranchesService } from '../branches/branches.service';
 import { ACTIVE_FREEZES, freezeOn, memberBalances, summarize } from '../members/membership.util';
 import { openingState, type OpeningState } from './opening-hours';
@@ -57,6 +58,7 @@ export class AttendanceService {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly branches: BranchesService,
+    private readonly events: EventsService,
   ) {}
 
   // ---------- Who is at the door ----------
@@ -337,6 +339,7 @@ export class AttendanceService {
         },
       });
       if (allowed) await tx.member.update({ where: { id: memberId }, data: { lastVisitAt: row.checkedInAt } });
+      await this.events.publish(currentTenant().id, ['attendance'], tx);
       if (override) {
         await this.audit.log(
           {
@@ -397,7 +400,9 @@ export class AttendanceService {
     if (!rec) throw notFound('Check-in');
     if (!rec.allowed || rec.voidedAt) throw new AppError('NOT_CHECKED_IN', 'This member was not checked in', HttpStatus.CONFLICT);
     if (rec.checkedOutAt) return this.present(rec);
-    return this.present(await this.prisma.db.attendanceRecord.update({ where: { id }, data: { checkedOutAt: new Date() } }));
+    const out = await this.prisma.db.attendanceRecord.update({ where: { id }, data: { checkedOutAt: new Date() } });
+    await this.events.publish(currentTenant().id, ['attendance']);
+    return this.present(out);
   }
 
   // ---------- Reading ----------

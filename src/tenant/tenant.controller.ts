@@ -1,3 +1,5 @@
+import { Prisma } from '@prisma/client';
+import type { GymPaymentDetails } from '../shared';
 import { Body, Controller, Delete, Get, HttpCode, Patch, Post, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { z } from 'zod';
@@ -23,9 +25,10 @@ export class TenantController {
   }
 
   private present(t: Awaited<ReturnType<TenantController['load']>>) {
-    const { memberSeq, receiptSeq, refundSeq, invoiceSeq, logoPath, coverImagePath, latitude, longitude, ...rest } = t;
+    const { memberSeq, receiptSeq, refundSeq, invoiceSeq, logoPath, coverImagePath, latitude, longitude, paymentDetails, ...rest } = t;
     return {
       ...rest,
+      paymentDetails: (paymentDetails as GymPaymentDetails | null) ?? null,
       latitude: decimalToNumber(latitude),
       longitude: decimalToNumber(longitude),
       logoUrl: logoPath ? `/api/files/${logoPath}` : null,
@@ -45,7 +48,11 @@ export class TenantController {
     const { before: b, after: a, changed } = diff(this.present(before), body);
     if (!changed.length) return this.present(before);
     const updated = await this.prisma.system.$transaction(async (tx) => {
-      const t = await tx.tenant.update({ where: { id: before.id }, data: body });
+      const { paymentDetails, ...rest } = body;
+      const t = await tx.tenant.update({
+        where: { id: before.id },
+        data: { ...rest, ...(paymentDetails !== undefined ? { paymentDetails: paymentDetails ?? Prisma.DbNull } : {}) },
+      });
       await this.audit.log(
         { action: 'tenant.settings_changed', entityType: 'Tenant', entityId: t.id, summary: `Updated gym settings (${changed.join(', ')})`, before: b, after: a },
         tx,

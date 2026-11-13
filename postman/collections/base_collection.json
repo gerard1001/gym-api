@@ -171,6 +171,14 @@
     {
       "key": "reminderRuleId",
       "value": ""
+    },
+    {
+      "key": "memberLinkToken",
+      "value": ""
+    },
+    {
+      "key": "claimId",
+      "value": ""
     }
   ],
   "item": [
@@ -8136,6 +8144,555 @@
               }
             }
           }
+        }
+      ]
+    },
+    {
+      "name": "Member page & payments to confirm",
+      "description": "Members pay the gym directly and send the transaction ID from their page; staff confirm.",
+      "item": [
+        {
+          "name": "Gym payment details",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/tenant",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tenant"
+              ],
+              "query": []
+            },
+            "description": "settings.manage",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"paymentDetails\": {\n    \"enabled\": true,\n    \"momoPayCode\": \"123456\",\n    \"momoName\": \"POWER GYM\",\n    \"bankName\": \"Bank of Kigali\",\n    \"bankAccount\": \"000-111-222\",\n    \"note\": \"Use your member ID as the reference\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Create member page link",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/members/{{memberId}}/page-link",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "members",
+                "{{memberId}}",
+                "page-link"
+              ],
+              "query": []
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) pm.collectionVariables.set('memberLinkToken', pm.response.json().url.split('/').pop());"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Send member page link (WhatsApp)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/members/{{memberId}}/page-link/send",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "members",
+                "{{memberId}}",
+                "page-link",
+                "send"
+              ],
+              "query": []
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"channel\": \"WHATSAPP\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Stop member page links",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/members/{{memberId}}/page-links",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "members",
+                "{{memberId}}",
+                "page-links"
+              ],
+              "query": []
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Member: my page",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Member-Link",
+                "value": "{{memberLinkToken}}"
+              },
+              {
+                "key": "X-Requested-With",
+                "value": "postman"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/portal/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "portal",
+                "me"
+              ],
+              "query": []
+            },
+            "description": "Header X-Member-Link = token from /m/<token>. No staff auth.",
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "Member: plans",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Member-Link",
+                "value": "{{memberLinkToken}}"
+              },
+              {
+                "key": "X-Requested-With",
+                "value": "postman"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/portal/plans",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "portal",
+                "plans"
+              ],
+              "query": []
+            },
+            "description": "",
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "Member: preview renewal",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Member-Link",
+                "value": "{{memberLinkToken}}"
+              },
+              {
+                "key": "X-Requested-With",
+                "value": "postman"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/portal/preview",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "portal",
+                "preview"
+              ],
+              "query": []
+            },
+            "description": "",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"planId\": \"{{planId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Member: I paid (renewal, MoMo Pay with TxId)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Member-Link",
+                "value": "{{memberLinkToken}}"
+              },
+              {
+                "key": "X-Requested-With",
+                "value": "postman"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/portal/claims",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "portal",
+                "claims"
+              ],
+              "query": []
+            },
+            "description": "",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"kind\": \"RENEW\",\n  \"planId\": \"{{planId}}\",\n  \"amount\": 30000,\n  \"method\": \"MTN_MOMO\",\n  \"reference\": \"31895774143\",\n  \"paidAt\": \"2026-11-13T19:32:00+02:00\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) pm.collectionVariables.set('claimId', pm.response.json().id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Member: I paid (renewal, transfer to number — no ID)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Member-Link",
+                "value": "{{memberLinkToken}}"
+              },
+              {
+                "key": "X-Requested-With",
+                "value": "postman"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/portal/claims",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "portal",
+                "claims"
+              ],
+              "query": []
+            },
+            "description": "A plain MoMo/Airtel transfer to a number has no transaction ID: send payerPhone (number it came from) and paidAt with the time from the SMS. reference OR payerPhone is required.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"kind\": \"RENEW\",\n  \"planId\": \"{{planId}}\",\n  \"amount\": 30000,\n  \"method\": \"MTN_MOMO\",\n  \"payerPhone\": \"0788990915\",\n  \"payerName\": \"Jean Uwase\",\n  \"paidAt\": \"2026-11-13T19:32:00+02:00\",\n  \"note\": \"Sent by my brother\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) pm.collectionVariables.set('claimId', pm.response.json().id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Member: I paid (balance)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Member-Link",
+                "value": "{{memberLinkToken}}"
+              },
+              {
+                "key": "X-Requested-With",
+                "value": "postman"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/portal/claims",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "portal",
+                "claims"
+              ],
+              "query": []
+            },
+            "description": "",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"kind\": \"BALANCE\",\n  \"amount\": 10000,\n  \"method\": \"AIRTEL_MONEY\",\n  \"reference\": \"AM778899\",\n  \"paidAt\": \"2026-11-13T08:15:00+02:00\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Member: cancel my claim",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Member-Link",
+                "value": "{{memberLinkToken}}"
+              },
+              {
+                "key": "X-Requested-With",
+                "value": "postman"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/portal/claims/{{claimId}}/cancel",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "portal",
+                "claims",
+                "{{claimId}}",
+                "cancel"
+              ],
+              "query": []
+            },
+            "description": "",
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "Payments to confirm",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/payment-claims?status=PENDING",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "payment-claims"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "PENDING"
+                }
+              ]
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Confirm payment",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/payment-claims/{{claimId}}/confirm",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "payment-claims",
+                "{{claimId}}",
+                "confirm"
+              ],
+              "query": []
+            },
+            "description": "reference (optional): the transaction ID from the gym's own SMS (e.g. FT Id), recorded on the payment. amount (optional) corrects what was paid. 409 DUPLICATE_REFERENCE if that ID is already on a receipt or another claim.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reference\": \"31894822486\",\n  \"notify\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Reject payment",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/payment-claims/{{claimId}}/reject",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "payment-claims",
+                "{{claimId}}",
+                "reject"
+              ],
+              "query": []
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"No payment with this transaction ID\",\n  \"notify\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Live updates & attention",
+      "item": [
+        {
+          "name": "Needs attention (sidebar badges)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/attention",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "attention"
+              ]
+            },
+            "description": "Counts for badges; a part is null when the caller can't act on it."
+          },
+          "response": []
+        },
+        {
+          "name": "Live updates stream (SSE)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/events",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "events"
+              ]
+            },
+            "description": "Server-Sent Events: ready / change {topics} / resync / ping / ended. Postman shows the stream; in the browser use new EventSource('/api/events', {withCredentials:true})."
+          },
+          "response": []
         }
       ]
     }
