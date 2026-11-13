@@ -3,9 +3,7 @@ import * as bcrypt from 'bcryptjs';
 import { randomBytes } from 'node:crypto';
 import type { z } from 'zod';
 import {
-  diffDays,
   effectivePermissions,
-  todayInTimezone,
   type changePasswordSchema,
   type loginSchema,
   type registerGymSchema,
@@ -20,7 +18,6 @@ import { passwordChanged } from '../mail/emails';
 import { AuthTokensService } from './auth-tokens.service';
 import { SessionService } from './session.service';
 import { SaasService } from '../saas/saas.service';
-import { fromDbDate } from '../common/db-dates';
 
 const BCRYPT_ROUNDS = 12;
 // Used to keep response time similar whether or not the email exists.
@@ -145,10 +142,7 @@ export class AuthService {
     const tenant = c.tenant
       ? await this.prisma.system.tenant.findUniqueOrThrow({ where: { id: c.tenant.id } })
       : null;
-    const plan = c.tenant ? await this.saas.state(c.tenant.id) : null;
-    const due = plan
-      ? await this.prisma.system.saasInvoice.aggregate({ where: { tenantId: c.tenant!.id, status: 'OPEN' }, _sum: { total: true, amountPaid: true }, _min: { dueOn: true } })
-      : null;
+    const gymPlan = c.tenant ? await this.saas.summary(c.tenant.id, c.tenant.timezone) : null;
     const staffBranch = c.staffMembershipId
       ? ((await this.prisma.db.staffMembership.findUnique({ where: { id: c.staffMembershipId }, select: { branch: { select: { id: true, name: true, status: true } } } }))?.branch ?? null)
       : null;
@@ -184,18 +178,11 @@ export class AuthService {
        * The gym's GymPin plan, for banners and upgrade prompts (null = no plan: nothing limited).
        * readOnly: unpaid or ended — show a banner; writes answer 402 GYM_READ_ONLY.
        */
-      gymPlan: plan && {
-        status: plan.status,
-        readOnly: plan.readOnly,
-        plan: { code: plan.plan.code, name: plan.plan.name },
-        features: plan.features,
-        limits: plan.limits,
-        trialEndsAt: plan.trialEndsAt,
-        trialDaysLeft: plan.status === 'TRIALING' && plan.trialEndsAt ? Math.max(0, diffDays(todayInTimezone(c.tenant!.timezone), plan.trialEndsAt) + 1) : null,
-        /** Open GymPin invoices (to pay), and the earliest due date. */
-        amountDue: (due?._sum.total ?? 0) - (due?._sum.amountPaid ?? 0),
-        dueOn: due?._min.dueOn ? fromDbDate(due._min.dueOn) : null,
-      },
+      /**
+       * The gym's GymPin plan for banners / upgrade prompts. null while GymPin billing is OFF:
+       * show nothing about plans. freeAccess set: free (early access or founding gym).
+       */
+      gymPlan,
       gyms: memberships.map((m) => ({
         id: m.tenant.id,
         name: m.tenant.name,

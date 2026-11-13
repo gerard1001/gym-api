@@ -8934,6 +8934,66 @@
       "name": "Platform admin: GymPin billing",
       "item": [
         {
+          "name": "Billing mode (OFF / PREVIEW / ON)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/saas/mode",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "saas",
+                "mode"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"mode\": \"PREVIEW\"\n}"
+            },
+            "description": "OFF: nothing shown or enforced. PREVIEW: plans shown as coming later, nothing charged. ON: every gym (not free-forever) starts a fresh trial of trialDays from today; announce emails the owners."
+          },
+          "response": []
+        },
+        {
+          "name": "Founding gym / lasting discount",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/saas/tenants/{{tenantId}}/deal",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "saas",
+                "tenants",
+                "{{tenantId}}",
+                "deal"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"freeForever\": true,\n  \"discountPercent\": 0,\n  \"note\": \"One of our first gyms\"\n}"
+            },
+            "description": "freeForever: never charged, nothing limited. Otherwise discountPercent applies to every invoice. Going back to paying starts a fresh trial."
+          },
+          "response": []
+        },
+        {
           "name": "Plans",
           "request": {
             "method": "GET",

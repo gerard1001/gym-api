@@ -280,6 +280,8 @@ export type Contract = [
   Expect<Same<Returns<AdminSaasController['tenant']>, S.SaasAdminTenantDetail>>,
   Expect<Same<Returns<AdminSaasController['confirm']>, S.SaasAdminTenantDetail>>,
   Expect<Same<Returns<AdminSaasController['pending']>, S.SaasPendingPayment[]>>,
+  Expect<Same<Returns<AdminSaasController['setMode']>, S.SaasModeResult>>,
+  Expect<Same<Returns<AdminSaasController['deal']>, S.SaasAdminTenantDetail>>,
 
   // before/after are free-form JSON (Prisma JsonValue), too recursive to compare; the rest must match.
   Expect<Same<Omit<Returns<AuditController['list']>['items'][number], 'before' | 'after'>, Omit<S.AuditEntry, 'before' | 'after'>>>,

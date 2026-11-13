@@ -68,7 +68,7 @@ import type {
 import type { Permission, StaffRole } from './permissions';
 import type { OverlapResolution, RevenueGrouping } from './schemas';
 import type { TemplateKey, TemplatePlaceholder } from './message-templates';
-import type { SaasFeature, SaasInterval, SaasLimit, SaasStatus } from './saas';
+import type { SaasBillingMode, SaasFeature, SaasFreeAccess, SaasInterval, SaasLimit, SaasStatus } from './saas';
 
 /** ISO 8601 timestamp, e.g. "2026-11-11T08:30:00.000Z". */
 export type IsoDateTime = string;
@@ -2390,6 +2390,12 @@ export interface Attention {
  * (limit, max, used).
  */
 export interface GymPlanSummary {
+  /** PREVIEW: show plans as "coming later" (nothing charged). gymPlan is null while OFF. */
+  billing: Exclude<SaasBillingMode, 'OFF'>;
+  /** The gym pays nothing: EARLY_ACCESS (PREVIEW) or FOUNDING_GYM (free forever). Show a "free" note, no billing banners. */
+  freeAccess: SaasFreeAccess | null;
+  /** Lasting discount on its invoices. */
+  discountPercent: number;
   status: SaasStatus;
   readOnly: boolean;
   plan: { code: string; name: string };
@@ -2445,6 +2451,8 @@ export interface SaasInvoiceInfo {
   periodStart: CalendarDate;
   periodEnd: CalendarDate;
   subtotal: number;
+  /** The gym's lasting discount. */
+  discountAmount: number;
   /** Taken from the gym's GymPin credit. */
   creditApplied: number;
   vatRate: number;
@@ -2481,8 +2489,15 @@ export interface SaasPayTo {
   note?: string | null;
 }
 
-/** GET /saas (settings.manage): the gym's GymPin plan, usage and invoices. */
+/**
+ * GET /saas (settings.manage): the gym's GymPin plan, usage and invoices. 404 BILLING_OFF while
+ * billing is OFF (hide the page). PREVIEW / founding gym: freeAccess set, nothing to pay; plan
+ * changes and payments answer 409 BILLING_NOT_ACTIVE.
+ */
 export interface SaasOverview {
+  billing: SaasBillingMode;
+  freeAccess: SaasFreeAccess | null;
+  discountPercent: number;
   status: SaasStatus;
   readOnly: boolean;
   plan: SaasPlanInfo;
@@ -2536,6 +2551,10 @@ export interface SaasAdminTenantRow {
   /** Payments the gym reported, waiting for confirmation. */
   pendingPayments: number;
   creditBalance: number;
+  /** Founding gym: never charged. */
+  freeForever: boolean;
+  discountPercent: number;
+  dealNote: string | null;
 }
 
 /** GET /admin/saas/tenants/:id (and the answer of every admin action on a gym): all invoices. */
@@ -2551,6 +2570,8 @@ export interface SaasPendingPayment extends SaasPaymentInfo {
 
 /** GET/PUT /admin/saas/settings */
 export interface SaasSettingsInfo {
+  /** Change with PUT /admin/saas/mode. */
+  mode: SaasBillingMode;
   trialDays: number;
   trialPlanCode: string;
   graceDays: number;
@@ -2562,4 +2583,12 @@ export interface SaasSettingsInfo {
 /** GET /admin/saas/plans: every plan, with how many gyms use it. */
 export interface SaasAdminPlan extends SaasPlanInfo {
   gyms: number;
+}
+
+/** PUT /admin/saas/mode */
+export interface SaasModeResult {
+  mode: SaasBillingMode;
+  previous: SaasBillingMode;
+  /** Gyms that started a fresh trial (when turned ON). */
+  gymsStarted: number;
 }

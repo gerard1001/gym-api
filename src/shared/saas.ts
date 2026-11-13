@@ -28,3 +28,14 @@ export type SaasStatus = (typeof SAAS_STATUSES)[number];
 
 /** How gyms may pay GymPin (no card processing yet). */
 export const SAAS_PAYMENT_METHODS = ['MTN_MOMO', 'AIRTEL_MONEY', 'BANK_TRANSFER'] as const;
+
+/**
+ * Whether GymPin charges gyms yet (platform admin setting).
+ * OFF: nothing about plans or billing is shown or enforced (early access, everything free).
+ * PREVIEW: plans and prices are shown as "coming later"; nothing is charged or limited.
+ * ON: trials, invoices, limits and read-only when unpaid.
+ */
+export const SAAS_BILLING_MODES = ['OFF', 'PREVIEW', 'ON'] as const;
+export type SaasBillingMode = (typeof SAAS_BILLING_MODES)[number];
+/** Why a gym is not charged: everyone free (early access) or this gym (founding gym). */
+export type SaasFreeAccess = 'EARLY_ACCESS' | 'FOUNDING_GYM';

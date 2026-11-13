@@ -1,6 +1,6 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import type { Prisma, SaasPlan } from '@prisma/client';
-import { addDays, diffDays, SAAS_FEATURE_LABELS, todayInTimezone, type SaasFeature, type SaasLimit, type SaasPayTo, type SaasStatus } from '../shared';
+import { addDays, diffDays, SAAS_FEATURE_LABELS, SAAS_FEATURES, type SaasFreeAccess, todayInTimezone, type SaasFeature, type GymPlanSummary, type SaasBillingMode, type SaasLimit, type SaasPayTo, type SaasStatus } from '../shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { AppError } from '../common/errors';
 import { currentTenant } from '../common/request-context';
@@ -8,6 +8,8 @@ import { fromDbDate, toDbDate } from '../common/db-dates';
 import { zonedDayStart } from '../common/tz';
 
 export interface SaasSettings {
+  /** OFF until GymPin starts charging (set with PUT /admin/saas/mode). */
+  mode: SaasBillingMode;
   trialDays: number;
   trialPlanCode: string;
   graceDays: number;
@@ -17,6 +19,7 @@ export interface SaasSettings {
 }
 
 export const SAAS_SETTINGS_DEFAULTS: SaasSettings = {
+  mode: 'OFF',
   trialDays: 14,
   trialPlanCode: 'GROWTH',
   graceDays: 7,
@@ -83,12 +86,16 @@ export class SaasService {
     else this.cache.clear();
   }
 
-  /** null = the gym has no GymPin subscription (treated as everything allowed). */
+  /**
+   * What is enforced for the gym. null = nothing limited: billing not ON yet, a free-forever
+   * (founding) gym, or no GymPin subscription.
+   */
   async state(tenantId: string): Promise<GymPlanState | null> {
     const hit = this.cache.get(tenantId);
     if (hit && Date.now() - hit.at < CACHE_MS) return hit.state;
-    const sub = await this.prisma.system.tenantSaasSubscription.findUnique({ where: { tenantId }, include: { plan: true } });
-    const state: GymPlanState | null = sub
+    const mode = (await this.settings()).mode;
+    const sub = mode === 'ON' ? await this.prisma.system.tenantSaasSubscription.findUnique({ where: { tenantId }, include: { plan: true } }) : null;
+    const state: GymPlanState | null = sub && !sub.freeForever
       ? {
           status: sub.status as SaasStatus,
           readOnly: sub.status === 'SUSPENDED' || sub.status === 'CANCELLED',
@@ -192,6 +199,51 @@ export class SaasService {
       HttpStatus.PAYMENT_REQUIRED,
       { limit, max, used, plan: s.plan.code },
     );
+  }
+
+  /**
+   * For /auth/me banners. null when billing is OFF (show nothing about plans). PREVIEW and
+   * free-forever gyms get freeAccess and nothing limited.
+   */
+  async summary(tenantId: string, timezone: string): Promise<GymPlanSummary | null> {
+    const st = await this.settings();
+    if (st.mode === 'OFF') return null;
+    const sub = await this.prisma.system.tenantSaasSubscription.findUnique({ where: { tenantId }, include: { plan: true } });
+    if (!sub) return null;
+    const plan = { code: sub.plan.code, name: sub.plan.name };
+    const freeAccess: SaasFreeAccess | null = st.mode === 'PREVIEW' ? 'EARLY_ACCESS' : sub.freeForever ? 'FOUNDING_GYM' : null;
+    if (freeAccess) {
+      return {
+        billing: st.mode,
+        freeAccess,
+        status: 'ACTIVE' as SaasStatus,
+        readOnly: false,
+        plan,
+        features: [...SAAS_FEATURES] as SaasFeature[],
+        limits: { members: null, branches: null, staff: null, messages: null } as Record<SaasLimit, number | null>,
+        trialEndsAt: null,
+        trialDaysLeft: null,
+        amountDue: 0,
+        dueOn: null,
+        discountPercent: sub.discountPercent,
+      };
+    }
+    const due = await this.prisma.system.saasInvoice.aggregate({ where: { tenantId, status: 'OPEN' }, _sum: { total: true, amountPaid: true }, _min: { dueOn: true } });
+    const trialEndsAt = fromDbDate(sub.trialEndsAt);
+    return {
+      billing: st.mode,
+      freeAccess,
+      status: sub.status as SaasStatus,
+      readOnly: sub.status === 'SUSPENDED' || sub.status === 'CANCELLED',
+      plan,
+      features: sub.plan.features as SaasFeature[],
+      limits: planLimits(sub.plan),
+      trialEndsAt,
+      trialDaysLeft: sub.status === 'TRIALING' && trialEndsAt ? Math.max(0, diffDays(todayInTimezone(timezone), trialEndsAt) + 1) : null,
+      amountDue: (due._sum.total ?? 0) - (due._sum.amountPaid ?? 0),
+      dueOn: due._min.dueOn ? fromDbDate(due._min.dueOn) : null,
+      discountPercent: sub.discountPercent,
+    };
   }
 
   /** New gym: free trial on the trial plan (inside the registration transaction). */

@@ -2069,6 +2069,12 @@ model TenantSaasSubscription {
   scheduledInterval  String?   @db.VarChar(10)
   /// Money GymPin owes the gym (overpayment, goodwill); used on the next invoices.
   creditBalance      Int       @default(0)
+  /// Founding gym: never charged, nothing limited (a thank-you to early gyms).
+  freeForever        Boolean   @default(false)
+  /// Lasting discount on every invoice (0–100), e.g. for founding gyms that do pay.
+  discountPercent    Int       @default(0)
+  /// Why (free forever / discount), for the admins.
+  dealNote           String?
   suspendedAt        DateTime? @db.Timestamptz(3)
   createdAt          DateTime  @default(now()) @db.Timestamptz(3)
   updatedAt          DateTime  @updatedAt @db.Timestamptz(3)
@@ -2094,6 +2100,8 @@ model SaasInvoice {
   periodStart  DateTime  @db.Date
   periodEnd    DateTime  @db.Date
   subtotal     Int
+  /// The gym's lasting discount (discountPercent) on this invoice.
+  discountAmount Int     @default(0)
   /// Credit used from the gym's balance.
   creditApplied Int      @default(0)
   vatRate      Decimal   @default(0) @db.Decimal(5, 2)

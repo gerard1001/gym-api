@@ -7,7 +7,9 @@ import {
   PAYMENT_METHOD_LABELS,
   periodEndDate,
   todayInTimezone,
+  type SaasBillingMode,
   type SaasFeature,
+  type SaasFreeAccess,
   type SaasInterval,
   type SaasLimit,
   type SaasStatus,
@@ -132,8 +134,10 @@ export class SaasBillingService implements OnModuleInit, OnModuleDestroy {
     try {
       const inv = await this.db.$transaction(async (tx) => {
         const fresh = await tx.tenantSaasSubscription.findUniqueOrThrow({ where: { id: sub.id } });
-        const creditApplied = Math.min(fresh.creditBalance, input.subtotal);
-        const taxable = input.subtotal - creditApplied;
+        const discountAmount = Math.round((input.subtotal * fresh.discountPercent) / 100);
+        const afterDiscount = input.subtotal - discountAmount;
+        const creditApplied = Math.min(fresh.creditBalance, afterDiscount);
+        const taxable = afterDiscount - creditApplied;
         const vatAmount = Math.round((taxable * st.vatRate) / 100);
         const total = taxable + vatAmount;
         if (creditApplied) await tx.tenantSaasSubscription.update({ where: { id: sub.id }, data: { creditBalance: { decrement: creditApplied } } });
@@ -148,6 +152,7 @@ export class SaasBillingService implements OnModuleInit, OnModuleDestroy {
             periodStart: toDbDate(input.periodStart),
             periodEnd: toDbDate(input.periodEnd),
             subtotal: input.subtotal,
+            discountAmount,
             creditApplied,
             vatRate: st.vatRate,
             vatAmount,
@@ -185,6 +190,8 @@ export class SaasBillingService implements OnModuleInit, OnModuleDestroy {
 
   async runAll() {
     if (this.running) return;
+    // Nothing moves until GymPin starts charging (admin: billing mode ON).
+    if ((await this.saas.settings()).mode !== 'ON') return;
     this.running = true;
     try {
       await withLease(this.db, 'saas-billing', 30, async () => {
@@ -210,7 +217,7 @@ export class SaasBillingService implements OnModuleInit, OnModuleDestroy {
     const tz = sub.tenant.timezone;
     const today = todayInTimezone(tz);
     const st = await this.saas.settings();
-    if (sub.status === 'CANCELLED') return sub;
+    if (sub.status === 'CANCELLED' || sub.freeForever) return sub;
 
     let boundary = fromDbDate(sub.currentPeriodEnd) ?? fromDbDate(sub.trialEndsAt);
     if (!boundary) return sub;
@@ -349,6 +356,8 @@ export class SaasBillingService implements OnModuleInit, OnModuleDestroy {
       periodStart: fromDbDate(i.periodStart)!,
       periodEnd: fromDbDate(i.periodEnd)!,
       subtotal: i.subtotal,
+      /** The gym's lasting discount. */
+      discountAmount: i.discountAmount,
       creditApplied: i.creditApplied,
       vatRate: Number(i.vatRate),
       vatAmount: i.vatAmount,
@@ -378,14 +387,21 @@ export class SaasBillingService implements OnModuleInit, OnModuleDestroy {
     const trialEndsAt = fromDbDate(sub.trialEndsAt);
     const limits = planLimits(sub.plan);
     const periodEndOn = fromDbDate(sub.currentPeriodEnd) ?? trialEndsAt;
+    const freeAccess: SaasFreeAccess | null = st.mode !== 'ON' ? 'EARLY_ACCESS' : sub.freeForever ? 'FOUNDING_GYM' : null;
+    const charging = !freeAccess;
     return {
-      status: sub.status as SaasStatus,
-      readOnly: sub.status === 'SUSPENDED' || sub.status === 'CANCELLED',
+      /** OFF / PREVIEW: nothing is charged or limited yet. */
+      billing: st.mode,
+      /** Set when this gym pays nothing (early access for everyone, or a founding gym). */
+      freeAccess,
+      discountPercent: sub.discountPercent,
+      status: (charging ? sub.status : 'ACTIVE') as SaasStatus,
+      readOnly: charging && (sub.status === 'SUSPENDED' || sub.status === 'CANCELLED'),
       plan: this.presentPlan(sub.plan),
       interval: sub.interval as SaasInterval,
       trialEndsAt,
       /** Including today; null when not trialing. */
-      trialDaysLeft: sub.status === 'TRIALING' && trialEndsAt ? Math.max(0, diffDays(today, trialEndsAt) + 1) : null,
+      trialDaysLeft: charging && sub.status === 'TRIALING' && trialEndsAt ? Math.max(0, diffDays(today, trialEndsAt) + 1) : null,
       currentPeriodStart: fromDbDate(sub.currentPeriodStart),
       currentPeriodEnd: fromDbDate(sub.currentPeriodEnd),
       cancelAtPeriodEnd: sub.cancelAtPeriodEnd,
@@ -397,7 +413,7 @@ export class SaasBillingService implements OnModuleInit, OnModuleDestroy {
       /** Limits already passed (e.g. after a downgrade): adding more is blocked. */
       overLimits: (Object.keys(limits) as SaasLimit[]).filter((k) => limits[k] != null && usage[k] > limits[k]!),
       invoices: invoices.map((i) => this.presentInvoice(i, today)),
-      amountDue: invoices.filter((i) => i.status === 'OPEN').reduce((s, i) => s + Math.max(0, i.total - i.amountPaid), 0),
+      amountDue: charging ? invoices.filter((i) => i.status === 'OPEN').reduce((s, i) => s + Math.max(0, i.total - i.amountPaid), 0) : 0,
       payTo: st.payTo,
       vatRate: st.vatRate,
       graceDays: st.graceDays,
@@ -406,13 +422,23 @@ export class SaasBillingService implements OnModuleInit, OnModuleDestroy {
 
   // ---------- Gym side ----------
 
-  /** GET /saas */
+  /** GET /saas: 404 BILLING_OFF while GymPin billing is OFF. */
   async overview() {
+    if ((await this.saas.settings()).mode === 'OFF') throw new AppError('BILLING_OFF', 'GymPin is free during early access', HttpStatus.NOT_FOUND);
     return this.overviewFor(currentTenant().id);
   }
 
-  /** GET /saas/plans and GET /public/saas-plans */
+  /** Changing plan / paying only while GymPin is charging this gym. */
+  private async assertCharging(tenantId: string) {
+    const st = await this.saas.settings();
+    const sub = await this.db.tenantSaasSubscription.findUnique({ where: { tenantId }, select: { freeForever: true } });
+    if (st.mode !== 'ON') throw new AppError('BILLING_NOT_ACTIVE', 'GymPin is free during early access — nothing to choose or pay yet', HttpStatus.CONFLICT);
+    if (sub?.freeForever) throw new AppError('BILLING_NOT_ACTIVE', 'Your gym uses GymPin for free as a founding gym', HttpStatus.CONFLICT);
+  }
+
+  /** GET /saas/plans and GET /public/saas-plans: empty while billing is OFF (no pricing shown). */
   async publicPlans() {
+    if ((await this.saas.settings()).mode === 'OFF') return [];
     const rows = await this.db.saasPlan.findMany({ where: { status: 'ACTIVE', isPublic: true }, orderBy: [{ sortOrder: 'asc' }, { monthlyPrice: 'asc' }] });
     return rows.map((p) => this.presentPlan(p));
   }
@@ -440,6 +466,7 @@ export class SaasBillingService implements OnModuleInit, OnModuleDestroy {
   async changePlan(input: z.infer<typeof saasChangePlanSchema>) {
     this.assertOwner();
     const tenant = currentTenant();
+    await this.assertCharging(tenant.id);
     const sub = await this.loadSub(tenant.id);
     const plan = await this.db.saasPlan.findUnique({ where: { id: input.planId } });
     if (!plan || plan.status !== 'ACTIVE' || (!plan.isPublic && plan.id !== sub.planId)) throw new AppError('PLAN_NOT_AVAILABLE', 'This plan is not available', HttpStatus.BAD_REQUEST);
@@ -491,6 +518,7 @@ export class SaasBillingService implements OnModuleInit, OnModuleDestroy {
   async cancel() {
     this.assertOwner();
     const tenant = currentTenant();
+    await this.assertCharging(tenant.id);
     const sub = await this.loadSub(tenant.id);
     if (sub.status === 'CANCELLED') throw new AppError('ALREADY_CANCELLED', 'The GymPin plan has already ended', HttpStatus.CONFLICT);
     await this.db.tenantSaasSubscription.update({ where: { id: sub.id }, data: { cancelAtPeriodEnd: true, scheduledPlanId: null, scheduledInterval: null } });
@@ -504,6 +532,7 @@ export class SaasBillingService implements OnModuleInit, OnModuleDestroy {
   async resume() {
     this.assertOwner();
     const tenant = currentTenant();
+    await this.assertCharging(tenant.id);
     const sub = await this.loadSub(tenant.id);
     if (sub.status === 'CANCELLED') throw new AppError('ALREADY_CANCELLED', 'The plan has ended — choose a plan to start again', HttpStatus.CONFLICT);
     if (!sub.cancelAtPeriodEnd) throw new AppError('NOT_CANCELLED', 'The plan is not cancelled', HttpStatus.CONFLICT);
@@ -516,6 +545,7 @@ export class SaasBillingService implements OnModuleInit, OnModuleDestroy {
   /** POST /saas/invoices/:id/payments: "we paid" for a platform admin to confirm. */
   async reportPayment(invoiceId: string, input: z.infer<typeof saasReportPaymentSchema>) {
     const tenant = currentTenant();
+    await this.assertCharging(tenant.id);
     const inv = await this.db.saasInvoice.findFirst({ where: { id: invoiceId, tenantId: tenant.id } });
     if (!inv) throw notFound('Invoice');
     if (inv.status !== 'OPEN') throw new AppError('INVOICE_NOT_OPEN', `This invoice is ${inv.status === 'PAID' ? 'already paid' : 'void'}`, HttpStatus.CONFLICT);
@@ -618,6 +648,9 @@ export class SaasBillingService implements OnModuleInit, OnModuleDestroy {
         oldestDueOn: o?._min.dueOn ? fromDbDate(o._min.dueOn) : null,
         pendingPayments: pendingBy.get(s.tenantId) ?? 0,
         creditBalance: s.creditBalance,
+        freeForever: s.freeForever,
+        discountPercent: s.discountPercent,
+        dealNote: s.dealNote,
       };
     });
   }
@@ -734,6 +767,70 @@ export class SaasBillingService implements OnModuleInit, OnModuleDestroy {
     await this.audit.log({ tenantId, action: 'gympin_plan.changed', entityType: 'Tenant', entityId: tenantId, summary: `GymPin moved the gym to ${plan.name} (${interval})`, reason });
     this.saas.invalidate(tenantId);
     await this.refresh(tenantId);
+    return this.adminTenant(tenantId);
+  }
+
+  // ---------- Billing mode & founding gyms ----------
+
+  /**
+   * PUT /admin/saas/mode. Turning ON starts a fresh trial for every gym (free-forever ones excepted)
+   * from today, voids anything left from before, and emails the owners.
+   */
+  async setMode(mode: SaasBillingMode, trialDays: number | undefined, announce: boolean) {
+    const before = (await this.saas.settings()).mode;
+    const st = await this.saas.saveSettings({ mode });
+    let gymsStarted = 0;
+    if (mode === 'ON' && before !== 'ON') {
+      const days = trialDays ?? st.trialDays;
+      const subs = await this.db.tenantSaasSubscription.findMany({ where: { freeForever: false, tenant: { status: 'ACTIVE' } }, include: { tenant: { select: { name: true, timezone: true } } } });
+      for (const s of subs) {
+        const today = todayInTimezone(s.tenant.timezone);
+        const ends = addDays(today, Math.max(0, days - 1));
+        await this.db.saasInvoice.updateMany({ where: { tenantId: s.tenantId, status: 'OPEN', amountPaid: 0 }, data: { status: 'VOID', voidReason: 'GymPin billing started' } });
+        await this.db.tenantSaasSubscription.update({
+          where: { id: s.id },
+          data: { status: 'TRIALING', trialEndsAt: toDbDate(ends), currentPeriodStart: null, currentPeriodEnd: null, cancelAtPeriodEnd: false, scheduledPlanId: null, scheduledInterval: null, suspendedAt: null },
+        });
+        gymsStarted++;
+        if (announce) {
+          await this.noticeOnce(s.tenantId, `billing-start:${today}`, (name) => emails.saasBillingStarting({ name, gymName: s.tenant.name, trialEndsOn: ends, days, billingUrl: this.billingUrl() }), 'saas-billing-start');
+        }
+      }
+    }
+    this.saas.invalidate();
+    await this.audit.log({ tenantId: null, action: 'gympin_billing.mode_changed', entityType: 'PlatformSetting', entityId: null, summary: `GymPin billing: ${before} → ${mode}${gymsStarted ? ` (${gymsStarted} gyms start a ${trialDays ?? st.trialDays}-day trial)` : ''}` });
+    return { mode, previous: before, gymsStarted };
+  }
+
+  /** POST /admin/saas/tenants/:id/deal: founding gym (free forever) and/or lasting discount. */
+  async setDeal(tenantId: string, input: { freeForever: boolean; discountPercent: number; note?: string | null }) {
+    const sub = await this.loadSub(tenantId);
+    const st = await this.saas.settings();
+    const today = todayInTimezone(sub.tenant.timezone);
+    await this.db.tenantSaasSubscription.update({
+      where: { id: sub.id },
+      data: {
+        freeForever: input.freeForever,
+        discountPercent: input.discountPercent,
+        dealNote: input.note ?? null,
+        ...(input.freeForever
+          ? { status: 'ACTIVE', suspendedAt: null, cancelAtPeriodEnd: false }
+          : sub.freeForever
+            ? // Back to paying: a fresh trial first, never a surprise invoice.
+              { status: 'TRIALING', trialEndsAt: toDbDate(addDays(today, Math.max(0, st.trialDays - 1))), currentPeriodStart: null, currentPeriodEnd: null, suspendedAt: null }
+            : {}),
+      },
+    });
+    if (input.freeForever) await this.voidOpenRenewals(tenantId, 'Founding gym: free forever');
+    await this.audit.log({
+      tenantId,
+      action: 'gympin_billing.deal_changed',
+      entityType: 'Tenant',
+      entityId: tenantId,
+      summary: input.freeForever ? 'GymPin: founding gym, free forever' : `GymPin: ${input.discountPercent}% lasting discount${sub.freeForever ? ' (no longer free forever)' : ''}`,
+      reason: input.note ?? null,
+    });
+    this.saas.invalidate(tenantId);
     return this.adminTenant(tenantId);
   }
 }

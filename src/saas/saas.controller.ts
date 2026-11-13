@@ -5,6 +5,8 @@ import {
   saasAdminChangePlanSchema,
   saasChangePlanSchema,
   saasCreditSchema,
+  saasDealSchema,
+  saasModeSchema,
   saasExtendTrialSchema,
   saasPlanSchema,
   saasRecordPaymentSchema,
@@ -110,6 +112,12 @@ export class AdminSaasController {
     return this.billing.saveSettings(body);
   }
 
+  /** OFF / PREVIEW / ON. Turning ON gives every gym a fresh trial and emails the owners. */
+  @Put('mode')
+  setMode(@Body(new ZodPipe(saasModeSchema)) body: z.infer<typeof saasModeSchema>) {
+    return this.billing.setMode(body.mode, body.trialDays, body.announce);
+  }
+
   @Get('tenants')
   tenants(@Query(new ZodPipe(saasTenantListQuerySchema)) q: z.infer<typeof saasTenantListQuerySchema>) {
     return this.billing.adminTenants(q);
@@ -124,6 +132,13 @@ export class AdminSaasController {
   @HttpCode(200)
   credit(@Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(saasCreditSchema)) body: z.infer<typeof saasCreditSchema>) {
     return this.billing.addCredit(id, body.amount, body.reason);
+  }
+
+  /** Founding gym (free forever) and/or a lasting discount. */
+  @Post('tenants/:id/deal')
+  @HttpCode(200)
+  deal(@Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(saasDealSchema)) body: z.infer<typeof saasDealSchema>) {
+    return this.billing.setDeal(id, body);
   }
 
   @Post('tenants/:id/extend-trial')

@@ -213,3 +213,19 @@ export function saasPaymentReported(p: { gymName: string; amount: number; method
     }),
   };
 }
+
+export function saasBillingStarting(p: { name: string | null; gymName: string; trialEndsOn: string; days: number; billingUrl: string }) {
+  return {
+    subject: `GymPin plans are starting — ${p.gymName} has ${p.days} free days`,
+    ...render({
+      preheader: `Free until ${p.trialEndsOn}, then choose a plan.`,
+      heading: `Thank you for using GymPin, ${first(p.name)}!`,
+      lines: [
+        `GymPin has been free during early access. We are now starting paid plans, so we can keep improving it and support your gym.`,
+        `${p.gymName} keeps everything free for ${p.days} more days, until ${p.trialEndsOn}. Before then, choose the plan that fits you — nothing changes for your members, payments or history.`,
+      ],
+      button: { label: 'See the plans', url: p.billingUrl },
+      after: ['Questions? Just reply to this email.'],
+    }),
+  };
+}

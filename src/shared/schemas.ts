@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { SAAS_FEATURES, SAAS_INTERVALS, SAAS_PAYMENT_METHODS, SAAS_STATUSES } from './saas';
+import { SAAS_BILLING_MODES, SAAS_FEATURES, SAAS_INTERVALS, SAAS_PAYMENT_METHODS, SAAS_STATUSES } from './saas';
 import { ASSIGNABLE_ROLES, PERMISSIONS } from './permissions';
 import {
   CLASS_STATUSES,
@@ -1719,4 +1719,21 @@ export const saasRecordPaymentSchema = z.object({
 export const saasTenantListQuerySchema = z.object({
   status: z.enum([...SAAS_STATUSES, 'all']).default('all'),
   q: z.string().trim().max(100).optional(),
+});
+
+/**
+ * PUT /admin/saas/mode. Turning ON gives every gym (except free-forever ones) a fresh trial of
+ * `trialDays` from today and emails the owners (announce), so nobody gets a surprise invoice.
+ */
+export const saasModeSchema = z.object({
+  mode: z.enum(SAAS_BILLING_MODES),
+  trialDays: z.number().int().min(1).max(180).optional(),
+  announce: z.boolean().default(true),
+});
+
+/** POST /admin/saas/tenants/:id/deal: founding gym (free forever) and/or a lasting discount. */
+export const saasDealSchema = z.object({
+  freeForever: z.boolean(),
+  discountPercent: z.number().int().min(0).max(100).default(0),
+  note: optionalText(300),
 });
