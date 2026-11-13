@@ -454,6 +454,20 @@ export const createFreezeSchema = z.object({
   endDate: calendarDate.nullable().optional(),
   reason: trimmed(500).min(3, 'Give a reason'),
 });
+/**
+ * POST /subscriptions/:id/freezes/:freezeId/unfreeze-days: the member is NOT frozen on these days
+ * (e.g. they came in). Shortens the freeze at either end, splits it in two when the days are in the
+ * middle, or removes it when every day is unfrozen. The membership end moves back accordingly.
+ */
+export const unfreezeDaysSchema = z
+  .object({
+    from: calendarDate,
+    /** Last day to unfreeze (default: just `from`). */
+    to: calendarDate.optional(),
+    reason: trimmed(500).min(3, 'Give a reason'),
+  })
+  .refine((v) => !v.to || v.to >= v.from, { path: ['to'], message: 'Must be on or after the first day' });
+
 export const endFreezeSchema = z.object({
   /** Day the member is back (default today). The freeze covers the days before it. */
   returnDate: calendarDate.optional(),
@@ -1760,6 +1774,18 @@ export const memberCalendarQuerySchema = z
 export const renewalsCalendarQuerySchema = z
   .object({ from: calendarDate.optional(), to: calendarDate.optional(), branchId: z.string().uuid().optional() })
   .refine((v) => !v.from || !v.to || v.from <= v.to, { path: ['to'], message: 'Must be on or after the start' });
+
+/**
+ * POST /attendance/manual (attendance.override): a visit that happened but was not recorded
+ * (paper log during a blackout, forgot to scan). Up to 60 days back; never counted twice.
+ */
+export const addPastVisitSchema = z.object({
+  memberId: z.string().uuid(),
+  /** When they came (date and time). */
+  checkedInAt: z.string().datetime({ offset: true, message: 'Enter the date and time of the visit' }),
+  branchId: z.string().uuid().optional(),
+  reason: trimmed(500).min(3, 'Say why it is added later, e.g. "Power cut, from the paper list"'),
+});
 
 /** GET /attendance/now: checked in within the last `hours` and not checked out. */
 export const attendanceNowQuerySchema = z.object({

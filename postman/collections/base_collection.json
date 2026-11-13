@@ -9613,6 +9613,65 @@
             "description": "Member page."
           },
           "response": []
+        },
+        {
+          "name": "Unfreeze days",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/subscriptions/{{subscriptionId}}/freezes/{{freezeId}}/unfreeze-days",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "subscriptions",
+                "{{subscriptionId}}",
+                "freezes",
+                "{{freezeId}}",
+                "unfreeze-days"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"from\": \"2026-11-20\",\n  \"to\": \"2026-11-21\",\n  \"reason\": \"Came to train\"\n}"
+            },
+            "description": "Shortens the freeze at either end, splits it around middle days, or removes it if every day is unfrozen. subscriptions.adjust."
+          },
+          "response": []
+        },
+        {
+          "name": "Add a missed visit",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/attendance/manual",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "attendance",
+                "manual"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"memberId\": \"{{memberId}}\",\n  \"checkedInAt\": \"2026-11-12T18:30:00+02:00\",\n  \"reason\": \"Power cut, from the paper list\"\n}"
+            },
+            "description": "attendance.override. Up to 60 days back; 409 DUPLICATE_VISIT if one is recorded within 10 minutes."
+          },
+          "response": []
         }
       ]
     }

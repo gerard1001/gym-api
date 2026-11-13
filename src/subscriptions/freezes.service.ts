@@ -1,7 +1,7 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import type { MemberFreeze } from '@prisma/client';
 import type { z } from 'zod';
-import { addDays, diffDays, type CalendarDate, type createFreezeSchema, type endFreezeSchema } from '../shared';
+import { addDays, diffDays, type CalendarDate, type createFreezeSchema, type endFreezeSchema, type unfreezeDaysSchema } from '../shared';
 import { PrismaService, type ScopedTx } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { AppError, notFound } from '../common/errors';
@@ -172,6 +172,71 @@ export class FreezesService {
           summary: `${ended ? 'Unfroze' : 'Changed freeze on'} ${sub.planName} for ${sub.member.fullName}: ${days} frozen days, now ends ${newEnd}`,
           before: { endDate: fromDbDate(freeze.endDate), extendedDays: freeze.extendedDays },
           after: { endDate: lastDay, extendedDays: days, subscriptionEndDate: newEnd },
+        },
+        tx,
+      );
+      return this.result(tx, subscriptionId, f);
+    });
+  }
+
+  /**
+   * The member is not frozen on [from, to] after all (e.g. they came in): the freeze is shortened at
+   * either end, split in two around days in the middle, or cancelled when nothing is left. The
+   * membership end date moves back by the days no longer frozen.
+   */
+  async unfreezeDays(subscriptionId: string, freezeId: string, input: z.infer<typeof unfreezeDaysSchema>) {
+    const sub = await this.subs.load(subscriptionId);
+    const freeze = await this.loadFreeze(subscriptionId, freezeId);
+    if (freeze.status !== 'ACTIVE' && freeze.status !== 'ENDED') throw new AppError('FREEZE_NOT_ACTIVE', 'This freeze was cancelled', HttpStatus.CONFLICT);
+    const fStart = fromDbDate(freeze.startDate);
+    const fEnd = fromDbDate(freeze.endDate); // null = open-ended
+    const from = input.from < fStart ? fStart : input.from;
+    const to = input.to ?? input.from;
+    if (to < fStart || (fEnd && from > fEnd)) {
+      throw new AppError('NOT_FROZEN', `These days are not in this freeze (${fStart} → ${fEnd ?? 'open'})`, HttpStatus.BAD_REQUEST, { fieldErrors: { from: 'Not frozen' } });
+    }
+    const left = from > fStart ? { start: fStart, end: addDays(from, -1) } : null;
+    const right = !fEnd || to < fEnd ? { start: addDays(to, 1), end: fEnd } : null;
+    if (!left && !right) return this.cancel(subscriptionId, freezeId, input.reason);
+
+    const keep = left ?? right!;
+    const extra = left && right ? right : null;
+    const days = frozenDays(keep.start, keep.end) + (extra ? frozenDays(extra.start, extra.end) : 0);
+    const delta = days - freeze.extendedDays;
+    const oldEnd = fromDbDate(sub.endDate);
+    const newEnd = addDays(oldEnd, delta);
+    const removed = frozenDays(from, to > (fEnd ?? to) ? fEnd! : to);
+    return this.prisma.db.$transaction(async (tx) => {
+      const f = await tx.memberFreeze.update({
+        where: { id: freezeId },
+        data: { startDate: toDbDate(keep.start), endDate: keep.end ? toDbDate(keep.end) : null, extendedDays: frozenDays(keep.start, keep.end) },
+      });
+      if (extra) {
+        await tx.memberFreeze.create({
+          data: {
+            tenantId: currentTenant().id,
+            subscriptionId,
+            startDate: toDbDate(extra.start),
+            endDate: extra.end ? toDbDate(extra.end) : null,
+            reason: freeze.reason,
+            status: freeze.status,
+            extendedDays: frozenDays(extra.start, extra.end),
+            approvedById: ctx().userId ?? null,
+          },
+        });
+      }
+      if (delta) await tx.subscription.update({ where: { id: subscriptionId }, data: { endDate: toDbDate(newEnd) } });
+      await this.subs.pushQueued(tx, sub, oldEnd, newEnd);
+      await this.subs.recordAdjustment(tx, sub, 'UNFREEZE', { startDate: sub.startDate, endDate: toDbDate(newEnd) }, `Unfroze ${from === to ? from : `${from} → ${to}`}: ${input.reason}`);
+      await this.audit.log(
+        {
+          action: 'subscription.freeze_changed',
+          entityType: 'Member',
+          entityId: sub.memberId,
+          summary: `Unfroze ${removed} day${removed === 1 ? '' : 's'} (${from === to ? from : `${from} → ${to}`}) of ${sub.planName} for ${sub.member.fullName}${extra ? ', freeze split in two' : ''}; now ends ${newEnd}`,
+          before: { startDate: fStart, endDate: fEnd, extendedDays: freeze.extendedDays },
+          after: { kept: keep, split: extra, subscriptionEndDate: newEnd },
+          reason: input.reason,
         },
         tx,
       );

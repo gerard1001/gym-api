@@ -1,6 +1,6 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
 import type { z } from 'zod';
-import { attendanceListQuerySchema, checkInSchema, doorStatusQuerySchema, reasonSchema } from '../shared';
+import { addPastVisitSchema, attendanceListQuerySchema, checkInSchema, doorStatusQuerySchema, reasonSchema } from '../shared';
 import { RequirePermissions } from '../common/decorators';
 import { ZodPipe } from '../common/zod.pipe';
 import { AttendanceService } from './attendance.service';
@@ -34,6 +34,13 @@ export class AttendanceController {
   @RequirePermissions('members.view')
   list(@Query(new ZodPipe(attendanceListQuerySchema)) q: z.infer<typeof attendanceListQuerySchema>) {
     return this.attendance.list(q);
+  }
+
+  /** A visit that happened but was not recorded (paper list, forgot to scan). */
+  @Post('attendance/manual')
+  @RequirePermissions('attendance.override')
+  addPastVisit(@Body(new ZodPipe(addPastVisitSchema)) body: z.infer<typeof addPastVisitSchema>) {
+    return this.attendance.addPastVisit(body);
   }
 
   /** Undo a mistaken check-in (a visit-pack visit is given back). */

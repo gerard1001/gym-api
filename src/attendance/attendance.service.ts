@@ -3,8 +3,10 @@ import type { AttendanceRecord, MemberFreeze, Prisma, Subscription } from '@pris
 import type { z } from 'zod';
 import {
   addDays,
+  dateInTimezone,
   diffDays,
   formatMoney,
+  type addPastVisitSchema,
   type attendanceListQuerySchema,
   type CalendarDate,
   type checkInSchema,
@@ -15,7 +17,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { AppError, notFound } from '../common/errors';
 import { ctx, currentTenant, gymToday, hasPermission } from '../common/request-context';
-import { fromDbDate } from '../common/db-dates';
+import { fromDbDate, toDbDate } from '../common/db-dates';
 import { zonedDayStart } from '../common/tz';
 import { sha256 } from '../common/crypto';
 import { EventsService } from '../events/events.service';
@@ -26,6 +28,8 @@ import { fromDbTime } from '../common/db-values';
 
 /** Repeated check-ins within this window count once (a double scan, or scan + manual). */
 const REPEAT_WINDOW_MS = 10 * 60_000;
+/** How far back a missed visit can be added. */
+const PAST_VISIT_MAX_DAYS = 60;
 
 type Sub = Subscription & { freezes: MemberFreeze[] };
 type Door = {
@@ -368,6 +372,63 @@ export class AttendanceService {
   }
 
   /** Undo a check-in made by mistake: it stops counting and a visit-pack visit is given back. */
+  /**
+   * Records a visit that happened earlier but was not checked in (paper list, forgot to scan).
+   * Counted against a visit pack like a normal visit; refused if one is already recorded then.
+   */
+  async addPastVisit(input: z.infer<typeof addPastVisitSchema>) {
+    const at = new Date(input.checkedInAt);
+    if (at.getTime() > Date.now() + 60_000) throw new AppError('VALIDATION_FAILED', 'That time is in the future — use check-in', 400, { fieldErrors: { checkedInAt: 'In the future' } });
+    if (at.getTime() < Date.now() - PAST_VISIT_MAX_DAYS * 86_400_000) {
+      throw new AppError('VALIDATION_FAILED', `Visits can be added up to ${PAST_VISIT_MAX_DAYS} days back`, 400, { fieldErrors: { checkedInAt: 'Too long ago' } });
+    }
+    const member = await this.prisma.db.member.findUnique({ where: { id: input.memberId }, select: { id: true, fullName: true, branchId: true, archivedAt: true, mergedIntoId: true, lastVisitAt: true } });
+    if (!member) throw notFound('Member');
+    if (member.mergedIntoId) throw new AppError('MEMBER_MERGED', 'This member was merged into another one', HttpStatus.CONFLICT);
+    if (member.archivedAt) throw new AppError('MEMBER_ARCHIVED', 'This member is archived — restore them first', HttpStatus.CONFLICT);
+    const twin = await this.prisma.db.attendanceRecord.findFirst({
+      where: { memberId: member.id, allowed: true, voidedAt: null, checkedInAt: { gte: new Date(at.getTime() - REPEAT_WINDOW_MS), lte: new Date(at.getTime() + REPEAT_WINDOW_MS) } },
+    });
+    if (twin) throw new AppError('DUPLICATE_VISIT', 'A visit is already recorded around that time', HttpStatus.CONFLICT, { attendanceId: twin.id });
+    if (input.branchId) await this.branches.assertBranch(input.branchId);
+    const branchId = await this.resolveBranch(input.branchId, member.branchId);
+    const day = toDbDate(dateInTimezone(at, currentTenant().timezone));
+    const sub = await this.prisma.db.subscription.findFirst({
+      where: { memberId: member.id, status: { not: 'CANCELLED' }, startDate: { lte: day }, endDate: { gte: day } },
+      orderBy: [{ pricingKind: 'asc' }, { endDate: 'desc' }],
+    });
+    const row = await this.prisma.db.$transaction(async (tx) => {
+      let visitCounted = false;
+      if (sub?.pricingKind === 'VISIT_PACK' && sub.visitLimit != null) {
+        const used = await tx.subscription.updateMany({ where: { id: sub.id, visitsUsed: { lt: sub.visitLimit } }, data: { visitsUsed: { increment: 1 } } });
+        visitCounted = used.count > 0;
+      }
+      const r = await tx.attendanceRecord.create({
+        data: {
+          tenantId: currentTenant().id,
+          memberId: member.id,
+          branchId,
+          subscriptionId: sub?.id ?? null,
+          checkedInAt: at,
+          method: 'MANUAL',
+          allowed: true,
+          status: sub ? 'ACTIVE' : 'NO_MEMBERSHIP',
+          message: `Added later: ${input.reason}`,
+          overrideReason: input.reason,
+          visitCounted,
+          recordedById: ctx().userId ?? null,
+        },
+      });
+      if (!member.lastVisitAt || member.lastVisitAt < at) await tx.member.update({ where: { id: member.id }, data: { lastVisitAt: at } });
+      await this.audit.log(
+        { action: 'attendance.added', entityType: 'Member', entityId: member.id, summary: `Added a visit for ${member.fullName} on ${dateInTimezone(at, currentTenant().timezone)} (recorded later)`, reason: input.reason, after: { attendanceId: r.id, checkedInAt: at } },
+        tx,
+      );
+      return r;
+    });
+    return this.present(row);
+  }
+
   async void(id: string, reason: string) {
     const rec = await this.prisma.db.attendanceRecord.findUnique({ where: { id }, include: { member: { select: { fullName: true } } } });
     if (!rec) throw notFound('Check-in');
