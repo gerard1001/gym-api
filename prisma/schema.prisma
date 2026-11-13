@@ -440,6 +440,8 @@ model Tenant {
   memberAccessLinks     MemberAccessLink[]
   galleryImages         GymImage[]
   posts                 GymPost[]
+  events                GymEvent[]
+  eventSignups          EventSignup[]
   postReports           GymPostReport[]
   saasSubscription      TenantSaasSubscription?
   saasInvoices          SaasInvoice[]
@@ -1087,6 +1089,7 @@ model Branch {
   @@unique([tenantId, id])
   @@unique([tenantId, name])
   @@map("branches")
+  events GymEvent[]
 }
 
 /// One row per weekday. dayOfWeek: 0=Sunday … 6=Saturday (matches JS getDay()).
@@ -2249,4 +2252,75 @@ model GymPostReport {
 
   @@index([resolvedAt, createdAt])
   @@map("gym_post_reports")
+}
+
+// ---------- Events (open days, hikes, competitions) ----------
+
+/// An event on the gym page / member page that people can sign up for.
+model GymEvent {
+  id             String    @id @default(uuid()) @db.Uuid
+  tenantId       String    @db.Uuid
+  title          String    @db.VarChar(160)
+  /// Plain text (line breaks kept); never HTML.
+  description    String
+  /// Free text place ("Mount Kigali, meet at the gate") and/or a branch.
+  location       String?   @db.VarChar(200)
+  branchId       String?   @db.Uuid
+  startsAt       DateTime  @db.Timestamptz(3)
+  endsAt         DateTime  @db.Timestamptz(3)
+  coverPath      String?
+  /// People (sign-ups + their guests); null = no limit.
+  capacity       Int?
+  /// Shown only ("pay at the gym"); 0 = free.
+  price          Int       @default(0)
+  /// After this moment no more sign-ups (default: when it starts).
+  signupDeadline DateTime? @db.Timestamptz(3)
+  /// Guests a person may bring (0 = just themselves).
+  maxGuests      Int       @default(0)
+  /// PUBLIC (gym page + member page) | MEMBERS (member page only)
+  visibility     String    @default("PUBLIC") @db.VarChar(10)
+  /// DRAFT | PUBLISHED | CANCELLED
+  status         String    @default("DRAFT") @db.VarChar(10)
+  cancelReason   String?
+  createdById    String?   @db.Uuid
+  createdAt      DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime  @updatedAt @db.Timestamptz(3)
+
+  tenant  Tenant        @relation(fields: [tenantId], references: [id])
+  branch  Branch?       @relation(fields: [branchId], references: [id])
+  signups EventSignup[]
+
+  @@index([tenantId, status, startsAt])
+  @@map("gym_events")
+}
+
+/// Someone signed up for an event (a visitor, a member, or added by staff).
+model EventSignup {
+  id         String    @id @default(uuid()) @db.Uuid
+  tenantId   String    @db.Uuid
+  eventId    String    @db.Uuid
+  /// Linked when the person is a member (signed up from the member page, or same phone).
+  memberId   String?   @db.Uuid
+  name       String    @db.VarChar(150)
+  phone      String    @db.VarChar(20)
+  email      String?   @db.VarChar(200)
+  /// Extra people they bring.
+  guests     Int       @default(0)
+  note       String?   @db.VarChar(500)
+  /// CONFIRMED | WAITLISTED | CANCELLED | ATTENDED | NO_SHOW
+  status     String    @db.VarChar(12)
+  /// PUBLIC | MEMBER | STAFF
+  source     String    @db.VarChar(10)
+  /// Visitors cancel with a private link (hash of its token).
+  cancelHash String?   @unique @db.VarChar(64)
+  cancelledAt DateTime? @db.Timestamptz(3)
+  ip         String?   @db.VarChar(64)
+  createdAt  DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt  DateTime  @updatedAt @db.Timestamptz(3)
+
+  tenant Tenant   @relation(fields: [tenantId], references: [id])
+  event  GymEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@index([eventId, status, createdAt])
+  @@map("event_signups")
 }

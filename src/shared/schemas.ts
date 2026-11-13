@@ -1902,3 +1902,65 @@ export const staffPageProfileSchema = z
   .partial();
 /** POST /admin/posts/:id/hide */
 export const hidePostSchema = z.object({ reason: trimmed(300).min(3, 'Give the gym a reason') });
+
+// ---------- Events ----------
+const eventFields = {
+  title: trimmed(160).min(2, 'Give the event a name'),
+  description: trimmed(5000).min(1, 'Describe the event'),
+  location: optionalText(200),
+  branchId: z.string().uuid().nullable().optional(),
+  startsAt: z.string().datetime({ offset: true }),
+  endsAt: z.string().datetime({ offset: true }),
+  /** People in total (sign-ups + guests); null = no limit. */
+  capacity: z.number().int().min(1).max(10000).nullable().optional(),
+  /** Shown only ("pay at the gym"); 0 = free. */
+  price: money.default(0),
+  /** No sign-ups after this (default: when it starts). */
+  signupDeadline: z.string().datetime({ offset: true }).nullable().optional(),
+  /** Guests each person may bring. */
+  maxGuests: z.number().int().min(0).max(10).default(0),
+  visibility: z.enum(POST_VISIBILITIES).default('PUBLIC'),
+};
+const eventTimes = (v: { startsAt?: string; endsAt?: string; signupDeadline?: string | null }, ctx: z.RefinementCtx) => {
+  if (v.startsAt && v.endsAt && v.endsAt <= v.startsAt) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['endsAt'], message: 'Must be after the start' });
+  if (v.signupDeadline && v.endsAt && v.signupDeadline > v.endsAt) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['signupDeadline'], message: 'Must be before the event ends' });
+};
+
+/** POST /page/events: DRAFT (default) or PUBLISHED straight away. */
+export const gymEventSchema = z
+  .object({ ...eventFields, status: z.enum(['DRAFT', 'PUBLISHED']).default('DRAFT') })
+  .superRefine(eventTimes);
+/** PATCH /page/events/:id (status DRAFT → PUBLISHED publishes; cancel with /cancel). */
+export const updateGymEventSchema = z
+  .object({ ...eventFields, status: z.enum(['DRAFT', 'PUBLISHED']) })
+  .partial()
+  .superRefine(eventTimes);
+export const eventListQuerySchema = z.object({ when: z.enum(['upcoming', 'past', 'all']).default('upcoming') });
+export const cancelEventSchema = z.object({ reason: trimmed(300).min(3, 'Tell people why') });
+
+/** POST /public/gyms/:slug/events/:id/signups: a visitor signs up. */
+export const eventSignupSchema = z.object({
+  name: trimmed(150).min(2, 'Your name is required'),
+  phone: phoneSchema,
+  email: optionalEmail,
+  guests: z.number().int().min(0).max(10).default(0),
+  note: optionalText(500),
+  /** Leave empty: a hidden field that only spam bots fill in. */
+  website: z.string().max(200).optional(),
+});
+/** POST /portal/events/:id/signup (member page). */
+export const memberEventSignupSchema = z.object({ guests: z.number().int().min(0).max(10).default(0), note: optionalText(500) });
+/** POST /page/events/:id/signups (staff): a member, or a name + phone. force: past capacity / deadline. */
+export const staffEventSignupSchema = z
+  .object({
+    memberId: z.string().uuid().optional(),
+    name: trimmed(150).min(2).optional(),
+    phone: phoneSchema.optional(),
+    email: optionalEmail,
+    guests: z.number().int().min(0).max(10).default(0),
+    note: optionalText(500),
+    force: z.boolean().default(false),
+  })
+  .refine((v) => v.memberId || (v.name && v.phone), { path: ['memberId'], message: 'Choose a member, or enter a name and phone' });
+/** POST /public/events/cancel: a visitor cancels with the link from their email. */
+export const cancelEventSignupSchema = z.object({ token: z.string().trim().min(20).max(100) });

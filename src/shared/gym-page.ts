@@ -58,3 +58,8 @@ export type GymSocialNetwork = (typeof GYM_SOCIAL_NETWORKS)[number];
 
 export const POST_VISIBILITIES = ['PUBLIC', 'MEMBERS'] as const;
 export type PostVisibility = (typeof POST_VISIBILITIES)[number];
+
+export const EVENT_STATUSES = ['DRAFT', 'PUBLISHED', 'CANCELLED'] as const;
+export type EventStatus = (typeof EVENT_STATUSES)[number];
+export const EVENT_SIGNUP_STATUSES = ['CONFIRMED', 'WAITLISTED', 'CANCELLED', 'ATTENDED', 'NO_SHOW'] as const;
+export type EventSignupStatus = (typeof EVENT_SIGNUP_STATUSES)[number];

@@ -68,7 +68,7 @@ import type {
 import type { Permission, StaffRole } from './permissions';
 import type { OverlapResolution, RevenueGrouping } from './schemas';
 import type { TemplateKey, TemplatePlaceholder } from './message-templates';
-import type { GymAmenity, PostVisibility } from './gym-page';
+import type { EventSignupStatus, EventStatus, GymAmenity, PostVisibility } from './gym-page';
 import type { SaasArea, SaasBillingMode, SaasFeature, SaasFreeAccess, SaasInterval, SaasLimit, SaasRestrictions, SaasStatus } from './saas';
 
 /** ISO 8601 timestamp, e.g. "2026-11-11T08:30:00.000Z". */
@@ -317,6 +317,8 @@ export interface PublicGymDetail extends Coordinates {
   /** Latest 3 public posts (pinned first). */
   posts: PublicGymPost[];
   postsTotal: number;
+  /** Next 3 public events. */
+  events: PublicGymEvent[];
   /** Empty when the gym hides prices. */
   plans: PublicPlan[];
   showPrices: boolean;
@@ -2851,4 +2853,92 @@ export interface GymPostReportInfo {
   resolvedAt: IsoDateTime | null;
   gym: { id: string; name: string; slug: string };
   post: GymPostInfo;
+}
+
+// ---------- Events ----------
+
+/** An event as visitors and members see it. Plain-text description: render line breaks, never HTML. */
+export interface PublicGymEvent {
+  id: string;
+  title: string;
+  description: string;
+  location: string | null;
+  branchName: string | null;
+  startsAt: IsoDateTime;
+  endsAt: IsoDateTime;
+  coverUrl: string | null;
+  /** 0 = free; otherwise "pay at the gym". */
+  price: number;
+  capacity: number | null;
+  /** null = no limit. */
+  spotsLeft: number | null;
+  /** New sign-ups go on the waitlist. */
+  full: boolean;
+  /** Published and before the deadline. */
+  signupOpen: boolean;
+  signupDeadline: IsoDateTime;
+  /** Guests each person may bring. */
+  maxGuests: number;
+  visibility: PostVisibility;
+}
+
+/** GET /public/gyms/:slug/events/:id */
+export interface PublicGymEventDetail extends PublicGymEvent {
+  /** Show "Cancelled" instead of the sign-up form. */
+  cancelled: boolean;
+}
+
+/**
+ * POST /public/gyms/:slug/events/:id/signups: CONFIRMED (a place) or WAITLISTED. cancelUrl is the
+ * private "I can't come" link (also emailed when an email was given). Errors: 409 ALREADY_SIGNED_UP,
+ * SIGNUP_CLOSED, EVENT_CANCELLED; 400 TOO_MANY_GUESTS; 404 for drafts / members-only events.
+ */
+export interface PublicEventSignupResult {
+  status: 'CONFIRMED' | 'WAITLISTED';
+  cancelUrl: string | null;
+  event: PublicGymEvent;
+}
+
+/** POST /public/events/cancel {token}: 404 LINK_INVALID when used or unknown; 409 EVENT_STARTED. */
+export interface EventSignupCancelled {
+  cancelled: true;
+  event: { title: string; startsAt: IsoDateTime };
+}
+
+/** GET /portal/events: upcoming events for the member, with their own sign-up. */
+export interface MemberGymEvent extends PublicGymEvent {
+  mySignup: { id: string; status: EventSignupStatus; guests: number } | null;
+}
+
+/** GET /page/events (page.manage). */
+export interface GymEventInfo extends PublicGymEvent {
+  branchId: string | null;
+  status: EventStatus;
+  cancelReason: string | null;
+  /** People holding a place (sign-ups + guests). */
+  people: number;
+  signups: { confirmed: number; waitlisted: number; attended: number; noShow: number; cancelled: number };
+  createdAt: IsoDateTime;
+  updatedAt: IsoDateTime;
+}
+
+export interface EventSignupInfo {
+  id: string;
+  name: string;
+  phone: string;
+  email: string | null;
+  guests: number;
+  note: string | null;
+  status: EventSignupStatus;
+  /** PUBLIC = a visitor from the gym page (a possible new member), MEMBER = from the member page, STAFF = added by staff. */
+  source: 'PUBLIC' | 'MEMBER' | 'STAFF';
+  /** Linked member (same phone or the member page). */
+  member: { id: string; fullName: string; memberNumber: string } | null;
+  createdAt: IsoDateTime;
+}
+
+/** GET /page/events/:id (and every staff action on an event). */
+export interface GymEventDetail extends GymEventInfo {
+  /** Oldest first (= waitlist order). */
+  signupList: EventSignupInfo[];
 }

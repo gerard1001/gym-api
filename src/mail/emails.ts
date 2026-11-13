@@ -254,3 +254,48 @@ export function saasEnded(p: { name: string | null; gymName: string; billingUrl:
     }),
   };
 }
+
+// ---------- Events ----------
+export function eventSignup(p: { name: string; gymName: string; title: string; when: string; where: string | null; waitlisted: boolean; guests: number; cancelUrl: string | null }) {
+  const who = p.guests ? ` (you + ${p.guests} guest${p.guests === 1 ? '' : 's'})` : '';
+  return {
+    subject: p.waitlisted ? `You're on the waitlist: ${p.title}` : `You're in: ${p.title}`,
+    ...render({
+      preheader: `${p.gymName} · ${p.when}`,
+      heading: p.waitlisted ? `On the waitlist for ${p.title}` : `See you at ${p.title}!`,
+      lines: [
+        p.waitlisted
+          ? `Hi ${first(p.name)}, the event is full for now, so you're on the waitlist${who}. If a place opens up, we'll email you right away.`
+          : `Hi ${first(p.name)}, your place is booked${who}.`,
+        `When: ${p.when}`,
+        ...(p.where ? [`Where: ${p.where}`] : []),
+        `Organised by ${p.gymName}.`,
+      ],
+      ...(p.cancelUrl ? { button: { label: "I can't come — cancel", url: p.cancelUrl } } : {}),
+      after: ['Please cancel if you cannot make it, so someone else can take your place.'],
+    }),
+  };
+}
+
+export function eventPromoted(p: { name: string; gymName: string; title: string; when: string; where: string | null; cancelUrl: string | null }) {
+  return {
+    subject: `A place opened up: ${p.title}`,
+    ...render({
+      preheader: `You're in! ${p.when}`,
+      heading: `Good news, ${first(p.name)} — you're in!`,
+      lines: [`A place opened up for ${p.title}, and it's yours.`, `When: ${p.when}`, ...(p.where ? [`Where: ${p.where}`] : []), `Organised by ${p.gymName}.`],
+      ...(p.cancelUrl ? { button: { label: "I can't come — cancel", url: p.cancelUrl } } : {}),
+    }),
+  };
+}
+
+export function eventCancelled(p: { name: string; gymName: string; title: string; when: string; reason: string }) {
+  return {
+    subject: `Cancelled: ${p.title}`,
+    ...render({
+      preheader: p.reason,
+      heading: `${p.title} is cancelled`,
+      lines: [`Hi ${first(p.name)}, ${p.gymName} had to cancel ${p.title} (${p.when}).`, `Reason: ${p.reason}`, 'We are sorry for the change of plans.'],
+    }),
+  };
+}

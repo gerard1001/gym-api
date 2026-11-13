@@ -25,6 +25,7 @@ import type { CalendarController } from '../calendar/calendar.controller';
 import type { SearchController } from '../search/search.controller';
 import type { PageController } from '../page/page.controller';
 import type { PageAdminController } from '../page/page-admin.controller';
+import type { GymEventsController } from '../gym-events/gym-events.controller';
 import type { AdminSaasController, PublicSaasPlansController, SaasController } from '../saas/saas.controller';
 import type { BillingAccountsController } from '../billing/billing-accounts.controller';
 import type { BranchesController } from '../branches/branches.controller';
@@ -287,6 +288,15 @@ export type Contract = [
   Expect<Same<Returns<PortalController['posts']>, S.GymPostInfo[]>>,
   Expect<Same<Returns<PageAdminController['reports']>, S.GymPostReportInfo[]>>,
   Expect<Same<Returns<PageAdminController['hide']>, S.GymPostInfo>>,
+  Expect<Same<Returns<GymEventsController['list']>, S.GymEventInfo[]>>,
+  Expect<Same<Returns<GymEventsController['create']>, S.GymEventDetail>>,
+  Expect<Same<Returns<GymEventsController['addSignup']>, S.GymEventDetail>>,
+  Expect<Same<Returns<GymEventsController['cancel']>, S.GymEventDetail>>,
+  Expect<Same<Returns<PublicController['gymEvents']>, S.PublicGymEvent[]>>,
+  Expect<Same<Returns<PublicController['gymEvent']>, S.PublicGymEventDetail>>,
+  Expect<Same<Returns<PublicController['signUp']>, S.PublicEventSignupResult>>,
+  Expect<Same<Returns<PublicController['cancelSignup']>, S.EventSignupCancelled>>,
+  Expect<Same<Returns<PortalController['events']>, S.MemberGymEvent[]>>,
   Expect<Same<Returns<PortalController['memberCalendar']>, S.MemberCalendar>>,
   Expect<Same<Returns<SaasController['overview']>, S.SaasOverview>>,
   Expect<Same<Returns<SaasController['plans']>, S.SaasPlanInfo[]>>,

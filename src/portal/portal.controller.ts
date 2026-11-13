@@ -5,6 +5,7 @@ import {
   claimListQuerySchema,
   confirmClaimSchema,
   memberCalendarQuerySchema,
+  memberEventSignupSchema,
   portalClaimSchema,
   portalPreviewSchema,
   rejectClaimSchema,
@@ -21,6 +22,8 @@ import { PaymentClaimsService } from './payment-claims.service';
 import { BillingArea, RequireFeature } from '../saas/saas.guard';
 import { MemberCalendarService } from '../members/member-calendar.service';
 import { PageService } from '../page/page.service';
+import { GymEventsService } from '../gym-events/gym-events.service';
+import { signedMediaUrl } from '../files/signed-media';
 
 /**
  * The member's own page (opened from a personal link — no account). The link token is sent in
@@ -35,6 +38,7 @@ export class PortalController {
     private readonly portal: PortalService,
     private readonly calendar: MemberCalendarService,
     private readonly page: PageService,
+    private readonly gymEvents: GymEventsService,
   ) {}
 
   /** Runs `fn` as the link's member, in their gym. */
@@ -53,6 +57,24 @@ export class PortalController {
   @Get('calendar')
   memberCalendar(@Headers('x-member-link') token: string | undefined, @Query(new ZodPipe(memberCalendarQuerySchema)) q: z.infer<typeof memberCalendarQuerySchema>) {
     return this.as(token, (memberId) => this.calendar.get(memberId, q));
+  }
+
+  /** Upcoming events (public and members-only) with the member's own sign-up. */
+  @Get('events')
+  events(@Headers('x-member-link') token: string | undefined) {
+    return this.as(token, (memberId) => this.gymEvents.memberEvents(memberId, signedMediaUrl));
+  }
+
+  @Post('events/:id/signup')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  eventSignup(@Headers('x-member-link') token: string | undefined, @Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(memberEventSignupSchema)) body: z.infer<typeof memberEventSignupSchema>) {
+    return this.as(token, (memberId) => this.gymEvents.memberSignUp(memberId, id, body));
+  }
+
+  @Post('events/:id/cancel')
+  @HttpCode(200)
+  eventCancel(@Headers('x-member-link') token: string | undefined, @Param('id', ParseUUIDPipe) id: string) {
+    return this.as(token, (memberId) => this.gymEvents.memberCancel(memberId, id));
   }
 
   /** The gym's posts for its members (public and members-only). */

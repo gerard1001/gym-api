@@ -10353,6 +10353,466 @@
           "response": []
         }
       ]
+    },
+    {
+      "name": "Events",
+      "item": [
+        {
+          "name": "Events (staff)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/page/events?when=upcoming",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "page",
+                "events"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "New event",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/page/events",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "page",
+                "events"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Sunday hike: Mount Kigali\",\n  \"description\": \"Meet at the gate at 07:00.\\nBring water.\",\n  \"location\": \"Mount Kigali gate\",\n  \"startsAt\": \"2026-11-22T07:00:00+02:00\",\n  \"endsAt\": \"2026-11-22T10:00:00+02:00\",\n  \"capacity\": 30,\n  \"price\": 0,\n  \"maxGuests\": 1,\n  \"visibility\": \"PUBLIC\",\n  \"status\": \"PUBLISHED\"\n}"
+            },
+            "description": "status DRAFT (default) or PUBLISHED. capacity counts guests; null = no limit."
+          },
+          "response": []
+        },
+        {
+          "name": "Event detail + sign-ups",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/page/events/{{eventId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "page",
+                "events",
+                "{{eventId}}"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Edit event",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/page/events/{{eventId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "page",
+                "events",
+                "{{eventId}}"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"capacity\": 40\n}"
+            },
+            "description": "More places move the waitlist up."
+          },
+          "response": []
+        },
+        {
+          "name": "Event cover",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/page/events/{{eventId}}/cover",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "page",
+                "events",
+                "{{eventId}}",
+                "cover"
+              ]
+            },
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": ""
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Add someone",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/page/events/{{eventId}}/signups",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "page",
+                "events",
+                "{{eventId}}",
+                "signups"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"memberId\": \"{{memberId}}\",\n  \"guests\": 0,\n  \"force\": false\n}"
+            },
+            "description": "A member, or name + phone. force ignores capacity/deadline."
+          },
+          "response": []
+        },
+        {
+          "name": "Mark attended",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/page/events/{{eventId}}/signups/{{signupId}}/attended",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "page",
+                "events",
+                "{{eventId}}",
+                "signups",
+                "{{signupId}}",
+                "attended"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Cancel a sign-up",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/page/events/{{eventId}}/signups/{{signupId}}/cancel",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "page",
+                "events",
+                "{{eventId}}",
+                "signups",
+                "{{signupId}}",
+                "cancel"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Cancel event",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/page/events/{{eventId}}/cancel",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "page",
+                "events",
+                "{{eventId}}",
+                "cancel"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Heavy rain expected\"\n}"
+            },
+            "description": "Everyone with an email is told."
+          },
+          "response": []
+        },
+        {
+          "name": "Delete draft",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/page/events/{{eventId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "page",
+                "events",
+                "{{eventId}}"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Public: events",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/public/gyms/{{slug}}/events",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "public",
+                "gyms",
+                "{{slug}}",
+                "events"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Public: event",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/public/gyms/{{slug}}/events/{{eventId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "public",
+                "gyms",
+                "{{slug}}",
+                "events",
+                "{{eventId}}"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Public: sign up",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/public/gyms/{{slug}}/events/{{eventId}}/signups",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "public",
+                "gyms",
+                "{{slug}}",
+                "events",
+                "{{eventId}}",
+                "signups"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Aline Uwase\",\n  \"phone\": \"0788123456\",\n  \"email\": \"aline@example.com\",\n  \"guests\": 1,\n  \"note\": \"First time\"\n}"
+            },
+            "description": "CONFIRMED or WAITLISTED; cancelUrl returned and emailed."
+          },
+          "response": []
+        },
+        {
+          "name": "Public: cancel with link",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/public/events/cancel",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "public",
+                "events",
+                "cancel"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"token\": \"{{cancelToken}}\"\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Member: events",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Member-Link",
+                "value": "{{memberLink}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/portal/events",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "portal",
+                "events"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Member: sign up",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Member-Link",
+                "value": "{{memberLink}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/portal/events/{{eventId}}/signup",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "portal",
+                "events",
+                "{{eventId}}",
+                "signup"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"guests\": 0\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Member: cancel",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Member-Link",
+                "value": "{{memberLink}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/portal/events/{{eventId}}/cancel",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "portal",
+                "events",
+                "{{eventId}}",
+                "cancel"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            }
+          },
+          "response": []
+        }
+      ]
     }
   ],
   "auth": {

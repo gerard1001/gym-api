@@ -3,7 +3,7 @@ import { Throttle } from '@nestjs/throttler';
 import type { Prisma } from '@prisma/client';
 import type { Request, Response } from 'express';
 import type { z } from 'zod';
-import { contactSchema, publicGymsQuerySchema, reportPostSchema, todayInTimezone, type GymAmenity } from '../shared';
+import { cancelEventSignupSchema, contactSchema, eventSignupSchema, publicGymsQuerySchema, reportPostSchema, todayInTimezone, type GymAmenity } from '../shared';
 import { promotionState } from '../discounts/promotions.service';
 import { discountLabel } from '../discounts/pricing';
 import { fromDbDate } from '../common/db-dates';
@@ -14,6 +14,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { FILE_NAME_RE, StorageService } from '../files/storage.service';
 import { verifyMediaSignature } from '../files/signed-media';
 import { liveWhere, PageService, type SocialLinks } from '../page/page.service';
+import { GymEventsService } from '../gym-events/gym-events.service';
 
 /**
  * Public, unauthenticated endpoints for the marketing site and gym directory.
@@ -53,7 +54,20 @@ export class PublicController {
     private readonly prisma: PrismaService,
     private readonly storage: StorageService,
     private readonly page: PageService,
+    private readonly events: GymEventsService,
   ) {}
+
+  /** Published public events of a gym that have not ended, soonest first. */
+  private async upcomingEvents(t: { id: string; slug: string }, take: number) {
+    const rows = await this.prisma.system.gymEvent.findMany({
+      where: { tenantId: t.id, status: 'PUBLISHED', visibility: 'PUBLIC', endsAt: { gt: new Date() } },
+      orderBy: { startsAt: 'asc' },
+      take,
+      include: { branch: { select: { name: true } } },
+    });
+    const seats = await this.events.seats(rows.map((r) => r.id));
+    return rows.map((e) => this.events.presentPublic(e, seats.get(e.id)!, (path) => this.imageUrl(t.slug, path)));
+  }
 
   /** A listed gym by slug, or 404. */
   private async listedGym(slug: string) {
@@ -228,6 +242,8 @@ export class PublicController {
       /** Latest public posts (pinned first); more via /public/gyms/:slug/posts. */
       posts: posts.map((p) => this.publicPost(t.slug, p)),
       postsTotal,
+      /** Next 3 events (more via /public/gyms/:slug/events). */
+      events: await this.upcomingEvents(t, 3),
       plans: t.showPricesPublicly
         ? t.plans.map((p) => ({
             id: p.id,
@@ -342,9 +358,50 @@ export class PublicController {
       t.logoPath === path ||
       !!(await this.prisma.system.gymImage.findFirst({ where: { tenantId: t.id, path }, select: { id: true } })) ||
       !!(await this.prisma.system.gymPost.findFirst({ where: { ...liveWhere(t.id, ['PUBLIC']), imagePaths: { has: path } }, select: { id: true } })) ||
-      !!(await this.prisma.system.staffProfile.findFirst({ where: { tenantId: t.id, photoPath: path, showOnPage: true, staffMembership: { status: 'ACTIVE' } }, select: { id: true } }));
+      !!(await this.prisma.system.staffProfile.findFirst({ where: { tenantId: t.id, photoPath: path, showOnPage: true, staffMembership: { status: 'ACTIVE' } }, select: { id: true } })) ||
+      !!(await this.prisma.system.gymEvent.findFirst({ where: { tenantId: t.id, coverPath: path, status: { in: ['PUBLISHED', 'CANCELLED'] }, visibility: 'PUBLIC' }, select: { id: true } }));
     if (!published) throw new NotFoundException();
     await this.sendImage(res, t.id, name, 'public, max-age=86400');
+  }
+
+  /** Upcoming public events of a listed gym. */
+  @Get('gyms/:slug/events')
+  async gymEvents(@Param('slug') slug: string) {
+    return this.upcomingEvents(await this.listedGym(slug), 50);
+  }
+
+  @Get('gyms/:slug/events/:id')
+  async gymEvent(@Param('slug') slug: string, @Param('id', ParseUUIDPipe) id: string) {
+    const t = await this.listedGym(slug);
+    const e = await this.prisma.system.gymEvent.findFirst({ where: { id, tenantId: t.id, status: { in: ['PUBLISHED', 'CANCELLED'] }, visibility: 'PUBLIC' }, include: { branch: { select: { name: true } } } });
+    if (!e) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Event not found' });
+    const seats = await this.events.seats([id]);
+    return { ...this.events.presentPublic(e, seats.get(id)!, (path) => this.imageUrl(t.slug, path)), cancelled: e.status === 'CANCELLED' };
+  }
+
+  /** A visitor signs up (a place, or the waitlist when full). They get an email with a cancel link. */
+  @Post('gyms/:slug/events/:id/signups')
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  async signUp(@Param('slug') slug: string, @Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(eventSignupSchema)) body: z.infer<typeof eventSignupSchema>, @Req() req: Request) {
+    const t = await this.listedGym(slug);
+    const seats = async () => (await this.events.seats([id])).get(id)!;
+    // The hidden "website" field is only filled in by bots: pretend it worked, store nothing.
+    if (body.website) {
+      const e = await this.prisma.system.gymEvent.findFirst({ where: { id, tenantId: t.id, status: 'PUBLISHED', visibility: 'PUBLIC' }, include: { branch: { select: { name: true } } } });
+      if (!e) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Event not found' });
+      return { status: 'CONFIRMED' as const, cancelUrl: null, event: this.events.presentPublic(e, await seats(), (path) => this.imageUrl(t.slug, path)) };
+    }
+    const r = await this.events.signUp(t.id, id, { name: body.name, phone: body.phone, email: body.email, guests: body.guests, note: body.note }, 'PUBLIC', { visibility: ['PUBLIC'], ip: req.ip ?? null });
+    const e = await this.prisma.system.gymEvent.findUniqueOrThrow({ where: { id }, include: { branch: { select: { name: true } } } });
+    return { status: r.signup.status as 'CONFIRMED' | 'WAITLISTED', cancelUrl: r.cancelUrl, event: this.events.presentPublic(e, await seats(), (path) => this.imageUrl(t.slug, path)) };
+  }
+
+  /** "I can't come": the private link from the sign-up email. */
+  @Post('events/cancel')
+  @HttpCode(200)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  cancelSignup(@Body(new ZodPipe(cancelEventSignupSchema)) body: z.infer<typeof cancelEventSignupSchema>) {
+    return this.events.cancelByToken(body.token);
   }
 
   /** A short-lived signed image link (members-only post photos on the member page). */
