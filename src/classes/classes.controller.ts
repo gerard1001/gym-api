@@ -1,6 +1,7 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
 import type { z } from 'zod';
 import {
+  attendBookingSchema,
   classBookingSchema,
   classSessionsQuerySchema,
   createClassSessionsSchema,
@@ -98,8 +99,12 @@ export class ClassesController {
   @Post('class-sessions/:id/bookings/:bookingId/attend')
   @HttpCode(200)
   @RequirePermissions('classes.book')
-  attend(@Param('id', ParseUUIDPipe) id: string, @Param('bookingId', ParseUUIDPipe) bookingId: string) {
-    return this.classes.attend(id, bookingId);
+  attend(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('bookingId', ParseUUIDPipe) bookingId: string,
+    @Body(new ZodPipe(attendBookingSchema)) body: z.infer<typeof attendBookingSchema>,
+  ) {
+    return this.classes.attend(id, bookingId, body);
   }
 
   @Post('class-sessions/:id/bookings/:bookingId/no-show')

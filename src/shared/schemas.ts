@@ -1269,13 +1269,19 @@ export const updateGymClassSchema = z
   .partial();
 
 /**
- * POST /classes/:id/sessions: one session, or weekly ones with `repeat`. Times are gym time.
- * Capacity, length and branch default to the class's.
+ * POST /classes/:id/sessions. Which days: `date` (one day), `date` + `repeat` (these weekdays until
+ * a date), or `dates` (hand-picked days). At what time: `startTime`, or several `startTimes` (e.g.
+ * 06:00 and 18:00 each day). Times are gym time; capacity, length and branch default to the
+ * class's. Up to 100 sessions at once; a session already at that class, day and time is skipped.
  */
 export const createClassSessionsSchema = z
   .object({
-    date: calendarDate,
-    startTime: timeOfDay,
+    date: calendarDate.optional(),
+    /** Hand-picked days (instead of date / repeat). */
+    dates: z.array(calendarDate).min(1).max(100).transform((d) => [...new Set(d)].sort()).optional(),
+    startTime: timeOfDay.optional(),
+    /** Several times each day (instead of startTime). */
+    startTimes: z.array(timeOfDay).min(1).max(6).transform((t) => [...new Set(t)].sort()).optional(),
     durationMinutes: z.number().int().min(5).max(1440).optional(),
     capacity: z.number().int().min(1).max(1000).nullable().optional(),
     /** Staff member leading it (a staff id from GET /staff). */
@@ -1291,8 +1297,14 @@ export const createClassSessionsSchema = z
       .optional(),
   })
   .superRefine((v, ctx) => {
-    if (v.repeat && v.repeat.until < v.date) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['repeat', 'until'], message: 'Must be on or after the first date' });
+    if (!v.date && !v.dates) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['date'], message: 'Choose a day' });
+    if (v.dates && (v.date || v.repeat)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['dates'], message: 'Use dates, or date with repeat — not both' });
+    if (!v.startTime && !v.startTimes) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['startTime'], message: 'Choose a time' });
+    if (v.repeat && v.date && v.repeat.until < v.date) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['repeat', 'until'], message: 'Must be on or after the first date' });
   });
+
+/** POST /class-sessions/:id/bookings/:bookingId/attend. override: let them in although the door rules refuse (attendance.override). */
+export const attendBookingSchema = z.object({ override: z.object({ reason: trimmed(500).min(3, 'Give a reason') }).optional() });
 
 export const updateClassSessionSchema = z
   .object({

@@ -1748,6 +1748,8 @@ export interface ClassTimetable {
 /** POST /classes/:id/sessions */
 export interface ClassSessionsCreated {
   created: number;
+  /** Already on the timetable (same class, day and time), not created again. */
+  skipped: number;
   sessions: ClassSession[];
 }
 
@@ -2666,7 +2668,8 @@ export interface MemberCalendar {
     paid: number;
   }[];
   visits: { id: string; checkedInAt: IsoDateTime; date: CalendarDate; allowed: boolean; status: string; message: string; branchName: string | null; method: AttendanceMethod }[];
-  classes: { id: string; date: CalendarDate; startsAt: IsoDateTime; className: string; color: string | null; status: BookingStatus }[];
+  /** Class bookings: `id` is the booking, `sessionId` its session (for Came / No-show / Cancel). */
+  classes: { id: string; sessionId: string; date: CalendarDate; startsAt: IsoDateTime; className: string; color: string | null; status: BookingStatus }[];
   payments: { id: string; date: CalendarDate; paidAt: IsoDateTime; amount: number; method: PaymentMethod; receiptNumber: string }[];
   summary: {
     coveredDays: number;

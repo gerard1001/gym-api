@@ -6026,6 +6026,46 @@
           ]
         },
         {
+          "name": "Create sessions (hand-picked dates, several times)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/classes/{{classId}}/sessions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "classes",
+                "{{classId}}",
+                "sessions"
+              ],
+              "query": []
+            },
+            "description": "dates (hand-picked days) or date + repeat; startTime or startTimes. Existing sessions (same class, day, time) are skipped (skipped count).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"dates\": [\n    \"2026-11-17\",\n    \"2026-11-20\",\n    \"2026-11-24\"\n  ],\n  \"startTimes\": [\n    \"06:00\",\n    \"18:00\"\n  ]\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) pm.collectionVariables.set('classSessionId', pm.response.json().sessions[0].id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Timetable",
           "request": {
             "method": "GET",
@@ -6231,7 +6271,12 @@
           "name": "Mark attended",
           "request": {
             "method": "POST",
-            "header": [],
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
             "url": {
               "raw": "{{baseUrl}}/class-sessions/{{classSessionId}}/bookings/{{classBookingId}}/attend",
               "host": [
@@ -6246,7 +6291,11 @@
               ],
               "query": []
             },
-            "description": "Checks them in at the door unless already in that day; door rules apply."
+            "description": "Uses today's allowed check-in, else checks in now under the door rules. Refused → checkIn.outcome REFUSED, booking unchanged; send override (attendance.override) to let them in.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"override\": {\n    \"reason\": \"Doctor said fine\"\n  }\n}"
+            }
           }
         },
         {

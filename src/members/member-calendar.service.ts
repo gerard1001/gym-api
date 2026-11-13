@@ -96,6 +96,7 @@ export class MemberCalendarService {
     }));
     const classRows = bookings.map((b) => ({
       id: b.id,
+      sessionId: b.sessionId,
       date: dateInTimezone(b.session.startsAt, tz),
       startsAt: b.session.startsAt,
       className: b.session.class.name,
