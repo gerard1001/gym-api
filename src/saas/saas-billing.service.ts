@@ -220,7 +220,8 @@ export class SaasBillingService implements OnModuleInit, OnModuleDestroy {
     const tz = sub.tenant.timezone;
     const today = todayInTimezone(tz);
     const st = await this.saas.settings();
-    if (sub.status === 'CANCELLED' || sub.freeForever) return sub;
+    // Nothing moves (no invoices, no emails, no status changes) unless GymPin is charging.
+    if (sub.status === 'CANCELLED' || sub.freeForever || st.mode !== 'ON') return sub;
 
     let boundary = fromDbDate(sub.currentPeriodEnd) ?? fromDbDate(sub.trialEndsAt);
     if (!boundary) return sub;
@@ -693,7 +694,10 @@ export class SaasBillingService implements OnModuleInit, OnModuleDestroy {
     const tz = (await this.loadSub(tenantId)).tenant.timezone;
     const today = todayInTimezone(tz);
     const tenant = await this.db.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { id: true, name: true, email: true, phone: true } });
-    return { gym: tenant, ...(await this.overviewFor(tenantId)), invoices: all.map((i) => this.presentInvoice(i, today)) };
+    const overview = await this.overviewFor(tenantId);
+    // Credit that "Remove credit" can still take back: unused, plus what open invoices used.
+    const removableCredit = overview.creditBalance + all.filter((i) => i.status === 'OPEN').reduce((s, i) => s + i.creditApplied, 0);
+    return { gym: tenant, ...overview, removableCredit, invoices: all.map((i) => this.presentInvoice(i, today)) };
   }
 
   async pendingPayments() {
@@ -774,6 +778,47 @@ export class SaasBillingService implements OnModuleInit, OnModuleDestroy {
     await this.loadSub(tenantId);
     await this.db.tenantSaasSubscription.update({ where: { tenantId }, data: { creditBalance: { increment: amount } } });
     await this.audit.log({ tenantId, action: 'gympin_billing.credit_added', entityType: 'Tenant', entityId: tenantId, summary: `GymPin added a credit of ${amount}`, reason });
+    return this.adminTenant(tenantId);
+  }
+
+  /**
+   * Takes back credit (e.g. added by mistake): first the unused balance, then credit already used
+   * on invoices that are still open (they go back up to the full amount). Paid invoices are not
+   * touched, so the most that can be removed is removableCredit.
+   */
+  async removeCredit(tenantId: string, amount: number, reason: string) {
+    await this.loadSub(tenantId);
+    const changed = await this.db.$transaction(async (tx) => {
+      const sub = await tx.tenantSaasSubscription.findUniqueOrThrow({ where: { tenantId } });
+      const open = await tx.saasInvoice.findMany({ where: { tenantId, status: 'OPEN', creditApplied: { gt: 0 } }, orderBy: { createdAt: 'desc' } });
+      const max = sub.creditBalance + open.reduce((s, i) => s + i.creditApplied, 0);
+      if (amount > max) {
+        throw new AppError('CREDIT_TOO_HIGH', `At most ${max} can be removed (credit already used on paid invoices stays)`, HttpStatus.CONFLICT, { max, fieldErrors: { amount: `At most ${max}` } });
+      }
+      const fromBalance = Math.min(sub.creditBalance, amount);
+      if (fromBalance) await tx.tenantSaasSubscription.update({ where: { tenantId }, data: { creditBalance: { decrement: fromBalance } } });
+      let left = amount - fromBalance;
+      const reopened: string[] = [];
+      for (const inv of open) {
+        if (!left) break;
+        const take = Math.min(inv.creditApplied, left);
+        left -= take;
+        const creditApplied = inv.creditApplied - take;
+        const taxable = inv.subtotal - inv.discountAmount - creditApplied;
+        const vatAmount = Math.round((taxable * Number(inv.vatRate)) / 100);
+        await tx.saasInvoice.update({ where: { id: inv.id }, data: { creditApplied, vatAmount, total: taxable + vatAmount } });
+        reopened.push(`${inv.number} (+${take})`);
+      }
+      return { fromBalance, reopened };
+    });
+    await this.audit.log({
+      tenantId,
+      action: 'gympin_billing.credit_removed',
+      entityType: 'Tenant',
+      entityId: tenantId,
+      summary: `GymPin removed a credit of ${amount}${changed.reopened.length ? ` (taken back from open invoices: ${changed.reopened.join(', ')})` : ''}`,
+      reason,
+    });
     return this.adminTenant(tenantId);
   }
 

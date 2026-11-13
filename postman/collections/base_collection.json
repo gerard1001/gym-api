@@ -9193,6 +9193,38 @@
           "response": []
         },
         {
+          "name": "Remove credit",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/saas/tenants/{{tenantId}}/credit/remove",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "saas",
+                "tenants",
+                "{{tenantId}}",
+                "credit",
+                "remove"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": 5000,\n  \"reason\": \"Added by mistake\"\n}"
+            },
+            "description": "Takes back unused credit first, then credit used on open invoices (they go back up). Credit on paid invoices stays; at most removableCredit. 409 CREDIT_TOO_HIGH (max)."
+          },
+          "response": []
+        },
+        {
           "name": "Extend trial",
           "request": {
             "method": "POST",

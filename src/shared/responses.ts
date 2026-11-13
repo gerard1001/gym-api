@@ -2569,6 +2569,12 @@ export interface SaasAdminTenantRow {
 /** GET /admin/saas/tenants/:id (and the answer of every admin action on a gym): all invoices. */
 export interface SaasAdminTenantDetail extends SaasOverview {
   gym: { id: string; name: string; email: string; phone: string };
+  /**
+   * Most "Remove credit" can take back: unused credit plus credit used on open invoices (those go
+   * back up). Credit used on paid invoices stays. POST /admin/saas/tenants/:id/credit/remove
+   * {amount, reason}; 409 CREDIT_TOO_HIGH (max).
+   */
+  removableCredit: number;
 }
 
 /** GET /admin/saas/payments: reported by gyms, oldest first. */

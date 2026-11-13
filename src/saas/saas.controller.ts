@@ -141,6 +141,13 @@ export class AdminSaasController {
     return this.billing.setDeal(id, body);
   }
 
+  /** Take back credit given by mistake (unused first, then from open invoices). */
+  @Post('tenants/:id/credit/remove')
+  @HttpCode(200)
+  removeCredit(@Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(saasCreditSchema)) body: z.infer<typeof saasCreditSchema>) {
+    return this.billing.removeCredit(id, body.amount, body.reason);
+  }
+
   @Post('tenants/:id/extend-trial')
   @HttpCode(200)
   extendTrial(@Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(saasExtendTrialSchema)) body: z.infer<typeof saasExtendTrialSchema>) {
