@@ -18,7 +18,10 @@ describe('selling memberships, payments, balances and refunds', () => {
     assert.equal(m.balance, 20000);
     assert.equal(m.subscriptions[0].amountPaid, 10000);
 
-    expectStatus(await gym.owner.post('/payments', { memberId: member.id, amount: 20000, method: 'MTN_MOMO', reference: '31800000001', subscriptionId: sub.id }), 201);
+    expectStatus(
+      await gym.owner.post('/payments', { memberId: member.id, amount: 20000, method: 'MTN_MOMO', reference: '31800000001', subscriptionId: sub.id }),
+      201,
+    );
     m = expectStatus(await gym.owner.get(`/members/${member.id}`), 200);
     assert.equal(m.balance, 0);
     assert.equal(m.subscriptions[0].balance, 0);
@@ -47,7 +50,11 @@ describe('selling memberships, payments, balances and refunds', () => {
 
   it('a payment date in the future is refused', async () => {
     const { member } = await memberWithMembership(gym, { paid: 0 });
-    expectError(await gym.owner.post('/payments', { memberId: member.id, amount: 1000, method: 'CASH', paidAt: '2099-01-01T10:00:00+02:00' }), 400, 'VALIDATION_FAILED');
+    expectError(
+      await gym.owner.post('/payments', { memberId: member.id, amount: 1000, method: 'CASH', paidAt: '2099-01-01T10:00:00+02:00' }),
+      400,
+      'VALIDATION_FAILED',
+    );
   });
 
   it('owner refunds directly; the balance comes back', async () => {

@@ -47,6 +47,9 @@ import { StatementsService } from './invoices/statements.service';
 import { DashboardController } from './dashboard/dashboard.controller';
 import { ReportsController } from './reports/reports.controller';
 import { AttendanceController } from './attendance/attendance.controller';
+import { CalendarController } from './calendar/calendar.controller';
+import { CalendarService } from './calendar/calendar.service';
+import { MemberCalendarService } from './members/member-calendar.service';
 import { AttendanceService } from './attendance/attendance.service';
 import { MemberQrService } from './attendance/member-qr.service';
 import { ClassesController } from './classes/classes.controller';
@@ -109,6 +112,7 @@ import { PublicController } from './public/public.controller';
     StatementsController,
     DashboardController,
     ReportsController,
+    CalendarController,
     AttendanceController,
     ClassesController,
     ImportsController,
@@ -166,6 +170,8 @@ import { PublicController } from './public/public.controller';
     { provide: APP_GUARD, useClass: SaasGuard },
     { provide: APP_FILTER, useClass: AllExceptionsFilter },
     GracefulShutdown,
+    CalendarService,
+    MemberCalendarService,
   ],
 })
 export class AppModule {}

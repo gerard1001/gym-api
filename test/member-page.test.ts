@@ -33,14 +33,29 @@ describe('member page and "I paid" claims', () => {
   });
 
   it('needs a transaction ID or the sender’s number, and a time', async () => {
-    expectError(await page.post('/portal/claims', { kind: 'RENEW', planId, amount: 30000, method: 'MTN_MOMO', paidAt: minutesAgo(5) }), 400, 'VALIDATION_FAILED');
-    expectError(await page.post('/portal/claims', { kind: 'RENEW', planId, amount: 30000, method: 'MTN_MOMO', reference: '31899999999' }), 400, 'VALIDATION_FAILED');
+    expectError(
+      await page.post('/portal/claims', { kind: 'RENEW', planId, amount: 30000, method: 'MTN_MOMO', paidAt: minutesAgo(5) }),
+      400,
+      'VALIDATION_FAILED',
+    );
+    expectError(
+      await page.post('/portal/claims', { kind: 'RENEW', planId, amount: 30000, method: 'MTN_MOMO', reference: '31899999999' }),
+      400,
+      'VALIDATION_FAILED',
+    );
   });
 
   it('a claim is confirmed once; it sells the membership and records the payment', async () => {
     const ref = `318${Date.now()}`.slice(0, 11);
-    const c = expectStatus(await page.post('/portal/claims', { kind: 'RENEW', planId, amount: 30000, method: 'MTN_MOMO', reference: ref, paidAt: minutesAgo(10) }), 201);
-    expectError(await page.post('/portal/claims', { kind: 'RENEW', planId, amount: 30000, method: 'MTN_MOMO', reference: ref, paidAt: minutesAgo(10) }), 409, 'DUPLICATE_REFERENCE');
+    const c = expectStatus(
+      await page.post('/portal/claims', { kind: 'RENEW', planId, amount: 30000, method: 'MTN_MOMO', reference: ref, paidAt: minutesAgo(10) }),
+      201,
+    );
+    expectError(
+      await page.post('/portal/claims', { kind: 'RENEW', planId, amount: 30000, method: 'MTN_MOMO', reference: ref, paidAt: minutesAgo(10) }),
+      409,
+      'DUPLICATE_REFERENCE',
+    );
 
     const before = expectStatus(await gym.owner.get(`/members/${member.id}`), 200).subscriptions.length;
     const done = expectStatus(await gym.owner.post(`/payment-claims/${c.id}/confirm`, { notify: false }), 200);
@@ -62,7 +77,10 @@ describe('member page and "I paid" claims', () => {
   });
 
   it('rejecting needs a reason; the member sees it', async () => {
-    const c = expectStatus(await page.post('/portal/claims', { kind: 'RENEW', planId, amount: 30000, method: 'AIRTEL_MONEY', reference: `AM${unique()}`, paidAt: minutesAgo(3) }), 201);
+    const c = expectStatus(
+      await page.post('/portal/claims', { kind: 'RENEW', planId, amount: 30000, method: 'AIRTEL_MONEY', reference: `AM${unique()}`, paidAt: minutesAgo(3) }),
+      201,
+    );
     expectError(await gym.owner.post(`/payment-claims/${c.id}/reject`, { notify: false }), 400, 'VALIDATION_FAILED');
     expectStatus(await gym.owner.post(`/payment-claims/${c.id}/reject`, { reason: 'Not on our statement', notify: false }), 200);
     const me = expectStatus(await page.get('/portal/me'), 200);
@@ -70,9 +88,26 @@ describe('member page and "I paid" claims', () => {
   });
 
   it('another gym cannot see or confirm these claims', async () => {
-    const c = expectStatus(await page.post('/portal/claims', { kind: 'RENEW', planId, amount: 30000, method: 'MTN_MOMO', reference: `319${Date.now()}`.slice(0, 11), paidAt: minutesAgo(2) }), 201);
+    const c = expectStatus(
+      await page.post('/portal/claims', {
+        kind: 'RENEW',
+        planId,
+        amount: 30000,
+        method: 'MTN_MOMO',
+        reference: `319${Date.now()}`.slice(0, 11),
+        paidAt: minutesAgo(2),
+      }),
+      201,
+    );
     assert.equal(expectStatus(await other.owner.get('/payment-claims'), 200).total, 0);
     assert.equal((await other.owner.post(`/payment-claims/${c.id}/confirm`, {})).status, 404);
+  });
+
+  it('the member sees their own calendar', async () => {
+    const c = expectStatus(await page.get('/portal/calendar'), 200);
+    assert.equal(c.member.id, member.id);
+    assert.ok(c.days.some((d: { state: string }) => d.state === 'COVERED'));
+    expectError(await page.get('/portal/calendar?from=2020-01-01&to=2026-12-31'), 400, 'RANGE_TOO_LONG');
   });
 
   it('stopping links makes the old link useless', async () => {

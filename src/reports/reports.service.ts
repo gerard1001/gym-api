@@ -206,7 +206,7 @@ export class ReportsService {
       FROM attendance_records a
       WHERE a."tenantId" = ${tenant.id}::uuid AND a.allowed AND a."voidedAt" IS NULL
         AND a."checkedInAt" >= ${gte} AND a."checkedInAt" < ${lt} ${branch}`;
-    const [days, hours, weekdays, totals, refused] = await Promise.all([
+    const [days, hours, weekdays, totals, refused, grid] = await Promise.all([
       this.prisma.system.$queryRaw<{ day: string; visits: number; members: number }[]>(Prisma.sql`
         SELECT to_char(a."checkedInAt" AT TIME ZONE ${tz}, 'YYYY-MM-DD') AS day, COUNT(*)::int AS visits, COUNT(DISTINCT a."memberId")::int AS members
         ${visits} GROUP BY 1`),
@@ -219,6 +219,10 @@ export class ReportsService {
       this.prisma.db.attendanceRecord.count({
         where: { allowed: false, checkedInAt: { gte, lt }, ...(q.branchId ? { branchId: q.branchId } : {}) },
       }),
+      this.prisma.system.$queryRaw<{ weekday: number; hour: number; visits: number }[]>(Prisma.sql`
+        SELECT EXTRACT(ISODOW FROM a."checkedInAt" AT TIME ZONE ${tz})::int AS weekday,
+               EXTRACT(HOUR FROM a."checkedInAt" AT TIME ZONE ${tz})::int AS hour, COUNT(*)::int AS visits
+        ${visits} GROUP BY 1, 2 ORDER BY 1, 2`),
     ]);
     const dayMap = new Map(days.map((d) => [d.day, d]));
     const byDay: { date: CalendarDate; visits: number; members: number }[] = [];
@@ -245,6 +249,7 @@ export class ReportsService {
       byDay,
       byHour,
       byWeekday,
+      heatmap: grid,
     };
   }
 

@@ -13,7 +13,10 @@ describe('staff invitations', () => {
   }
   async function setCode(email: string, code: string) {
     const row = await t.prisma.system.invitation.findFirstOrThrow({ where: { email, acceptedAt: null, revokedAt: null } });
-    await t.prisma.system.invitation.update({ where: { id: row.id }, data: { codeHash: sha256(`invite:${row.id}:${code}`), codeExpiresAt: new Date(Date.now() + 600_000), codeAttempts: 0 } });
+    await t.prisma.system.invitation.update({
+      where: { id: row.id },
+      data: { codeHash: sha256(`invite:${row.id}:${code}`), codeExpiresAt: new Date(Date.now() + 600_000), codeAttempts: 0 },
+    });
   }
 
   before(async () => {
@@ -43,7 +46,8 @@ describe('staff invitations', () => {
     const token = await invite(email);
     await setCode(email, '111111');
     let last: Record<string, any> = {};
-    for (let i = 0; i < 5; i++) last = expectError(await t.api.post(`/invitations/${token}/accept`, { fullName: 'Bad Guy', password: 'password123', code: '000000' }), 400, 'CODE_WRONG');
+    for (let i = 0; i < 5; i++)
+      last = expectError(await t.api.post(`/invitations/${token}/accept`, { fullName: 'Bad Guy', password: 'password123', code: '000000' }), 400, 'CODE_WRONG');
     assert.equal(last.attemptsLeft, 0);
     expectError(await t.api.post(`/invitations/${token}/accept`, { fullName: 'Bad Guy', password: 'password123', code: '111111' }), 400, 'CODE_EXPIRED');
   });
@@ -71,7 +75,9 @@ describe('staff invitations', () => {
     const email = `r-${unique()}@example.test`;
     const token = await invite(email);
     await setCode(email, '333333');
-    const desk = t.api.as(expectStatus(await t.api.post(`/invitations/${token}/accept`, { fullName: 'Desk', password: 'password123', code: '333333' }), 200).token);
+    const desk = t.api.as(
+      expectStatus(await t.api.post(`/invitations/${token}/accept`, { fullName: 'Desk', password: 'password123', code: '333333' }), 200).token,
+    );
     assert.equal((await desk.post('/staff/invitations', { email: `x-${unique()}@example.test`, role: 'ADMIN' })).status, 403);
   });
 });

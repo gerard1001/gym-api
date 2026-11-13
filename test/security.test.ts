@@ -22,9 +22,17 @@ describe('sign-in and request safety', () => {
   });
 
   it('cookie requests that change data need the X-Requested-With header (CSRF)', async () => {
-    const login = await fetch(`${t.api.base}/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'test' }, body: JSON.stringify({ email: gym.ownerEmail, password: 'password123' }) });
+    const login = await fetch(`${t.api.base}/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'test' },
+      body: JSON.stringify({ email: gym.ownerEmail, password: 'password123' }),
+    });
     const cookie = login.headers.get('set-cookie')!.split(';')[0];
-    const noHeader = await fetch(`${t.api.base}/members`, { method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: cookie }, body: JSON.stringify({ fullName: 'X', phone: '0788000000' }) });
+    const noHeader = await fetch(`${t.api.base}/members`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({ fullName: 'X', phone: '0788000000' }),
+    });
     assert.equal(noHeader.status, 403);
     assert.equal(((await noHeader.json()) as { code: string }).code, 'CSRF');
     const read = await fetch(`${t.api.base}/members`, { headers: { Cookie: cookie } });
@@ -54,7 +62,7 @@ describe('sign-in and request safety', () => {
     const desk = await addStaff(t, gym, 'RECEPTIONIST');
     expectStatus(await desk.api.get('/members'), 200);
     const staff = expectStatus(await gym.owner.get('/staff'), 200);
-    const row = (Array.isArray(staff) ? staff : staff.staff ?? staff.items).find((s: { email: string }) => s.email === desk.email);
+    const row = (Array.isArray(staff) ? staff : (staff.staff ?? staff.items)).find((s: { email: string }) => s.email === desk.email);
     expectStatus(await gym.owner.patch(`/staff/${row.id}`, { status: 'DISABLED' }), 200);
     // Disabling signs them out (401) — at the least they are refused (403).
     const r = await desk.api.get('/members');

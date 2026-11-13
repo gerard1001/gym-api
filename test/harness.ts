@@ -109,7 +109,14 @@ export async function registerGym(api: Api, name = `Gym ${unique()}`): Promise<G
   const id = unique();
   const ownerEmail = `owner-${id}@example.test`;
   const reg = expectStatus(
-    await api.post('/auth/register-gym', { gymName: name, gymPhone: '0788123456', gymEmail: `gym-${id}@example.test`, ownerName: 'Olive Owner', ownerEmail, password: 'password123' }),
+    await api.post('/auth/register-gym', {
+      gymName: name,
+      gymPhone: '0788123456',
+      gymEmail: `gym-${id}@example.test`,
+      ownerName: 'Olive Owner',
+      ownerEmail,
+      password: 'password123',
+    }),
     201,
   );
   const owner = api.as(reg.token);
@@ -120,7 +127,7 @@ let phoneCounter = 0;
 /** A unique Rwandan mobile number per call (per process). */
 export function phone() {
   phoneCounter++;
-  return `0788${String(100000 + ((Date.now() % 800000) + phoneCounter * 7) % 900000).padStart(6, '0')}`;
+  return `0788${String(100000 + (((Date.now() % 800000) + phoneCounter * 7) % 900000)).padStart(6, '0')}`;
 }
 
 /** Invites and joins a staff member (sets the email code directly, as the email would). */
@@ -129,7 +136,10 @@ export async function addStaff(t: TestApp, gym: Gym, role: 'ADMIN' | 'RECEPTIONI
   const inv = expectStatus(await gym.owner.post('/staff/invitations', { email, role, ...(branchId ? { branchId } : {}) }), 201);
   const token = inv.inviteUrl.split('/').pop()!;
   const row = await t.prisma.system.invitation.findFirstOrThrow({ where: { email } });
-  await t.prisma.system.invitation.update({ where: { id: row.id }, data: { codeHash: sha256(`invite:${row.id}:123456`), codeExpiresAt: new Date(Date.now() + 600_000) } });
+  await t.prisma.system.invitation.update({
+    where: { id: row.id },
+    data: { codeHash: sha256(`invite:${row.id}:123456`), codeExpiresAt: new Date(Date.now() + 600_000) },
+  });
   const joined = expectStatus(await t.api.post(`/invitations/${token}/accept`, { fullName: `${role} Person`, password: 'password123', code: '123456' }), 200);
   return { api: t.api.as(joined.token), email };
 }

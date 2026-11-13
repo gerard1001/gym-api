@@ -1,7 +1,16 @@
 import { Body, Controller, Delete, Get, Headers, HttpCode, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import type { z } from 'zod';
-import { claimListQuerySchema, confirmClaimSchema, portalClaimSchema, portalPreviewSchema, rejectClaimSchema, sendMemberMessageSchema, sendMemberPageLinkSchema } from '../shared';
+import {
+  claimListQuerySchema,
+  confirmClaimSchema,
+  memberCalendarQuerySchema,
+  portalClaimSchema,
+  portalPreviewSchema,
+  rejectClaimSchema,
+  sendMemberMessageSchema,
+  sendMemberPageLinkSchema,
+} from '../shared';
 import { Public, RequirePermissions } from '../common/decorators';
 import { ZodPipe } from '../common/zod.pipe';
 import { runAsTenant } from '../common/request-context';
@@ -10,6 +19,7 @@ import { MemberLinksService } from './member-links.service';
 import { PortalService } from './portal.service';
 import { PaymentClaimsService } from './payment-claims.service';
 import { BillingArea, RequireFeature } from '../saas/saas.guard';
+import { MemberCalendarService } from '../members/member-calendar.service';
 
 /**
  * The member's own page (opened from a personal link — no account). The link token is sent in
@@ -22,6 +32,7 @@ export class PortalController {
   constructor(
     private readonly links: MemberLinksService,
     private readonly portal: PortalService,
+    private readonly calendar: MemberCalendarService,
   ) {}
 
   /** Runs `fn` as the link's member, in their gym. */
@@ -34,6 +45,12 @@ export class PortalController {
   @Get('me')
   me(@Headers('x-member-link') token?: string) {
     return this.as(token, (memberId, expiresAt) => this.portal.me(memberId, expiresAt));
+  }
+
+  /** The member's own calendar (covered / frozen days, visits, classes, payments). */
+  @Get('calendar')
+  memberCalendar(@Headers('x-member-link') token: string | undefined, @Query(new ZodPipe(memberCalendarQuerySchema)) q: z.infer<typeof memberCalendarQuerySchema>) {
+    return this.as(token, (memberId) => this.calendar.get(memberId, q));
   }
 
   @Get('plans')

@@ -9482,6 +9482,139 @@
           "response": []
         }
       ]
+    },
+    {
+      "name": "Calendars & live displays",
+      "item": [
+        {
+          "name": "Member calendar (month)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/members/{{memberId}}/calendar",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "members",
+                "{{memberId}}",
+                "calendar"
+              ]
+            },
+            "description": "Default: this month. Days COVERED / FROZEN / NONE, owing flag, visits, classes, payments; summary with coveredUntil."
+          },
+          "response": []
+        },
+        {
+          "name": "Member calendar (year heatmap)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/members/{{memberId}}/calendar?from=2026-01-01&to=2026-12-31",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "members",
+                "{{memberId}}",
+                "calendar"
+              ],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "2026-01-01"
+                },
+                {
+                  "key": "to",
+                  "value": "2026-12-31"
+                }
+              ]
+            },
+            "description": "Up to 400 days."
+          },
+          "response": []
+        },
+        {
+          "name": "Renewals calendar",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/calendar/renewals?from=2026-11-13&to=2026-12-12",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "calendar",
+                "renewals"
+              ],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "2026-11-13"
+                },
+                {
+                  "key": "to",
+                  "value": "2026-12-12"
+                }
+              ]
+            },
+            "description": "Memberships ending per day; renewed or not; expectedAmount (payments.view)."
+          },
+          "response": []
+        },
+        {
+          "name": "Who is in now",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/attendance/now?hours=2",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "attendance",
+                "now"
+              ],
+              "query": [
+                {
+                  "key": "hours",
+                  "value": "2"
+                }
+              ]
+            },
+            "description": "Checked in within the last N hours and not checked out."
+          },
+          "response": []
+        },
+        {
+          "name": "Member: my calendar",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Member-Link",
+                "value": "{{memberLink}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/portal/calendar",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "portal",
+                "calendar"
+              ]
+            },
+            "description": "Member page."
+          },
+          "response": []
+        }
+      ]
     }
   ],
   "auth": {

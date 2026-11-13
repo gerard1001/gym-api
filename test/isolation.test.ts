@@ -58,7 +58,10 @@ describe('one gym cannot see or change another gym', () => {
 
   it('message templates are per gym (regression: MessageTemplate was unscoped)', async () => {
     const own = expectStatus(await b.owner.get('/message-templates'), 200);
-    assert.deepEqual(own.custom.map((x: { name: string }) => x.name), []);
+    assert.deepEqual(
+      own.custom.map((x: { name: string }) => x.name),
+      [],
+    );
     expectStatus(await b.owner.post('/message-templates', { name: 'A secret template', purpose: 'UTILITY', body: 'Hello' }), 201);
     assert.notEqual((await b.owner.del(`/message-templates/custom/${aTemplate}`)).status, 200);
     const aStill = expectStatus(await a.owner.get('/message-templates'), 200);

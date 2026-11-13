@@ -83,7 +83,14 @@ describe('GymPin billing', () => {
     expectStatus(await gym.owner.post('/attendance/check-in', { memberId: m.id }), 200);
 
     const inv = o.invoices.find((i: { status: string }) => i.status === 'OPEN');
-    expectStatus(await admin.post(`/admin/saas/invoices/${inv.id}/payments`, { amount: inv.amountDue, method: 'BANK_TRANSFER', reference: `FT-${gym.tenantId.slice(0, 8)}` }), 201);
+    expectStatus(
+      await admin.post(`/admin/saas/invoices/${inv.id}/payments`, {
+        amount: inv.amountDue,
+        method: 'BANK_TRANSFER',
+        reference: `FT-${gym.tenantId.slice(0, 8)}`,
+      }),
+      201,
+    );
     const after = expectStatus(await gym.owner.get('/saas'), 200);
     assert.equal(after.status, 'ACTIVE');
     expectStatus(await gym.owner.post('/members', { fullName: 'Back Again', phone: phone() }), 201);
@@ -99,7 +106,12 @@ describe('GymPin billing', () => {
       const plan = expectStatus(await gym.owner.post('/plans', { name: 'P', price: 1000, durationValue: 1, durationUnit: 'MONTH' }), 402);
       assert.equal(plan.area, 'sales');
     } finally {
-      expectStatus(await admin.put('/admin/saas/settings', { restrictions: { SUSPENDED: ['members', 'sales', 'payments', 'classes', 'messaging', 'operations', 'settings', 'member_page'] } }), 200);
+      expectStatus(
+        await admin.put('/admin/saas/settings', {
+          restrictions: { SUSPENDED: ['members', 'sales', 'payments', 'classes', 'messaging', 'operations', 'settings', 'member_page'] },
+        }),
+        200,
+      );
     }
   });
 
@@ -109,7 +121,15 @@ describe('GymPin billing', () => {
     let o = await trialEnds(gym, -20);
     const inv = o.invoices.find((i: { status: string }) => i.status === 'OPEN');
     await t.prisma.system.saasInvoice.update({ where: { id: inv.id }, data: { dueOn: new Date(`${day(-61)}T00:00:00Z`) } });
-    expectStatus(await gym.owner.post(`/saas/invoices/${inv.id}/payments`, { amount: inv.amountDue, method: 'MTN_MOMO', reference: `31${Date.now()}`.slice(0, 11), paidAt: new Date().toISOString() }), 201);
+    expectStatus(
+      await gym.owner.post(`/saas/invoices/${inv.id}/payments`, {
+        amount: inv.amountDue,
+        method: 'MTN_MOMO',
+        reference: `31${Date.now()}`.slice(0, 11),
+        paidAt: new Date().toISOString(),
+      }),
+      201,
+    );
     o = expectStatus(await admin.post(`/admin/saas/tenants/${gym.tenantId}/refresh`, {}), 200);
     assert.equal(o.status, 'SUSPENDED', 'not ended while a payment awaits confirmation');
     const pending = expectStatus(await admin.get('/admin/saas/payments'), 200).find((p: { gym: { id: string } }) => p.gym.id === gym.tenantId);
@@ -135,7 +155,11 @@ describe('GymPin billing', () => {
     const o = await trialEnds(gym, 2);
     const inv = o.invoices.find((i: { status: string }) => i.status === 'OPEN');
     assert.equal(inv.creditApplied, 20000);
-    const too = expectError(await admin.post(`/admin/saas/tenants/${gym.tenantId}/credit/remove`, { amount: 25000, reason: 'Mistake' }), 409, 'CREDIT_TOO_HIGH');
+    const too = expectError(
+      await admin.post(`/admin/saas/tenants/${gym.tenantId}/credit/remove`, { amount: 25000, reason: 'Mistake' }),
+      409,
+      'CREDIT_TOO_HIGH',
+    );
     assert.equal(too.max, 20000);
     const d = expectStatus(await admin.post(`/admin/saas/tenants/${gym.tenantId}/credit/remove`, { amount: 20000, reason: 'Mistake' }), 200);
     const back = d.invoices.find((i: { id: string }) => i.id === inv.id);

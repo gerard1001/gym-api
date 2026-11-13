@@ -1673,6 +1673,8 @@ export interface AttendanceReport {
   byHour: { hour: number; visits: number }[];
   /** Monday first. */
   byWeekday: { day: string; visits: number }[];
+  /** Busy times: visits per weekday (1 = Monday … 7 = Sunday) and hour (gym time); only non-zero cells. */
+  heatmap: { weekday: number; hour: number; visits: number }[];
 }
 
 /** GET /reports/inactive-members?days=14 (members.view): covered today, no visit for `days` days or never. */
@@ -2614,4 +2616,102 @@ export interface SaasModeResult {
   previous: SaasBillingMode;
   /** Gyms that started a fresh trial (when turned ON). */
   gymsStarted: number;
+}
+
+// ---------- Calendars & live displays ----------
+
+/** A day on the member calendar. */
+export type MemberDayState = 'COVERED' | 'FROZEN' | 'NONE';
+
+/**
+ * GET /members/:id/calendar?from&to (members.view). One entry per day (month grid or a year
+ * heatmap), the memberships behind them, and what happened (visits, classes, payments).
+ */
+export interface MemberCalendar {
+  from: CalendarDate;
+  to: CalendarDate;
+  today: CalendarDate;
+  member: { id: string; fullName: string; registrationDate: CalendarDate };
+  /** Memberships overlapping the range (not cancelled), oldest first. colorIndex: stable per membership for colouring. */
+  memberships: {
+    id: string;
+    colorIndex: number;
+    planName: string;
+    priceOptionName: string | null;
+    pricingKind: PricingKind;
+    state: SubscriptionState;
+    startDate: CalendarDate;
+    endDate: CalendarDate;
+    price: number;
+    amountPaid: number;
+    balance: number;
+    visitLimit: number | null;
+    visitsUsed: number;
+    visitsLeft: number | null;
+  }[];
+  freezes: { id: string; subscriptionId: string; startDate: CalendarDate; endDate: CalendarDate | null; reason: string | null; status: 'ACTIVE' | 'ENDED' }[];
+  days: {
+    date: CalendarDate;
+    /** COVERED by a membership, FROZEN (paused), or NONE. */
+    state: MemberDayState;
+    /** Memberships covering the day (usually one). */
+    membershipIds: string[];
+    /** A covering membership still has money owing. */
+    owing: boolean;
+    /** Allowed check-ins / refused attempts / class bookings that day. */
+    visits: number;
+    refused: number;
+    classes: number;
+    /** Money received that day. */
+    paid: number;
+  }[];
+  visits: { id: string; checkedInAt: IsoDateTime; date: CalendarDate; allowed: boolean; status: string; message: string; branchName: string | null; method: AttendanceMethod }[];
+  classes: { id: string; date: CalendarDate; startsAt: IsoDateTime; className: string; color: string | null; status: BookingStatus }[];
+  payments: { id: string; date: CalendarDate; paidAt: IsoDateTime; amount: number; method: PaymentMethod; receiptNumber: string }[];
+  summary: {
+    coveredDays: number;
+    frozenDays: number;
+    /** Days since joining (in range) with no membership. */
+    uncoveredDays: number;
+    visits: number;
+    /** Days with at least one visit. */
+    visitDays: number;
+    refused: number;
+    paid: number;
+    /** Last day covered without a gap from today (queued renewals count); null if not covered today. */
+    coveredUntil: CalendarDate | null;
+    /** Days from today until coveredUntil (0 = last day today); null if not covered. */
+    daysLeft: number | null;
+  };
+}
+
+/**
+ * GET /calendar/renewals?from&to&branchId (members.view): who is due when. expectedAmount and
+ * price are null without payments.view.
+ */
+export interface RenewalsCalendar {
+  from: CalendarDate;
+  to: CalendarDate;
+  days: { date: CalendarDate; ending: number; renewed: number; notRenewed: number; expectedAmount: number | null }[];
+  /** Every membership ending in the range, by end date. */
+  items: {
+    subscriptionId: string;
+    endDate: CalendarDate;
+    member: MemberRef & { phone: string };
+    planName: string;
+    price: number | null;
+    /** The member already has a membership after this one. */
+    renewed: boolean;
+    /** Still owing on this membership. */
+    balance: number | null;
+  }[];
+  totals: { ending: number; renewed: number; notRenewed: number; expectedAmount: number | null };
+}
+
+/** GET /attendance/now?hours=2&branchId (members.view): who is in the gym now (checked in, not checked out). */
+export interface AttendanceNow {
+  hours: number;
+  total: number;
+  byBranch: { branchId: string | null; branchName: string | null; count: number }[];
+  items: { attendanceId: string; member: MemberRef & { photoUrl: string | null }; checkedInAt: IsoDateTime; minutesIn: number; branchName: string | null; status: string }[];
 }

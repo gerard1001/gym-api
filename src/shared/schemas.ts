@@ -1749,3 +1749,20 @@ export const saasDealSchema = z.object({
   discountPercent: z.number().int().min(0).max(100).default(0),
   note: optionalText(300),
 });
+
+// ---------- Calendars & live displays ----------
+/** GET /members/:id/calendar: default the current month (gym time); at most 400 days (a year heatmap). */
+export const memberCalendarQuerySchema = z
+  .object({ from: calendarDate.optional(), to: calendarDate.optional() })
+  .refine((v) => !v.from || !v.to || v.from <= v.to, { path: ['to'], message: 'Must be on or after the start' });
+
+/** GET /calendar/renewals: memberships ending per day; default the next 30 days; at most 92 days. */
+export const renewalsCalendarQuerySchema = z
+  .object({ from: calendarDate.optional(), to: calendarDate.optional(), branchId: z.string().uuid().optional() })
+  .refine((v) => !v.from || !v.to || v.from <= v.to, { path: ['to'], message: 'Must be on or after the start' });
+
+/** GET /attendance/now: checked in within the last `hours` and not checked out. */
+export const attendanceNowQuerySchema = z.object({
+  hours: z.coerce.number().min(0.5).max(12).default(2),
+  branchId: z.string().uuid().optional(),
+});
