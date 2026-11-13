@@ -1,9 +1,9 @@
-import { Body, Controller, Get, NotFoundException, Param, Post, Query, Req, Res } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, NotFoundException, Param, ParseUUIDPipe, Post, Query, Req, Res } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import type { Prisma } from '@prisma/client';
 import type { Request, Response } from 'express';
 import type { z } from 'zod';
-import { contactSchema, publicGymsQuerySchema, todayInTimezone } from '../shared';
+import { contactSchema, publicGymsQuerySchema, reportPostSchema, todayInTimezone, type GymAmenity } from '../shared';
 import { promotionState } from '../discounts/promotions.service';
 import { discountLabel } from '../discounts/pricing';
 import { fromDbDate } from '../common/db-dates';
@@ -11,7 +11,9 @@ import { decimalToNumber } from '../common/db-values';
 import { Public } from '../common/decorators';
 import { ZodPipe } from '../common/zod.pipe';
 import { PrismaService } from '../prisma/prisma.service';
-import { StorageService } from '../files/storage.service';
+import { FILE_NAME_RE, StorageService } from '../files/storage.service';
+import { verifyMediaSignature } from '../files/signed-media';
+import { liveWhere, PageService, type SocialLinks } from '../page/page.service';
 
 /**
  * Public, unauthenticated endpoints for the marketing site and gym directory.
@@ -50,7 +52,34 @@ export class PublicController {
   constructor(
     private readonly prisma: PrismaService,
     private readonly storage: StorageService,
+    private readonly page: PageService,
   ) {}
+
+  /** A listed gym by slug, or 404. */
+  private async listedGym(slug: string) {
+    const t = SLUG_RE.test(slug) ? await this.prisma.system.tenant.findFirst({ where: { ...listed, slug } }) : null;
+    if (!t) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Gym not found' });
+    return t;
+  }
+
+  private imageUrl(slug: string, path: string) {
+    return `/api/public/gyms/${slug}/images/${path.split('/')[1]}`;
+  }
+
+  private publicPost(slug: string, p: Parameters<PageService['presentPost']>[0]) {
+    const { hiddenReason: _h, status: _s, updatedAt: _u, ...rest } = this.page.presentPost(p, (path) => this.imageUrl(slug, path));
+    return rest;
+  }
+
+  private async sendImage(res: Response, tenantId: string, name: string, cache: string) {
+    const buf = await this.storage.read(tenantId, name);
+    if (!buf) throw new NotFoundException();
+    const ext = name.split('.').pop();
+    res.setHeader('Content-Type', ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg');
+    res.setHeader('Cache-Control', cache);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.send(buf);
+  }
 
   /**
    * Listed gyms. With `near=lat,lng` only gyms that have a location within `radiusKm` are returned,
@@ -152,10 +181,17 @@ export class PublicController {
               orderBy: { price: 'asc' },
               include: { priceOptions: { where: { status: 'ACTIVE' }, orderBy: [{ sortOrder: 'asc' }, { basePrice: 'asc' }] } },
             },
+            galleryImages: { orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }] },
+            staff: { where: { status: 'ACTIVE' }, orderBy: { createdAt: 'asc' }, include: { user: { select: { fullName: true } }, profile: true } },
           },
         })
       : null;
     if (!t) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Gym not found' });
+    const live = liveWhere(t.id, ['PUBLIC']);
+    const [posts, postsTotal] = await Promise.all([
+      this.prisma.system.gymPost.findMany({ where: live, orderBy: [{ pinned: 'desc' }, { publishAt: 'desc' }], take: 3 }),
+      this.prisma.system.gymPost.count({ where: live }),
+    ]);
     return {
       slug: t.slug,
       name: t.name,
@@ -172,6 +208,26 @@ export class PublicController {
       openingHours: t.openingHours,
       currency: t.currency,
       logoUrl: t.logoPath ? `/api/public/gyms/${t.slug}/logo` : null,
+      coverUrl: t.coverImagePath ? this.imageUrl(t.slug, t.coverImagePath) : null,
+      brandColor: t.brandColor,
+      amenities: t.amenities as GymAmenity[],
+      activities: t.activities,
+      socialLinks: (t.socialLinks as SocialLinks | null) ?? {},
+      gallery: t.galleryImages.map((g) => ({ url: this.imageUrl(t.slug, g.path), caption: g.caption })),
+      trainers: t.staff
+        .filter((s) => s.profile?.showOnPage)
+        .map((s) => ({
+          name: s.user.fullName,
+          jobTitle: s.profile!.jobTitle,
+          bio: s.profile!.publicBio,
+          specialties: s.profile!.specialties,
+          photoUrl: s.profile!.photoPath ? this.imageUrl(t.slug, s.profile!.photoPath) : null,
+        })),
+      /** Classes in the next 7 days (gym time). */
+      timetable: await this.page.publicTimetable(t.id, t.timezone, todayInTimezone(t.timezone)),
+      /** Latest public posts (pinned first); more via /public/gyms/:slug/posts. */
+      posts: posts.map((p) => this.publicPost(t.slug, p)),
+      postsTotal,
       plans: t.showPricesPublicly
         ? t.plans.map((p) => ({
             id: p.id,
@@ -238,6 +294,64 @@ export class PublicController {
     res.setHeader('Cache-Control', 'public, max-age=3600');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.send(buf);
+  }
+
+  /** Public posts of a listed gym, pinned first then newest. */
+  @Get('gyms/:slug/posts')
+  async posts(@Param('slug') slug: string, @Query('page') pageQ?: string) {
+    const t = await this.listedGym(slug);
+    const page = Math.max(1, Math.min(100, Number(pageQ) || 1));
+    const pageSize = 10;
+    const where = liveWhere(t.id, ['PUBLIC']);
+    const [rows, total] = await Promise.all([
+      this.prisma.system.gymPost.findMany({ where, orderBy: [{ pinned: 'desc' }, { publishAt: 'desc' }], skip: (page - 1) * pageSize, take: pageSize }),
+      this.prisma.system.gymPost.count({ where }),
+    ]);
+    return { items: rows.map((p) => this.publicPost(t.slug, p)), total, page, pageSize };
+  }
+
+  /** One public post (for share links). */
+  @Get('gyms/:slug/posts/:id')
+  async post(@Param('slug') slug: string, @Param('id', ParseUUIDPipe) id: string) {
+    const t = await this.listedGym(slug);
+    const p = await this.prisma.system.gymPost.findFirst({ where: { ...liveWhere(t.id, ['PUBLIC']), id } });
+    if (!p) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Post not found' });
+    return this.publicPost(t.slug, p);
+  }
+
+  /** Anyone can report a post (platform admins review). */
+  @Post('gyms/:slug/posts/:id/report')
+  @HttpCode(200)
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  async report(@Param('slug') slug: string, @Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(reportPostSchema)) body: z.infer<typeof reportPostSchema>, @Req() req: Request) {
+    const t = await this.listedGym(slug);
+    const p = await this.prisma.system.gymPost.findFirst({ where: { ...liveWhere(t.id, ['PUBLIC']), id }, select: { id: true } });
+    if (!p) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Post not found' });
+    await this.prisma.system.gymPostReport.create({ data: { tenantId: t.id, postId: p.id, reason: body.reason, ip: req.ip ?? null } });
+    return { ok: true };
+  }
+
+  /** A photo the gym has published (cover, gallery, public post, trainer); nothing else is served. */
+  @Get('gyms/:slug/images/:name')
+  async image(@Param('slug') slug: string, @Param('name') name: string, @Res() res: Response) {
+    if (!FILE_NAME_RE.test(name)) throw new NotFoundException();
+    const t = await this.listedGym(slug);
+    const path = `${t.id}/${name}`;
+    const published =
+      t.coverImagePath === path ||
+      t.logoPath === path ||
+      !!(await this.prisma.system.gymImage.findFirst({ where: { tenantId: t.id, path }, select: { id: true } })) ||
+      !!(await this.prisma.system.gymPost.findFirst({ where: { ...liveWhere(t.id, ['PUBLIC']), imagePaths: { has: path } }, select: { id: true } })) ||
+      !!(await this.prisma.system.staffProfile.findFirst({ where: { tenantId: t.id, photoPath: path, showOnPage: true, staffMembership: { status: 'ACTIVE' } }, select: { id: true } }));
+    if (!published) throw new NotFoundException();
+    await this.sendImage(res, t.id, name, 'public, max-age=86400');
+  }
+
+  /** A short-lived signed image link (members-only post photos on the member page). */
+  @Get('media/:tenantId/:name')
+  async media(@Param('tenantId', ParseUUIDPipe) tenantId: string, @Param('name') name: string, @Query('exp') exp: string, @Query('sig') sig: string, @Res() res: Response) {
+    if (!FILE_NAME_RE.test(name) || !verifyMediaSignature(`${tenantId}/${name}`, exp, sig)) throw new NotFoundException();
+    await this.sendImage(res, tenantId, name, 'private, max-age=3600');
   }
 
   @Post('contact')

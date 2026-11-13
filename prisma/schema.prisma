@@ -370,6 +370,11 @@ model Tenant {
   longitude          Decimal? @db.Decimal(10, 7)
   /// Legacy free-text hours; structured hours live in branch_operating_hours.
   openingHours       String?
+  /// Gym page: amenity keys (GYM_AMENITIES), activities / specialties, social links, brand colour.
+  amenities          String[] @default([])
+  activities         String[] @default([])
+  socialLinks        Json?
+  brandColor         String?  @db.VarChar(7)
   showPricesPublicly Boolean  @default(true)
 
   // Check-in at the door. WARN lets them in with a warning; BLOCK needs attendance.override.
@@ -433,6 +438,9 @@ model Tenant {
   messageTemplates      MessageTemplate[]
   reminderRules         ReminderRule[]
   memberAccessLinks     MemberAccessLink[]
+  galleryImages         GymImage[]
+  posts                 GymPost[]
+  postReports           GymPostReport[]
   saasSubscription      TenantSaasSubscription?
   saasInvoices          SaasInvoice[]
   saasPayments          SaasPayment[]
@@ -1130,6 +1138,11 @@ model StaffProfile {
   emergencyContactName  String?
   emergencyContactPhone String?
   notes                 String?
+  /// Shown on the public gym page (trainers section) when showOnPage.
+  showOnPage            Boolean   @default(false)
+  publicBio             String?   @db.VarChar(500)
+  specialties           String[]  @default([])
+  photoPath             String?
   createdAt             DateTime  @default(now()) @db.Timestamptz(3)
   updatedAt             DateTime  @updatedAt @db.Timestamptz(3)
 
@@ -2173,4 +2186,67 @@ model PlatformSetting {
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
 
   @@map("platform_settings")
+}
+
+// ---------- Gym page: gallery & posts ----------
+
+/// A photo in the gym's public gallery.
+model GymImage {
+  id        String   @id @default(uuid()) @db.Uuid
+  tenantId  String   @db.Uuid
+  path      String
+  caption   String?  @db.VarChar(160)
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@index([tenantId, sortOrder])
+  @@map("gym_images")
+}
+
+/// An announcement on the gym page (public) or the member page (members only).
+model GymPost {
+  id          String    @id @default(uuid()) @db.Uuid
+  tenantId    String    @db.Uuid
+  title       String    @db.VarChar(160)
+  /// Plain text (line breaks kept); never HTML.
+  body        String
+  imagePaths  String[]  @default([])
+  /// PUBLIC | MEMBERS
+  visibility  String    @default("PUBLIC") @db.VarChar(10)
+  pinned      Boolean   @default(false)
+  /// Shown from this moment (null = draft, not published).
+  publishAt   DateTime? @db.Timestamptz(3)
+  /// Hidden after this moment (e.g. "Closed Saturday" after Saturday).
+  expiresAt   DateTime? @db.Timestamptz(3)
+  authorId    String?   @db.Uuid
+  /// Taken down by a platform admin (reason shown to the gym).
+  hiddenAt    DateTime? @db.Timestamptz(3)
+  hiddenReason String?
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime  @updatedAt @db.Timestamptz(3)
+
+  tenant  Tenant          @relation(fields: [tenantId], references: [id])
+  reports GymPostReport[]
+
+  @@index([tenantId, publishAt])
+  @@map("gym_posts")
+}
+
+/// A visitor reported a post (platform admins review).
+model GymPostReport {
+  id         String    @id @default(uuid()) @db.Uuid
+  tenantId   String    @db.Uuid
+  postId     String    @db.Uuid
+  reason     String    @db.VarChar(500)
+  ip         String?   @db.VarChar(64)
+  resolvedAt DateTime? @db.Timestamptz(3)
+  createdAt  DateTime  @default(now()) @db.Timestamptz(3)
+
+  tenant Tenant  @relation(fields: [tenantId], references: [id])
+  post   GymPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@index([resolvedAt, createdAt])
+  @@map("gym_post_reports")
 }

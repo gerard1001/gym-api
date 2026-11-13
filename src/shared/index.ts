@@ -8,4 +8,5 @@ export * from './schemas';
 export * from './message-templates';
 export * from './events';
 export * from './saas';
+export * from './gym-page';
 export * from './responses';

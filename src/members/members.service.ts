@@ -493,7 +493,7 @@ export class MembersService {
   async setPhoto(id: string, file: Express.Multer.File) {
     const member = await this.prisma.db.member.findUnique({ where: { id } });
     if (!member) throw notFound('Member');
-    const path = await this.storage.saveImage(currentTenant().id, file);
+    const path = await this.storage.saveImage(currentTenant().id, file, 'avatar');
     await this.prisma.db.member.update({ where: { id }, data: { photoPath: path } });
     await this.storage.remove(member.photoPath);
     await this.audit.log({ action: 'member.photo_changed', entityType: 'Member', entityId: id, summary: `Updated photo of ${member.fullName}` });

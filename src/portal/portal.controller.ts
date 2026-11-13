@@ -20,6 +20,7 @@ import { PortalService } from './portal.service';
 import { PaymentClaimsService } from './payment-claims.service';
 import { BillingArea, RequireFeature } from '../saas/saas.guard';
 import { MemberCalendarService } from '../members/member-calendar.service';
+import { PageService } from '../page/page.service';
 
 /**
  * The member's own page (opened from a personal link — no account). The link token is sent in
@@ -33,6 +34,7 @@ export class PortalController {
     private readonly links: MemberLinksService,
     private readonly portal: PortalService,
     private readonly calendar: MemberCalendarService,
+    private readonly page: PageService,
   ) {}
 
   /** Runs `fn` as the link's member, in their gym. */
@@ -51,6 +53,12 @@ export class PortalController {
   @Get('calendar')
   memberCalendar(@Headers('x-member-link') token: string | undefined, @Query(new ZodPipe(memberCalendarQuerySchema)) q: z.infer<typeof memberCalendarQuerySchema>) {
     return this.as(token, (memberId) => this.calendar.get(memberId, q));
+  }
+
+  /** The gym's posts for its members (public and members-only). */
+  @Get('posts')
+  posts(@Headers('x-member-link') token: string | undefined) {
+    return this.as(token, () => this.page.memberPosts());
   }
 
   @Get('plans')

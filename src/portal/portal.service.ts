@@ -15,6 +15,7 @@ import { currentTenant, gymToday } from '../common/request-context';
 import { memberBalances, presentSubscription, SUBS_FOR_SUMMARY, summarize } from '../members/membership.util';
 import { presentPricing } from '../discounts/pricing';
 import { SubscriptionsService } from '../subscriptions/subscriptions.service';
+import { signedMediaUrl } from '../files/signed-media';
 import { SaasService } from '../saas/saas.service';
 
 /** At most this many claims waiting at once per member. */
@@ -66,7 +67,7 @@ export class PortalService {
         where: { id: memberId },
         include: { subscriptions: { ...SUBS_FOR_SUMMARY, take: 20 } },
       }),
-      this.prisma.system.tenant.findUniqueOrThrow({ where: { id: tenant.id }, select: { name: true, phone: true, email: true, address: true } }),
+      this.prisma.system.tenant.findUniqueOrThrow({ where: { id: tenant.id }, select: { name: true, phone: true, email: true, address: true, logoPath: true, coverImagePath: true, brandColor: true } }),
       this.paymentDetails(),
     ]);
     const [balances, payments, claims] = await Promise.all([
@@ -83,7 +84,17 @@ export class PortalService {
     const s = summarize(m.subscriptions, today, tenant.expiringSoonDays);
     const balance = balances.get(memberId) ?? 0;
     return {
-      gym: { name: gym.name, phone: gym.phone, email: gym.email, address: gym.address, currency: tenant.currency },
+      gym: {
+        name: gym.name,
+        phone: gym.phone,
+        email: gym.email,
+        address: gym.address,
+        currency: tenant.currency,
+        // Branded member page (works for gyms not listed publicly too: short-lived signed links).
+        logoUrl: gym.logoPath ? signedMediaUrl(gym.logoPath) : null,
+        coverUrl: gym.coverImagePath ? signedMediaUrl(gym.coverImagePath) : null,
+        brandColor: gym.brandColor,
+      },
       member: { fullName: m.fullName, memberNumber: m.memberNumber, phone: m.phone, archived: !!m.archivedAt },
       membership: { status: s.status, validUntil: s.validUntil, daysLeft: s.daysLeft, currentPlan: s.currentPlan },
       memberships: m.subscriptions

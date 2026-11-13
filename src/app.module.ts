@@ -49,6 +49,9 @@ import { ReportsController } from './reports/reports.controller';
 import { AttendanceController } from './attendance/attendance.controller';
 import { CalendarController } from './calendar/calendar.controller';
 import { SearchController } from './search/search.controller';
+import { PageController } from './page/page.controller';
+import { PageAdminController } from './page/page-admin.controller';
+import { PageService } from './page/page.service';
 import { SearchService } from './search/search.service';
 import { CalendarService } from './calendar/calendar.service';
 import { MemberCalendarService } from './members/member-calendar.service';
@@ -117,6 +120,8 @@ import { PublicController } from './public/public.controller';
     ReportsController,
     CalendarController,
     SearchController,
+    PageController,
+    PageAdminController,
     AttendanceController,
     ClassesController,
     ImportsController,
@@ -178,6 +183,7 @@ import { PublicController } from './public/public.controller';
     MemberCalendarService,
     MemberListPdfService,
     SearchService,
+    PageService,
   ],
 })
 export class AppModule {}

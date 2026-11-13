@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { SAAS_AREAS, SAAS_BILLING_MODES, SAAS_FEATURES, SAAS_INTERVALS, SAAS_PAYMENT_METHODS, SAAS_STATUSES } from './saas';
+import { GYM_AMENITIES, POST_VISIBILITIES } from './gym-page';
 import { ASSIGNABLE_ROLES, PERMISSIONS } from './permissions';
 import {
   CLASS_STATUSES,
@@ -1821,3 +1822,83 @@ export const memberPrintQuerySchema = z.object({
 
 /** GET /search?q: the top-bar search (at least 2 characters). */
 export const globalSearchQuerySchema = z.object({ q: z.string().trim().min(2, 'Type at least 2 characters').max(100) });
+
+// ---------- Gym page ----------
+const httpsUrl = z
+  .string()
+  .trim()
+  .max(300)
+  .url('Enter a full link, e.g. https://instagram.com/yourgym')
+  .refine((u) => /^https?:\/\//i.test(u), 'Use a link starting with https://');
+
+/** PATCH /page (page.manage): what the gym page shows besides the profile. */
+export const gymPageSchema = z
+  .object({
+    amenities: z.array(z.enum(GYM_AMENITIES)).max(GYM_AMENITIES.length).transform((a) => [...new Set(a)]),
+    /** Activities / specialties as short tags, e.g. "Boxing", "Zumba", "Powerlifting". */
+    activities: z
+      .array(trimmed(40).min(2))
+      .max(12, 'At most 12')
+      .transform((a) => [...new Map(a.map((x) => [x.toLowerCase(), x])).values()]),
+    socialLinks: z
+      .object({
+        instagram: httpsUrl.nullable(),
+        facebook: httpsUrl.nullable(),
+        tiktok: httpsUrl.nullable(),
+        x: httpsUrl.nullable(),
+        youtube: httpsUrl.nullable(),
+        website: httpsUrl.nullable(),
+        /** A WhatsApp number visitors can message. */
+        whatsapp: optionalPhone,
+      })
+      .partial(),
+    /** Accent colour for the gym page and member page, e.g. #fd6b22. */
+    brandColor: z.string().regex(/^#[0-9a-fA-F]{6}$/, 'Use a colour like #fd6b22').nullable(),
+  })
+  .partial();
+
+export const galleryImageSchema = z.object({ caption: optionalText(160) });
+/** PUT /page/gallery/order: every image id, in the new order. */
+export const galleryOrderSchema = z.object({ ids: z.array(z.string().uuid()).min(1).max(100) });
+
+/**
+ * POST /page/posts, PATCH /page/posts/:id. publishAt: when it appears (null = draft; a future time
+ * schedules it). expiresAt: when it disappears.
+ */
+export const gymPostSchema = z
+  .object({
+    title: trimmed(160).min(2, 'Give the post a title'),
+    body: trimmed(5000).min(1, 'Write something'),
+    visibility: z.enum(POST_VISIBILITIES).default('PUBLIC'),
+    pinned: z.boolean().default(false),
+    publishAt: z.string().datetime({ offset: true }).nullable().default(null),
+    expiresAt: z.string().datetime({ offset: true }).nullable().default(null),
+  })
+  .refine((v) => !v.publishAt || !v.expiresAt || v.expiresAt > v.publishAt, { path: ['expiresAt'], message: 'Must be after it is published' });
+export const updateGymPostSchema = z
+  .object({
+    title: trimmed(160).min(2),
+    body: trimmed(5000).min(1),
+    visibility: z.enum(POST_VISIBILITIES),
+    pinned: z.boolean(),
+    publishAt: z.string().datetime({ offset: true }).nullable(),
+    expiresAt: z.string().datetime({ offset: true }).nullable(),
+  })
+  .partial();
+export const gymPostListQuerySchema = z.object({
+  status: z.enum(['all', 'published', 'scheduled', 'draft', 'expired', 'hidden']).default('all'),
+});
+
+/** POST /public/gyms/:slug/posts/:id/report */
+export const reportPostSchema = z.object({ reason: trimmed(500).min(5, 'Tell us what is wrong with this post') });
+
+/** PATCH /staff/:id/page-profile: the trainer card on the gym page. */
+export const staffPageProfileSchema = z
+  .object({
+    showOnPage: z.boolean(),
+    publicBio: optionalText(500),
+    specialties: z.array(trimmed(40).min(2)).max(8),
+  })
+  .partial();
+/** POST /admin/posts/:id/hide */
+export const hidePostSchema = z.object({ reason: trimmed(300).min(3, 'Give the gym a reason') });

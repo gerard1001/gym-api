@@ -6,7 +6,7 @@ import { expectError, expectStatus, memberWithMembership, phone, registerGym, st
 import { TENANT_MODELS } from '../src/prisma/tenant-extension';
 
 /** Gym-owned tables read across gyms on purpose (platform data, sessions, audit). */
-const CROSS_GYM_BY_DESIGN = new Set(['Session', 'AuditLog', 'TenantSaasSubscription', 'SaasInvoice', 'SaasPayment', 'SaasNotice']);
+const CROSS_GYM_BY_DESIGN = new Set(['Session', 'AuditLog', 'GymPostReport', 'TenantSaasSubscription', 'SaasInvoice', 'SaasPayment', 'SaasNotice']);
 
 describe('every gym-owned table is isolated', () => {
   it('each model with a tenantId is in TENANT_MODELS (or explicitly cross-gym)', () => {

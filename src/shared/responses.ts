@@ -68,6 +68,7 @@ import type {
 import type { Permission, StaffRole } from './permissions';
 import type { OverlapResolution, RevenueGrouping } from './schemas';
 import type { TemplateKey, TemplatePlaceholder } from './message-templates';
+import type { GymAmenity, PostVisibility } from './gym-page';
 import type { SaasArea, SaasBillingMode, SaasFeature, SaasFreeAccess, SaasInterval, SaasLimit, SaasRestrictions, SaasStatus } from './saas';
 
 /** ISO 8601 timestamp, e.g. "2026-11-11T08:30:00.000Z". */
@@ -301,9 +302,67 @@ export interface PublicGymDetail extends Coordinates {
   openingHours: string | null;
   currency: string;
   logoUrl: string | null;
+  coverUrl: string | null;
+  /** Accent colour for the page (null = GymPin default). */
+  brandColor: string | null;
+  /** GYM_AMENITIES keys; GYM_AMENITY_LABELS has the names. */
+  amenities: GymAmenity[];
+  /** Activities / specialties tags. */
+  activities: string[];
+  socialLinks: GymSocialLinks;
+  gallery: { url: string; caption: string | null }[];
+  trainers: { name: string; jobTitle: string | null; bio: string | null; specialties: string[]; photoUrl: string | null }[];
+  /** Classes in the next 7 days. */
+  timetable: PublicClassSession[];
+  /** Latest 3 public posts (pinned first). */
+  posts: PublicGymPost[];
+  postsTotal: number;
   /** Empty when the gym hides prices. */
   plans: PublicPlan[];
   showPrices: boolean;
+}
+
+export interface GymSocialLinks {
+  instagram?: string | null;
+  facebook?: string | null;
+  tiktok?: string | null;
+  x?: string | null;
+  youtube?: string | null;
+  website?: string | null;
+  /** WhatsApp number (E.164) visitors can message. */
+  whatsapp?: string | null;
+}
+
+export interface PublicClassSession {
+  className: string;
+  color: string | null;
+  startsAt: IsoDateTime;
+  endsAt: IsoDateTime;
+  trainerName: string | null;
+  branchName: string | null;
+  /** null = no limit. */
+  spotsLeft: number | null;
+}
+
+/** A post as visitors see it (plain-text body: render line breaks, never as HTML). */
+export interface PublicGymPost {
+  id: string;
+  title: string;
+  body: string;
+  visibility: PostVisibility;
+  pinned: boolean;
+  publishAt: IsoDateTime | null;
+  expiresAt: IsoDateTime | null;
+  images: { name: string; url: string }[];
+  createdAt: IsoDateTime;
+}
+
+/** GET /public/gyms/:slug/posts?page */
+export interface PublicGymPosts {
+  items: PublicGymPost[];
+  total: number;
+  page: number;
+  pageSize: number;
 }
 
 /** GET /public/gyms/:slug/promotions */
@@ -2286,7 +2345,8 @@ export interface PortalClaim {
  * Errors: 404 LINK_INVALID / LINK_EXPIRED ("Ask the gym for a new one").
  */
 export interface PortalMe {
-  gym: { name: string; phone: string; email: string; address: string | null; currency: string };
+  /** logoUrl / coverUrl are signed links valid about an hour (refetch /portal/me to renew). brandColor: accent for the page. */
+  gym: { name: string; phone: string; email: string; address: string | null; currency: string; logoUrl: string | null; coverUrl: string | null; brandColor: string | null };
   member: { fullName: string; memberNumber: string; phone: string; archived: boolean };
   membership: { status: MembershipStatus; validUntil: CalendarDate | null; daysLeft: number | null; currentPlan: string | null };
   /** Latest 5 (not cancelled). */
@@ -2745,4 +2805,50 @@ export interface GlobalSearch {
   groups: { id: string; name: string; groupType: GroupType }[] | null;
   /** Billing accounts (companies, group organisers). */
   payers: { id: string; name: string; payerType: PayerType }[] | null;
+}
+
+// ---------- Gym page (editor) ----------
+
+/** GET /page (page.manage): everything the "My gym page" editor shows. Image URLs are staff URLs (/api/files/…). */
+export interface GymPageEditor {
+  slug: string;
+  isListed: boolean;
+  publicUrl: string;
+  logoUrl: string | null;
+  coverUrl: string | null;
+  amenities: GymAmenity[];
+  activities: string[];
+  socialLinks: GymSocialLinks;
+  brandColor: string | null;
+  gallery: { id: string; url: string; caption: string | null; sortOrder: number }[];
+  /** Every active staff member, with their page card. */
+  trainers: { staffId: string; name: string; role: StaffRole; jobTitle: string | null; showOnPage: boolean; publicBio: string | null; specialties: string[]; photoUrl: string | null }[];
+  posts: { published: number; scheduled: number; drafts: number; hidden: number };
+}
+
+/** DRAFT (no publishAt) · SCHEDULED (publishAt later) · PUBLISHED · EXPIRED (expiresAt passed) · HIDDEN (taken down by GymPin). */
+export type GymPostStatus = 'DRAFT' | 'SCHEDULED' | 'PUBLISHED' | 'EXPIRED' | 'HIDDEN';
+
+/** A post in the editor and on the member page. */
+export interface GymPostInfo extends PublicGymPost {
+  status: GymPostStatus;
+  /** Why GymPin took it down (HIDDEN). */
+  hiddenReason: string | null;
+  updatedAt: IsoDateTime;
+}
+
+/** GET /page/posts?status */
+export interface GymPostList {
+  items: GymPostInfo[];
+  total: number;
+}
+
+/** GET /admin/post-reports (platform admin): reported posts. */
+export interface GymPostReportInfo {
+  id: string;
+  reason: string;
+  createdAt: IsoDateTime;
+  resolvedAt: IsoDateTime | null;
+  gym: { id: string; name: string; slug: string };
+  post: GymPostInfo;
 }

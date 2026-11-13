@@ -23,6 +23,8 @@ import type { AuditController } from '../audit/audit.controller';
 import type { EventsController } from '../events/events.controller';
 import type { CalendarController } from '../calendar/calendar.controller';
 import type { SearchController } from '../search/search.controller';
+import type { PageController } from '../page/page.controller';
+import type { PageAdminController } from '../page/page-admin.controller';
 import type { AdminSaasController, PublicSaasPlansController, SaasController } from '../saas/saas.controller';
 import type { BillingAccountsController } from '../billing/billing-accounts.controller';
 import type { BranchesController } from '../branches/branches.controller';
@@ -273,6 +275,18 @@ export type Contract = [
   Expect<Same<Returns<CalendarController['renewals']>, S.RenewalsCalendar>>,
   Expect<Same<Returns<CalendarController['now']>, S.AttendanceNow>>,
   Expect<Same<Returns<SearchController['find']>, S.GlobalSearch>>,
+  Expect<Same<Returns<PageController['get']>, S.GymPageEditor>>,
+  Expect<Same<Returns<PageController['update']>, S.GymPageEditor>>,
+  Expect<Same<Returns<PageController['addImage']>, S.GymPageEditor>>,
+  Expect<Same<Returns<PageController['updateTrainer']>, S.GymPageEditor>>,
+  Expect<Same<Returns<PageController['posts']>, S.GymPostList>>,
+  Expect<Same<Returns<PageController['createPost']>, S.GymPostInfo>>,
+  Expect<Same<Returns<PageController['addPostImage']>, S.GymPostInfo>>,
+  Expect<Same<Returns<PublicController['posts']>, S.PublicGymPosts>>,
+  Expect<Same<Returns<PublicController['post']>, S.PublicGymPost>>,
+  Expect<Same<Returns<PortalController['posts']>, S.GymPostInfo[]>>,
+  Expect<Same<Returns<PageAdminController['reports']>, S.GymPostReportInfo[]>>,
+  Expect<Same<Returns<PageAdminController['hide']>, S.GymPostInfo>>,
   Expect<Same<Returns<PortalController['memberCalendar']>, S.MemberCalendar>>,
   Expect<Same<Returns<SaasController['overview']>, S.SaasOverview>>,
   Expect<Same<Returns<SaasController['plans']>, S.SaasPlanInfo[]>>,

@@ -64,6 +64,25 @@ export class Api {
   del<T = any>(path: string) {
     return this.req<T>('DELETE', path);
   }
+  /** multipart/form-data upload (field "file" + extra text fields). */
+  async upload<T = any>(path: string, file: Buffer, filename = 'photo.jpg', fields: Record<string, string> = {}): Promise<Res<T>> {
+    const form = new FormData();
+    form.append('file', new Blob([new Uint8Array(file)]), filename);
+    for (const [k, v] of Object.entries(fields)) form.append(k, v);
+    const res = await fetch(this.base + path, {
+      method: 'POST',
+      headers: { 'X-Requested-With': 'test', 'X-Client': 'api', ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}), ...this.headers },
+      body: form,
+    });
+    const text = await res.text();
+    let parsed: unknown = text;
+    try {
+      parsed = text ? JSON.parse(text) : null;
+    } catch {
+      /* not JSON */
+    }
+    return { status: res.status, body: parsed as T };
+  }
 }
 
 /** Asserts the status and returns the body (shows the error body when it differs). */

@@ -40,6 +40,8 @@ export const config = {
     from: process.env.MAIL_FROM ?? '',
     sandbox: process.env.MAILJET_SANDBOX === 'true',
   },
+  /** Signs short-lived image links (members-only post photos). Set in production; random per start otherwise. */
+  mediaSigningSecret: process.env.MEDIA_SIGNING_SECRET || require('node:crypto').randomBytes(32).toString('hex'),
   /** Background reminder runs (every 15 minutes). false = only "run now" from the API. */
   remindersEnabled: process.env.REMINDERS_ENABLED !== 'false',
 };
