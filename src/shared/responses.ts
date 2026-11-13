@@ -68,7 +68,7 @@ import type {
 import type { Permission, StaffRole } from './permissions';
 import type { OverlapResolution, RevenueGrouping } from './schemas';
 import type { TemplateKey, TemplatePlaceholder } from './message-templates';
-import type { SaasBillingMode, SaasFeature, SaasFreeAccess, SaasInterval, SaasLimit, SaasStatus } from './saas';
+import type { SaasArea, SaasBillingMode, SaasFeature, SaasFreeAccess, SaasInterval, SaasLimit, SaasRestrictions, SaasStatus } from './saas';
 
 /** ISO 8601 timestamp, e.g. "2026-11-11T08:30:00.000Z". */
 export type IsoDateTime = string;
@@ -2384,10 +2384,10 @@ export interface Attention {
 // ---------- GymPin plan & billing ----------
 
 /**
- * On /auth/me. readOnly = unpaid (SUSPENDED) or ended (CANCELLED): every change answers
- * 402 GYM_READ_ONLY except /saas (paying) and /auth. A missing feature answers
- * 402 FEATURE_NOT_IN_PLAN (feature, upgradeTo — top-level fields of the error); a full limit 402 PLAN_LIMIT
- * (limit, max, used).
+ * On /auth/me. When GymPin is not paid, a platform admin chooses which areas pause (paused):
+ * changes there answer 402 GYM_RESTRICTED (status, area). Seeing data, signing in and paying
+ * GymPin always work. A missing feature answers 402 FEATURE_NOT_IN_PLAN (feature, upgradeTo); a
+ * full limit 402 PLAN_LIMIT (limit, max, used) — extra fields are top-level in the error.
  */
 export interface GymPlanSummary {
   /** PREVIEW: show plans as "coming later" (nothing charged). gymPlan is null while OFF. */
@@ -2397,6 +2397,9 @@ export interface GymPlanSummary {
   /** Lasting discount on its invoices. */
   discountPercent: number;
   status: SaasStatus;
+  /** Areas paused now because GymPin is not paid (SAAS_AREA_LABELS); changes there answer 402 GYM_RESTRICTED. */
+  paused: SaasArea[];
+  /** Every area paused: only seeing data and paying GymPin. */
   readOnly: boolean;
   plan: { code: string; name: string };
   features: SaasFeature[];
@@ -2499,7 +2502,13 @@ export interface SaasOverview {
   freeAccess: SaasFreeAccess | null;
   discountPercent: number;
   status: SaasStatus;
+  /** Areas paused now (not paid). */
+  paused: SaasArea[];
   readOnly: boolean;
+  /** What pauses if an invoice stays unpaid after the grace days (for the overdue warning). */
+  pausedIfUnpaid: SaasArea[];
+  /** Overdue / unpaid: the subscription ends on this day if still unpaid (data kept); null = no end date. */
+  endsIfUnpaidOn: CalendarDate | null;
   plan: SaasPlanInfo;
   interval: SaasInterval;
   trialEndsAt: CalendarDate | null;
@@ -2575,9 +2584,13 @@ export interface SaasSettingsInfo {
   trialDays: number;
   trialPlanCode: string;
   graceDays: number;
+  /** Days after the due date before an unpaid gym is ended (0 = never). */
+  autoEndAfterDays: number;
   invoiceDaysBefore: number;
   vatRate: number;
   payTo: SaasPayTo;
+  /** Areas paused per status: PAST_DUE (late, within grace), SUSPENDED (after grace), CANCELLED (ended). */
+  restrictions: SaasRestrictions;
 }
 
 /** GET /admin/saas/plans: every plan, with how many gyms use it. */

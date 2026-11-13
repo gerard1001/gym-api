@@ -176,7 +176,7 @@ export class AuthService {
       permissions: c.tenant ? [...c.permissions] : [],
       /**
        * The gym's GymPin plan, for banners and upgrade prompts (null = no plan: nothing limited).
-       * readOnly: unpaid or ended — show a banner; writes answer 402 GYM_READ_ONLY.
+       * paused: areas paused because GymPin is not paid (changes there answer 402 GYM_RESTRICTED).
        */
       /**
        * The gym's GymPin plan for banners / upgrade prompts. null while GymPin billing is OFF:

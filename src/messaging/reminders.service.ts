@@ -116,7 +116,7 @@ export class RemindersService implements OnModuleInit, OnModuleDestroy {
         for (const g of gyms) {
           // Not in the gym's GymPin plan, or the gym is read-only.
           const plan = await this.saas.state(g.id);
-          if (plan && (plan.readOnly || !plan.features.includes('reminders'))) continue;
+          if (plan && (plan.paused.includes('messaging') || !plan.features.includes('reminders'))) continue;
           try {
             const res = await runAsTenant(g, () => this.run({ dryRun: false, respectHour: true }));
             const sent = res.rules.reduce((t, r) => t + r.sent, 0);

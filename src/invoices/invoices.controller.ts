@@ -14,9 +14,11 @@ import { RequirePermissions } from '../common/decorators';
 import { ZodPipe } from '../common/zod.pipe';
 import { InvoicesService } from './invoices.service';
 import { StatementsService } from './statements.service';
+import { BillingArea } from '../saas/saas.guard';
 
 /** Reading needs `payments.view`; creating, issuing and voiding need `billing.manage`; paying needs `payments.record`. */
 @Controller('invoices')
+@BillingArea('payments')
 export class InvoicesController {
   constructor(private readonly invoices: InvoicesService) {}
 
@@ -97,6 +99,7 @@ export class InvoicesController {
 }
 
 @Controller()
+@BillingArea('payments')
 export class StatementsController {
   constructor(private readonly statements: StatementsService) {}
 

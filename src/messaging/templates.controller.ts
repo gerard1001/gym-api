@@ -5,9 +5,11 @@ import { RequirePermissions } from '../common/decorators';
 import { ZodPipe } from '../common/zod.pipe';
 import { notFound } from '../common/errors';
 import { TemplatesService } from './templates.service';
+import { BillingArea } from '../saas/saas.guard';
 
 /** Message templates: read with members.view (for the send dialog); edit with settings.manage. */
 @Controller('message-templates')
+@BillingArea('messaging')
 export class TemplatesController {
   constructor(private readonly templates: TemplatesService) {}
 

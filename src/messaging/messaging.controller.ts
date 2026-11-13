@@ -8,8 +8,10 @@ import { ZodPipe } from '../common/zod.pipe';
 import { config } from '../common/config';
 import { MessagingService } from './messaging.service';
 import { validTwilioSignature } from './providers';
+import { BillingArea } from '../saas/saas.guard';
 
 @Controller()
+@BillingArea('messaging')
 export class MessagingController {
   constructor(private readonly messaging: MessagingService) {}
 

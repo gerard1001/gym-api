@@ -7,8 +7,10 @@ import { Public, RequirePermissions } from '../common/decorators';
 import { ZodPipe } from '../common/zod.pipe';
 import { SessionService } from '../auth/session.service';
 import { StaffService } from './staff.service';
+import { BillingArea } from '../saas/saas.guard';
 
 @Controller('staff')
+@BillingArea('settings')
 export class StaffController {
   constructor(private readonly staff: StaffService) {}
 

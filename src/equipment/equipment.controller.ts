@@ -15,11 +15,12 @@ import { RequirePermissions } from '../common/decorators';
 import { ZodPipe } from '../common/zod.pipe';
 import { uploadOptions } from '../files/storage.service';
 import { EquipmentService } from './equipment.service';
-import { RequireFeature } from '../saas/saas.guard';
+import { BillingArea, RequireFeature } from '../saas/saas.guard';
 
 /** Equipment: equipment.report to see it and report faults; equipment.manage for the rest. */
 @RequireFeature('equipment')
 @Controller()
+@BillingArea('operations')
 export class EquipmentController {
   constructor(private readonly equipment: EquipmentService) {}
 

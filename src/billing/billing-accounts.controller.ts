@@ -4,9 +4,11 @@ import { billingAccountListQuerySchema, billingAccountSchema, updateBillingAccou
 import { RequirePermissions } from '../common/decorators';
 import { ZodPipe } from '../common/zod.pipe';
 import { BillingAccountsService } from './billing-accounts.service';
+import { BillingArea } from '../saas/saas.guard';
 
 /** Reading needs payments.view; changes need billing.manage. */
 @Controller('billing-accounts')
+@BillingArea('sales')
 export class BillingAccountsController {
   constructor(private readonly accounts: BillingAccountsService) {}
 

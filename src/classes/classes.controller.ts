@@ -12,7 +12,7 @@ import {
 import { RequirePermissions } from '../common/decorators';
 import { ZodPipe } from '../common/zod.pipe';
 import { ClassesService } from './classes.service';
-import { RequireFeature } from '../saas/saas.guard';
+import { BillingArea, RequireFeature } from '../saas/saas.guard';
 
 /**
  * Classes and the timetable. Reading needs members.view; planning classes and sessions needs
@@ -20,6 +20,7 @@ import { RequireFeature } from '../saas/saas.guard';
  */
 @RequireFeature('classes')
 @Controller()
+@BillingArea('classes')
 export class ClassesController {
   constructor(private readonly classes: ClassesService) {}
 

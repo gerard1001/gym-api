@@ -11,8 +11,10 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AuditService, diff } from '../audit/audit.service';
 import { StorageService, uploadOptions } from '../files/storage.service';
 import { decimalToNumber } from '../common/db-values';
+import { BillingArea } from '../saas/saas.guard';
 
 @Controller('tenant')
+@BillingArea('settings')
 export class TenantController {
   constructor(
     private readonly prisma: PrismaService,

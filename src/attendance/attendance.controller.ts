@@ -5,8 +5,10 @@ import { RequirePermissions } from '../common/decorators';
 import { ZodPipe } from '../common/zod.pipe';
 import { AttendanceService } from './attendance.service';
 import { MemberQrService } from './member-qr.service';
+import { BillingArea } from '../saas/saas.guard';
 
 @Controller()
+@BillingArea('checkin')
 export class AttendanceController {
   constructor(
     private readonly attendance: AttendanceService,

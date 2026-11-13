@@ -1,6 +1,6 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import type { Prisma, SaasPlan } from '@prisma/client';
-import { addDays, diffDays, SAAS_FEATURE_LABELS, SAAS_FEATURES, type SaasFreeAccess, todayInTimezone, type SaasFeature, type GymPlanSummary, type SaasBillingMode, type SaasLimit, type SaasPayTo, type SaasStatus } from '../shared';
+import { addDays, diffDays, SAAS_AREA_LABELS, SAAS_AREAS, SAAS_DEFAULT_RESTRICTIONS, SAAS_FEATURE_LABELS, SAAS_FEATURES, type SaasArea, type SaasFreeAccess, type SaasRestrictions, todayInTimezone, type SaasFeature, type GymPlanSummary, type SaasBillingMode, type SaasLimit, type SaasPayTo, type SaasStatus } from '../shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { AppError } from '../common/errors';
 import { currentTenant } from '../common/request-context';
@@ -16,6 +16,10 @@ export interface SaasSettings {
   invoiceDaysBefore: number;
   vatRate: number;
   payTo: SaasPayTo;
+  /** Areas paused per status (gyms that have not paid). */
+  restrictions: SaasRestrictions;
+  /** Days after the due date before an unpaid gym is ended (data kept; 0 = never). */
+  autoEndAfterDays: number;
 }
 
 export const SAAS_SETTINGS_DEFAULTS: SaasSettings = {
@@ -26,12 +30,21 @@ export const SAAS_SETTINGS_DEFAULTS: SaasSettings = {
   invoiceDaysBefore: 7,
   vatRate: 0,
   payTo: {},
+  restrictions: SAAS_DEFAULT_RESTRICTIONS,
+  autoEndAfterDays: 60,
 };
+
+/** Areas paused for a status under these settings. */
+export function pausedAreas(st: Pick<SaasSettings, 'restrictions'>, status: SaasStatus): SaasArea[] {
+  return status === 'PAST_DUE' || status === 'SUSPENDED' || status === 'CANCELLED' ? (st.restrictions[status] ?? []) : [];
+}
 
 /** What a gym's GymPin plan allows right now (cached briefly per gym). */
 export interface GymPlanState {
   status: SaasStatus;
-  /** SUSPENDED or CANCELLED: everything can be seen, nothing changed (except paying). */
+  /** Areas paused for this gym now (not paid); seeing data is never blocked. */
+  paused: SaasArea[];
+  /** Every area paused: only seeing data and paying GymPin. */
   readOnly: boolean;
   plan: { id: string; code: string; name: string };
   features: SaasFeature[];
@@ -69,15 +82,19 @@ export class SaasService {
   async settings(): Promise<SaasSettings> {
     if (this.settingsCache && Date.now() - this.settingsCache.at < CACHE_MS) return this.settingsCache.value;
     const row = await this.prisma.system.platformSetting.findUnique({ where: { key: SETTINGS_KEY } });
-    const value = { ...SAAS_SETTINGS_DEFAULTS, ...((row?.value as Partial<SaasSettings> | null) ?? {}) };
+    const saved = (row?.value as Partial<SaasSettings> | null) ?? {};
+    const value = { ...SAAS_SETTINGS_DEFAULTS, ...saved, restrictions: { ...SAAS_DEFAULT_RESTRICTIONS, ...(saved.restrictions ?? {}) } };
     this.settingsCache = { at: Date.now(), value };
     return value;
   }
 
   async saveSettings(patch: Partial<SaasSettings>) {
-    const value = { ...(await this.settings()), ...patch };
+    const current = await this.settings();
+    const value = { ...current, ...patch, restrictions: { ...current.restrictions, ...(patch.restrictions ?? {}) } };
     await this.prisma.system.platformSetting.upsert({ where: { key: SETTINGS_KEY }, create: { key: SETTINGS_KEY, value: value as unknown as Prisma.InputJsonValue }, update: { value: value as unknown as Prisma.InputJsonValue } });
     this.settingsCache = null;
+    // Restrictions / mode apply to every gym right away.
+    this.cache.clear();
     return value;
   }
 
@@ -93,12 +110,14 @@ export class SaasService {
   async state(tenantId: string): Promise<GymPlanState | null> {
     const hit = this.cache.get(tenantId);
     if (hit && Date.now() - hit.at < CACHE_MS) return hit.state;
-    const mode = (await this.settings()).mode;
+    const st = await this.settings();
+    const mode = st.mode;
     const sub = mode === 'ON' ? await this.prisma.system.tenantSaasSubscription.findUnique({ where: { tenantId }, include: { plan: true } }) : null;
     const state: GymPlanState | null = sub && !sub.freeForever
       ? {
           status: sub.status as SaasStatus,
-          readOnly: sub.status === 'SUSPENDED' || sub.status === 'CANCELLED',
+          paused: pausedAreas(st, sub.status as SaasStatus),
+          readOnly: pausedAreas(st, sub.status as SaasStatus).length === SAAS_AREAS.length,
           plan: { id: sub.plan.id, code: sub.plan.code, name: sub.plan.name },
           features: sub.plan.features as SaasFeature[],
           limits: planLimits(sub.plan),
@@ -137,20 +156,26 @@ export class SaasService {
     throw this.featureError(feature, s.plan.name, up && { code: up.code, name: up.name });
   }
 
-  readOnlyError(status: SaasStatus) {
+  pausedError(status: SaasStatus, area: SaasArea) {
     return new AppError(
-      'GYM_READ_ONLY',
+      'GYM_RESTRICTED',
       status === 'CANCELLED'
-        ? 'Your GymPin subscription has ended — choose a plan to continue. Your data is safe.'
-        : 'Your GymPin subscription is unpaid — pay the open invoice to continue. Your data is safe.',
+        ? `${SAAS_AREA_LABELS[area]} is paused: your GymPin subscription has ended — choose a plan to continue. Your data is safe.`
+        : `${SAAS_AREA_LABELS[area]} is paused until the GymPin invoice is paid. Your data is safe.`,
       HttpStatus.PAYMENT_REQUIRED,
-      { status },
+      { status, area },
     );
   }
 
-  async assertWritable(tenantId = currentTenant().id) {
+  /** Is this area paused for the gym (not paid)? */
+  async isPaused(area: SaasArea, tenantId = currentTenant().id) {
+    return !!(await this.state(tenantId))?.paused.includes(area);
+  }
+
+  /** 402 GYM_RESTRICTED when the area is paused for the gym. */
+  async assertAllowed(area: SaasArea, tenantId = currentTenant().id) {
     const s = await this.state(tenantId);
-    if (s?.readOnly) throw this.readOnlyError(s.status);
+    if (s?.paused.includes(area)) throw this.pausedError(s.status, area);
   }
 
   /** What the gym uses now, for each limit. */
@@ -217,6 +242,7 @@ export class SaasService {
         billing: st.mode,
         freeAccess,
         status: 'ACTIVE' as SaasStatus,
+        paused: [],
         readOnly: false,
         plan,
         features: [...SAAS_FEATURES] as SaasFeature[],
@@ -234,7 +260,8 @@ export class SaasService {
       billing: st.mode,
       freeAccess,
       status: sub.status as SaasStatus,
-      readOnly: sub.status === 'SUSPENDED' || sub.status === 'CANCELLED',
+      paused: pausedAreas(st, sub.status as SaasStatus),
+      readOnly: pausedAreas(st, sub.status as SaasStatus).length === SAAS_AREAS.length,
       plan,
       features: sub.plan.features as SaasFeature[],
       limits: planLimits(sub.plan),

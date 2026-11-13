@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { SAAS_BILLING_MODES, SAAS_FEATURES, SAAS_INTERVALS, SAAS_PAYMENT_METHODS, SAAS_STATUSES } from './saas';
+import { SAAS_AREAS, SAAS_BILLING_MODES, SAAS_FEATURES, SAAS_INTERVALS, SAAS_PAYMENT_METHODS, SAAS_STATUSES } from './saas';
 import { ASSIGNABLE_ROLES, PERMISSIONS } from './permissions';
 import {
   CLASS_STATUSES,
@@ -1696,14 +1696,24 @@ export const saasSettingsSchema = z.object({
   trialDays: z.number().int().min(0).max(90),
   /** Plan a new gym tries (its code). */
   trialPlanCode: z.string().trim().toUpperCase().min(2).max(40),
-  /** Days after the due date before the gym becomes read-only. */
+  /** Days after the due date before the paused areas (SUSPENDED) apply. */
   graceDays: z.number().int().min(0).max(60),
+  /** Days after the due date before an unpaid gym is ended (CANCELLED, unpaid invoices voided, data kept). 0 = never. */
+  autoEndAfterDays: z.number().int().min(0).max(365),
   /** Renewal invoices are issued this many days before the period ends. */
   invoiceDaysBefore: z.number().int().min(1).max(30),
   /** VAT % added to invoices (0 = not charged). */
   vatRate: z.number().min(0).max(50),
   /** How gyms pay GymPin (shown on invoices). */
   payTo: gymPaymentDetailsSchema.omit({ enabled: true }),
+  /** What is paused for gyms that are late (PAST_DUE), unpaid after the grace days (SUSPENDED) or ended (CANCELLED). */
+  restrictions: z
+    .object({
+      PAST_DUE: z.array(z.enum(SAAS_AREAS)).transform((a) => [...new Set(a)]),
+      SUSPENDED: z.array(z.enum(SAAS_AREAS)).transform((a) => [...new Set(a)]),
+      CANCELLED: z.array(z.enum(SAAS_AREAS)).transform((a) => [...new Set(a)]),
+    })
+    .partial(),
 }).partial();
 
 export const saasCreditSchema = z.object({ amount: z.number().int().min(1), reason: trimmed(300).min(3, 'Give a reason') });

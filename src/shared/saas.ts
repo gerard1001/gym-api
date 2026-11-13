@@ -39,3 +39,31 @@ export const SAAS_BILLING_MODES = ['OFF', 'PREVIEW', 'ON'] as const;
 export type SaasBillingMode = (typeof SAAS_BILLING_MODES)[number];
 /** Why a gym is not charged: everyone free (early access) or this gym (founding gym). */
 export type SaasFreeAccess = 'EARLY_ACCESS' | 'FOUNDING_GYM';
+
+/**
+ * Parts of the app a platform admin can pause for gyms that have not paid (per status).
+ * Seeing data is never blocked; paying GymPin and signing in always work.
+ */
+export const SAAS_AREAS = ['checkin', 'members', 'sales', 'payments', 'classes', 'messaging', 'operations', 'settings', 'member_page'] as const;
+export type SaasArea = (typeof SAAS_AREAS)[number];
+export const SAAS_AREA_LABELS: Record<SaasArea, string> = {
+  checkin: 'Check-in at the door',
+  members: 'Adding and editing members',
+  sales: 'Selling memberships',
+  payments: 'Recording payments and refunds',
+  classes: 'Classes and bookings',
+  messaging: 'Sending messages and reminders',
+  operations: 'Expenses, equipment and tasks',
+  settings: 'Gym settings, branches and staff',
+  member_page: 'Members paying from their page',
+};
+/** Statuses that can have paused areas. */
+export const SAAS_RESTRICTED_STATUSES = ['PAST_DUE', 'SUSPENDED', 'CANCELLED'] as const;
+export type SaasRestrictedStatus = (typeof SAAS_RESTRICTED_STATUSES)[number];
+export type SaasRestrictions = Record<SaasRestrictedStatus, SaasArea[]>;
+/** Defaults: late = warning only; unpaid after grace = everything but the door; ended = everything. */
+export const SAAS_DEFAULT_RESTRICTIONS: SaasRestrictions = {
+  PAST_DUE: [],
+  SUSPENDED: SAAS_AREAS.filter((a) => a !== 'checkin'),
+  CANCELLED: [...SAAS_AREAS],
+};

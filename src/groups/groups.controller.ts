@@ -5,9 +5,11 @@ import { RequirePermissions } from '../common/decorators';
 import { ZodPipe } from '../common/zod.pipe';
 import { GroupsService } from './groups.service';
 import { SubscriptionsService } from '../subscriptions/subscriptions.service';
+import { BillingArea } from '../saas/saas.guard';
 
 /** Reading groups needs members.view; changes need groups.manage. */
 @Controller('groups')
+@BillingArea('members')
 export class GroupsController {
   constructor(
     private readonly groups: GroupsService,

@@ -154,25 +154,34 @@ export function saasInvoiceIssued(p: { name: string | null; gymName: string; num
   };
 }
 
-export function saasPastDue(p: { name: string | null; gymName: string; number: string; total: number; readOnlyOn: string; billingUrl: string }) {
+export function saasPastDue(p: { name: string | null; gymName: string; number: string; total: number; pauseOn: string; pausedNow: string[]; pauseLater: string[]; billingUrl: string }) {
   return {
     subject: `Payment overdue for ${p.gymName} — GymPin invoice ${p.number}`,
     ...render({
-      preheader: `Pay before ${p.readOnlyOn} to avoid interruption.`,
+      preheader: p.pauseLater.length ? `Pay before ${p.pauseOn} to avoid interruption.` : 'Please pay the open invoice.',
       heading: `Invoice ${p.number} is overdue`,
-      lines: [`${rwf(p.total)} for ${p.gymName} is still unpaid. Everything keeps working until ${p.readOnlyOn}; after that GymPin becomes read-only until it is paid.`, 'Already paid? Tap "We paid" on the invoice so we can confirm it.'],
+      lines: [
+        `${rwf(p.total)} for ${p.gymName} is still unpaid.`,
+        ...(p.pausedNow.length ? [`Paused until it is paid: ${p.pausedNow.join(', ')}.`] : []),
+        ...(p.pauseLater.length ? [`From ${p.pauseOn}, these will also be paused: ${p.pauseLater.join(', ')}. Your data stays safe.`] : []),
+        'Already paid? Tap "We paid" on the invoice so we can confirm it.',
+      ],
       button: { label: 'Pay now', url: p.billingUrl },
     }),
   };
 }
 
-export function saasSuspended(p: { name: string | null; gymName: string; total: number; billingUrl: string }) {
+export function saasSuspended(p: { name: string | null; gymName: string; total: number; paused: string[]; billingUrl: string }) {
   return {
-    subject: `${p.gymName} is read-only on GymPin until the invoice is paid`,
+    subject: p.paused.length ? `Some GymPin features are paused for ${p.gymName}` : `GymPin invoice for ${p.gymName} is still unpaid`,
     ...render({
       preheader: 'Your data is safe. Pay to continue.',
-      heading: `${p.gymName} is now read-only`,
-      lines: [`The GymPin invoice of ${rwf(p.total)} was not paid in time. Your staff can still sign in and see everything, but nothing can be changed until it is paid.`, 'No data is deleted. As soon as the payment is confirmed, everything works again.'],
+      heading: p.paused.length ? `Paused until the invoice is paid` : 'Your invoice is still unpaid',
+      lines: [
+        `The GymPin invoice of ${rwf(p.total)} for ${p.gymName} was not paid in time.`,
+        ...(p.paused.length ? [`Paused for now: ${p.paused.join(', ')}. Everything else keeps working, and your staff can still see all your data.`] : []),
+        'No data is deleted. As soon as the payment is confirmed, everything works again.',
+      ],
       button: { label: 'Pay now', url: p.billingUrl },
     }),
   };
@@ -226,6 +235,22 @@ export function saasBillingStarting(p: { name: string | null; gymName: string; t
       ],
       button: { label: 'See the plans', url: p.billingUrl },
       after: ['Questions? Just reply to this email.'],
+    }),
+  };
+}
+
+export function saasEnded(p: { name: string | null; gymName: string; billingUrl: string }) {
+  return {
+    subject: `Your GymPin subscription for ${p.gymName} has ended`,
+    ...render({
+      preheader: 'Your data is kept. Pick a plan any time to continue.',
+      heading: 'Your GymPin subscription has ended',
+      lines: [
+        `The GymPin invoice for ${p.gymName} stayed unpaid, so we ended the subscription and cancelled the unpaid invoice — you owe nothing for it.`,
+        'Your members, payments and history are kept, and your staff can still sign in to see them. Pick a plan any time to continue where you left off.',
+      ],
+      button: { label: 'Pick a plan', url: p.billingUrl },
+      after: ['If this is a mistake, just reply to this email.'],
     }),
   };
 }

@@ -14,7 +14,7 @@ import { RequirePermissions } from '../common/decorators';
 import { ZodPipe } from '../common/zod.pipe';
 import { uploadOptions } from '../files/storage.service';
 import { ExpensesService } from './expenses.service';
-import { RequireFeature } from '../saas/saas.guard';
+import { BillingArea, RequireFeature } from '../saas/saas.guard';
 
 /**
  * Expenses: expenses.record to record (and see your own), expenses.manage to see all, approve,
@@ -22,6 +22,7 @@ import { RequireFeature } from '../saas/saas.guard';
  */
 @RequireFeature('expenses')
 @Controller()
+@BillingArea('operations')
 export class ExpensesController {
   constructor(private readonly expenses: ExpensesService) {}
 

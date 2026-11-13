@@ -9111,8 +9111,9 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"trialDays\": 14,\n  \"trialPlanCode\": \"GROWTH\",\n  \"graceDays\": 7,\n  \"invoiceDaysBefore\": 7,\n  \"vatRate\": 0,\n  \"payTo\": {\n    \"momoPayCode\": \"123456\",\n    \"momoName\": \"GYMPIN LTD\",\n    \"bankName\": \"Bank of Kigali\",\n    \"bankAccount\": \"000-111-222\",\n    \"bankAccountName\": \"GymPin Ltd\",\n    \"note\": \"Use the invoice number as the reference\"\n  }\n}"
-            }
+              "raw": "{\n  \"trialDays\": 14,\n  \"trialPlanCode\": \"GROWTH\",\n  \"graceDays\": 7,\n  \"invoiceDaysBefore\": 7,\n  \"vatRate\": 0,\n  \"payTo\": {\n    \"momoPayCode\": \"123456\",\n    \"momoName\": \"GYMPIN LTD\",\n    \"bankName\": \"Bank of Kigali\",\n    \"bankAccount\": \"000-111-222\",\n    \"bankAccountName\": \"GymPin Ltd\",\n    \"note\": \"Use the invoice number as the reference\"\n  },\n  \"restrictions\": {\n    \"PAST_DUE\": [],\n    \"SUSPENDED\": [\n      \"members\",\n      \"sales\",\n      \"payments\",\n      \"classes\",\n      \"messaging\",\n      \"operations\",\n      \"settings\",\n      \"member_page\"\n    ],\n    \"CANCELLED\": [\n      \"checkin\",\n      \"members\",\n      \"sales\",\n      \"payments\",\n      \"classes\",\n      \"messaging\",\n      \"operations\",\n      \"settings\",\n      \"member_page\"\n    ]\n  },\n  \"autoEndAfterDays\": 60\n}"
+            },
+            "description": "restrictions: what pauses for gyms that are late (PAST_DUE), unpaid after the grace days (SUSPENDED) or ended (CANCELLED). Areas: checkin, members, sales, payments, classes, messaging, operations, settings, member_page. Partial updates keep the other statuses."
           },
           "response": []
         },

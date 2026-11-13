@@ -5,6 +5,9 @@ import {
   addDays,
   diffDays,
   PAYMENT_METHOD_LABELS,
+  SAAS_AREA_LABELS,
+  SAAS_AREAS,
+  type SaasArea,
   periodEndDate,
   todayInTimezone,
   type SaasBillingMode,
@@ -30,7 +33,7 @@ import { fromDbDate, toDbDate } from '../common/db-dates';
 import { withLease } from '../common/lease';
 import { MailService } from '../mail/mail.service';
 import * as emails from '../mail/emails';
-import { planLimits, SaasService, type SaasSettings } from './saas.service';
+import { pausedAreas, planLimits, SaasService, type SaasSettings } from './saas.service';
 
 const EVERY_MS = 60 * 60_000;
 const UPGRADE_DUE_DAYS = 7;
@@ -291,10 +294,26 @@ export class SaasBillingService implements OnModuleInit, OnModuleDestroy {
     const periodOver = today > boundary;
     let status: SaasStatus = inTrial ? 'TRIALING' : 'ACTIVE';
     let late: SaasInvoice | null = null;
+    let firstDue: string | null = null;
     if (periodOver || overdue.length) {
       late = overdue[0] ?? open.find((i) => i.kind === 'RENEWAL' && fromDbDate(i.periodStart) === nextStart) ?? open[0] ?? null;
-      const firstDue = [overdue[0] && fromDbDate(overdue[0].dueOn)!, periodOver ? nextStart : null].filter((x): x is string => !!x).sort()[0];
+      firstDue = [overdue[0] && fromDbDate(overdue[0].dueOn)!, periodOver ? nextStart : null].filter((x): x is string => !!x).sort()[0];
       status = today > addDays(firstDue, st.graceDays) ? 'SUSPENDED' : 'PAST_DUE';
+    }
+    // 6. Still unpaid long after the due date: the gym has left. End it (data kept) and cancel the
+    //    unpaid invoices, unless they reported a payment we have not checked yet.
+    if (status === 'SUSPENDED' && firstDue && st.autoEndAfterDays > 0 && today > addDays(firstDue, st.autoEndAfterDays)) {
+      const waiting = await this.db.saasPayment.count({ where: { tenantId, status: 'PENDING' } });
+      if (!waiting) {
+        const reason = `Ended after ${st.autoEndAfterDays} days unpaid`;
+        await this.db.saasInvoice.updateMany({ where: { tenantId, status: 'OPEN', amountPaid: 0 }, data: { status: 'VOID', voidReason: reason } });
+        await this.db.tenantSaasSubscription.update({ where: { id: sub.id }, data: { status: 'CANCELLED', cancelAtPeriodEnd: false, scheduledPlanId: null, scheduledInterval: null } });
+        this.saas.invalidate(tenantId);
+        await this.audit.log({ tenantId, action: 'gympin_plan.ended', entityType: 'Tenant', entityId: tenantId, summary: `GymPin plan ended: ${reason.toLowerCase()} (data kept)` });
+        this.log.log(`${sub.tenant.name}: ${sub.status} → CANCELLED (${reason})`);
+        await this.noticeOnce(tenantId, `ended:${late?.id ?? firstDue}`, (name) => emails.saasEnded({ name, gymName: sub.tenant.name, billingUrl: this.billingUrl() }), 'saas-ended');
+        return this.loadSub(tenantId);
+      }
     }
     if (status !== sub.status) {
       await this.db.tenantSaasSubscription.update({ where: { id: sub.id }, data: { status, suspendedAt: status === 'SUSPENDED' ? new Date() : null } });
@@ -303,10 +322,14 @@ export class SaasBillingService implements OnModuleInit, OnModuleDestroy {
     }
     if (late && status === 'PAST_DUE') {
       const readOnlyOn = addDays(fromDbDate(late.dueOn)! < nextStart || !periodOver ? fromDbDate(late.dueOn)! : nextStart, st.graceDays + 1);
-      await this.noticeOnce(tenantId, `pastdue:${late.id}`, (name) => emails.saasPastDue({ name, gymName: sub.tenant.name, number: late!.number, total: late!.total - late!.amountPaid, readOnlyOn, billingUrl: this.billingUrl() }), 'saas-past-due');
+      const labels = (areas: SaasArea[]) => areas.map((a) => SAAS_AREA_LABELS[a].toLowerCase());
+      const now = pausedAreas(st, 'PAST_DUE');
+      const later = pausedAreas(st, 'SUSPENDED').filter((a) => !now.includes(a));
+      await this.noticeOnce(tenantId, `pastdue:${late.id}`, (name) => emails.saasPastDue({ name, gymName: sub.tenant.name, number: late!.number, total: late!.total - late!.amountPaid, pauseOn: readOnlyOn, pausedNow: labels(now), pauseLater: labels(later), billingUrl: this.billingUrl() }), 'saas-past-due');
     }
     if (late && status === 'SUSPENDED') {
-      await this.noticeOnce(tenantId, `suspended:${late.id}`, (name) => emails.saasSuspended({ name, gymName: sub.tenant.name, total: late!.total - late!.amountPaid, billingUrl: this.billingUrl() }), 'saas-suspended');
+      const paused = pausedAreas(st, 'SUSPENDED').map((a) => SAAS_AREA_LABELS[a].toLowerCase());
+      await this.noticeOnce(tenantId, `suspended:${late.id}`, (name) => emails.saasSuspended({ name, gymName: sub.tenant.name, total: late!.total - late!.amountPaid, paused, billingUrl: this.billingUrl() }), 'saas-suspended');
     }
     return this.loadSub(tenantId);
   }
@@ -396,7 +419,17 @@ export class SaasBillingService implements OnModuleInit, OnModuleDestroy {
       freeAccess,
       discountPercent: sub.discountPercent,
       status: (charging ? sub.status : 'ACTIVE') as SaasStatus,
-      readOnly: charging && (sub.status === 'SUSPENDED' || sub.status === 'CANCELLED'),
+      /** Areas paused now (not paid). */
+      paused: charging ? pausedAreas(st, sub.status as SaasStatus) : [],
+      readOnly: charging && pausedAreas(st, sub.status as SaasStatus).length === SAAS_AREAS.length,
+      /** What pauses if an invoice stays unpaid after the grace days (to warn early). */
+      pausedIfUnpaid: charging ? pausedAreas(st, 'SUSPENDED') : [],
+      /** Overdue / unpaid gyms: the subscription ends on this day if still unpaid (null = no end date). */
+      endsIfUnpaidOn: (() => {
+        if (!charging || (sub.status !== 'PAST_DUE' && sub.status !== 'SUSPENDED') || st.autoEndAfterDays <= 0) return null;
+        const firstDue = invoices.filter((i) => i.status === 'OPEN').map((i) => fromDbDate(i.dueOn)!).sort()[0];
+        return firstDue ? addDays(firstDue, st.autoEndAfterDays + 1) : null;
+      })(),
       plan: this.presentPlan(sub.plan),
       interval: sub.interval as SaasInterval,
       trialEndsAt,

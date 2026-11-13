@@ -3,12 +3,14 @@ import type { z } from 'zod';
 import { completeTaskSchema, createTaskSchema, reasonSchema, taskListQuerySchema, updateTaskSchema } from '../shared';
 import { ZodPipe } from '../common/zod.pipe';
 import { TasksService } from './tasks.service';
+import { BillingArea } from '../saas/saas.guard';
 
 /**
  * Tasks for any signed-in staff member of the gym (no permission needed to work on your own);
  * tasks.manage assigns to others and sees all. Checks are per task in the service.
  */
 @Controller('tasks')
+@BillingArea('operations')
 export class TasksController {
   constructor(private readonly tasks: TasksService) {}
 

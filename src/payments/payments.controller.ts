@@ -18,8 +18,10 @@ import { gymToday } from '../common/request-context';
 import { ZodPipe } from '../common/zod.pipe';
 import { PaymentsService } from './payments.service';
 import { RefundsService } from './refunds.service';
+import { BillingArea } from '../saas/saas.guard';
 
 @Controller('payments')
+@BillingArea('payments')
 export class PaymentsController {
   constructor(
     private readonly payments: PaymentsService,
@@ -115,6 +117,7 @@ export class PaymentsController {
 }
 
 @Controller('refunds')
+@BillingArea('payments')
 export class RefundsController {
   constructor(private readonly refunds: RefundsService) {}
 
