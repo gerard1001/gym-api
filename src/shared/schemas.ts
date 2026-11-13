@@ -1818,3 +1818,6 @@ export const memberPrintQuerySchema = z.object({
   /** A4 portrait when the columns fit, else landscape (auto); or force one (a wide list then gets smaller text). */
   orientation: z.enum(['auto', 'portrait', 'landscape']).default('auto'),
 });
+
+/** GET /search?q: the top-bar search (at least 2 characters). */
+export const globalSearchQuerySchema = z.object({ q: z.string().trim().min(2, 'Type at least 2 characters').max(100) });

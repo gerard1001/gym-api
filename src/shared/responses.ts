@@ -2718,3 +2718,31 @@ export interface AttendanceNow {
   byBranch: { branchId: string | null; branchName: string | null; count: number }[];
   items: { attendanceId: string; member: MemberRef & { photoUrl: string | null }; checkedInAt: IsoDateTime; minutesIn: number; branchName: string | null; status: string }[];
 }
+
+/**
+ * GET /search?q (at least 2 characters): the top-bar search. Members are ranked by relevance
+ * (fuzzy names, member number, phone in any format, email). A section is null when the caller
+ * cannot see it (members.view / payments.view).
+ */
+export interface GlobalSearch {
+  q: string;
+  /** Up to 6, best first. */
+  members: MemberListItem[] | null;
+  /** Receipt number or transaction ID; newest first. */
+  payments:
+    | {
+        id: string;
+        receiptNumber: string;
+        reference: string | null;
+        amount: number;
+        method: PaymentMethod;
+        status: PaymentRecordStatus;
+        paidAt: IsoDateTime;
+        payer: { kind: 'MEMBER' | 'ACCOUNT'; id: string; name: string } | null;
+      }[]
+    | null;
+  invoices: { id: string; invoiceNumber: string | null; status: InvoiceStatus; total: number; payerName: string | null }[] | null;
+  groups: { id: string; name: string; groupType: GroupType }[] | null;
+  /** Billing accounts (companies, group organisers). */
+  payers: { id: string; name: string; payerType: PayerType }[] | null;
+}

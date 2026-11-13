@@ -22,6 +22,7 @@ import type { TenantController } from '../tenant/tenant.controller';
 import type { AuditController } from '../audit/audit.controller';
 import type { EventsController } from '../events/events.controller';
 import type { CalendarController } from '../calendar/calendar.controller';
+import type { SearchController } from '../search/search.controller';
 import type { AdminSaasController, PublicSaasPlansController, SaasController } from '../saas/saas.controller';
 import type { BillingAccountsController } from '../billing/billing-accounts.controller';
 import type { BranchesController } from '../branches/branches.controller';
@@ -271,6 +272,7 @@ export type Contract = [
   Expect<Same<Returns<CalendarController['member']>, S.MemberCalendar>>,
   Expect<Same<Returns<CalendarController['renewals']>, S.RenewalsCalendar>>,
   Expect<Same<Returns<CalendarController['now']>, S.AttendanceNow>>,
+  Expect<Same<Returns<SearchController['find']>, S.GlobalSearch>>,
   Expect<Same<Returns<PortalController['memberCalendar']>, S.MemberCalendar>>,
   Expect<Same<Returns<SaasController['overview']>, S.SaasOverview>>,
   Expect<Same<Returns<SaasController['plans']>, S.SaasPlanInfo[]>>,

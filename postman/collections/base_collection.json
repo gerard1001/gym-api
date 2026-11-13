@@ -9765,6 +9765,60 @@
           "response": []
         }
       ]
+    },
+    {
+      "name": "Search",
+      "item": [
+        {
+          "name": "Search everything (top bar)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/search?q=Mugisa",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "search"
+              ],
+              "query": [
+                {
+                  "key": "q",
+                  "value": "Mugisa"
+                }
+              ]
+            },
+            "description": "Members (fuzzy: typos, word order, accents; number; phone any format; email), payments (receipt / transaction ID), invoices, groups, payers. Sections are null without permission."
+          },
+          "response": []
+        },
+        {
+          "name": "Quick member search",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/members/search?q=0788 123 456",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "members",
+                "search"
+              ],
+              "query": [
+                {
+                  "key": "q",
+                  "value": "0788 123 456"
+                }
+              ]
+            },
+            "description": "Top 8 members, best first."
+          },
+          "response": []
+        }
+      ]
     }
   ],
   "auth": {
