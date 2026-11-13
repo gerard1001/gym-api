@@ -499,6 +499,13 @@ model Invitation {
   expiresAt   DateTime  @db.Timestamptz(3)
   acceptedAt  DateTime? @db.Timestamptz(3)
   revokedAt   DateTime? @db.Timestamptz(3)
+  /// New accounts prove they own the invited email with a 6-digit code (hash of invitation id + code).
+  codeHash      String?
+  codeExpiresAt DateTime? @db.Timestamptz(3)
+  codeSentAt    DateTime? @db.Timestamptz(3)
+  /// Codes sent for this invitation, and wrong tries for the current code.
+  codeSends     Int       @default(0)
+  codeAttempts  Int       @default(0)
   createdAt   DateTime  @default(now()) @db.Timestamptz(3)
   updatedAt   DateTime  @default(now()) @updatedAt @db.Timestamptz(3)
 

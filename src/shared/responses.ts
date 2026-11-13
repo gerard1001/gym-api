@@ -809,6 +809,25 @@ export interface InvitationDescription {
   gymName: string;
   /** True when this email already has a GymPin account: ask for the password only. */
   hasAccount: boolean;
+  /**
+   * New account: after name + password, call POST /invitations/:token/send-code and ask for the
+   * 6-digit code emailed to `email`, then accept with { fullName, password, code }.
+   */
+  needsCode: boolean;
+}
+
+/**
+ * POST /invitations/:token/send-code (new accounts). Errors: 409 NO_CODE_NEEDED (has an account),
+ * 429 CODE_RECENTLY_SENT (details.retryAfterSeconds) / TOO_MANY_CODES (5 per invitation),
+ * 503 EMAIL_FAILED. Accept errors for the code: 400 CODE_REQUIRED, CODE_WRONG (details.attemptsLeft),
+ * CODE_EXPIRED (15 min, or 5 wrong tries: send a new one).
+ */
+export interface InvitationCodeSent {
+  /** Masked, e.g. "a***@gmail.com". */
+  sentTo: string;
+  expiresAt: IsoDateTime;
+  /** Wait this long before "Send a new code". */
+  resendAfterSeconds: number;
 }
 
 /** POST /invitations/:token/accept: signs the user in to the gym. */

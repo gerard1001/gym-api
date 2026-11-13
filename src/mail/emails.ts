@@ -98,3 +98,31 @@ export function staffInvitation(p: { gymName: string; inviterName: string | null
     }),
   };
 }
+
+export function inviteCode(gymName: string, code: string, minutes: number) {
+  return {
+    subject: `${code} is your GymPin code`,
+    ...render({
+      preheader: `Your code to join ${gymName}.`,
+      heading: `Your code: ${code}`,
+      lines: [`Enter this code to finish joining ${gymName} on GymPin.`],
+      after: [`It works for ${minutes} minutes.`, 'If you did not try to join a gym, ignore this email — nobody can join without this code.'],
+    }),
+  };
+}
+
+export function staffJoined(p: { recipientName: string | null; gymName: string; name: string; email: string; role: string; branchName: string | null; staffUrl: string }) {
+  const role = ROLE_LABEL[p.role] ?? p.role.toLowerCase();
+  return {
+    subject: `${p.name} joined ${p.gymName} as ${role}`,
+    ...render({
+      preheader: `${p.name} (${p.email}) now has ${role} access.`,
+      heading: `${p.name} joined ${p.gymName}`,
+      lines: [
+        `Hi ${first(p.recipientName)}, ${p.name} (${p.email}) accepted the invitation and now works at ${p.gymName}${p.branchName ? ` (${p.branchName})` : ''} as ${role}.`,
+        'If you did not expect this, remove their access from the staff page right away.',
+      ],
+      button: { label: 'Open staff', url: p.staffUrl },
+    }),
+  };
+}

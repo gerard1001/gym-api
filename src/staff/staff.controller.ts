@@ -65,6 +65,15 @@ export class InvitationsController {
     return this.staff.describeInvitation(token);
   }
 
+  /** New accounts: email a 6-digit code to the invited address. */
+  @Post(':token/send-code')
+  @Public()
+  @HttpCode(200)
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  sendCode(@Param('token') token: string) {
+    return this.staff.sendInvitationCode(token);
+  }
+
   @Post(':token/accept')
   @Public()
   @HttpCode(200)

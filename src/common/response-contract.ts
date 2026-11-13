@@ -85,6 +85,7 @@ export type Contract = [
   Expect<Same<Returns<DashboardController['get']>, S.DashboardResponse>>,
 
   Expect<Same<Returns<InvitationsController['describe']>, S.InvitationDescription>>,
+  Expect<Same<Returns<InvitationsController['sendCode']>, S.InvitationCodeSent>>,
   Expect<Same<Returns<InvitationsController['accept']>, S.AcceptInvitationResponse>>,
   Expect<Same<Returns<StaffController['list']>, S.StaffListResponse>>,
   Expect<Same<Returns<StaffController['invite']>, S.InvitationCreated>>,

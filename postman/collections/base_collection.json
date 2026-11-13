@@ -1313,6 +1313,53 @@
           }
         },
         {
+          "name": "Send invitation code (new accounts)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Requested-With",
+                "value": "postman"
+              },
+              {
+                "key": "X-Client",
+                "value": "api",
+                "description": "Non-browser client: return the session token in the body"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/invitations/{{inviteToken}}/send-code",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "invitations",
+                "{{inviteToken}}",
+                "send-code"
+              ]
+            },
+            "description": "Emails a 6-digit code to the invited address (15 min; once a minute; 5 per invitation). In dev the code is also in the server log.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300) { pm.collectionVariables.set('staffAuthToken', pm.response.json().token); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Accept invitation",
           "request": {
             "method": "POST",
@@ -1344,17 +1391,14 @@
             },
             "body": {
               "mode": "raw",
-              "raw": {
-                "fullName": "New Receptionist",
-                "password": "password123"
-              },
+              "raw": "{\n  \"fullName\": \"New Receptionist\",\n  \"password\": \"password123\",\n  \"code\": \"123456\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
                 }
               }
             },
-            "description": "Public. Creates/joins the account and returns a token for the NEW staff member, saved to `staffAuthToken` (your `authToken` is left alone). To act as them, set `authToken` to that value.",
+            "description": "New account: fullName + password + code (6 digits from the email sent by 'Send invitation code'). Existing account: password only.",
             "auth": {
               "type": "noauth"
             }

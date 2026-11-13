@@ -81,18 +81,18 @@ export class MailService {
         const m = data?.Messages?.[0];
         if (res.ok && m?.Status === 'success') {
           const id = String(m.To?.[0]?.MessageID ?? m.To?.[0]?.MessageUUID ?? '');
-          this.log.log(`${config.mail.sandbox ? '[sandbox] ' : ''}${msg.category} sent to ${mask(msg.to.email)}${id ? ` (${id})` : ''}`);
+          this.log.log(`${config.mail.sandbox ? '[sandbox] ' : ''}${msg.category} sent to ${maskEmail(msg.to.email)}${id ? ` (${id})` : ''}`);
           return { sent: true, id };
         }
         const reason = m?.Errors?.map((e) => e.ErrorMessage).join('; ') || data?.ErrorMessage || `HTTP ${res.status}`;
         // Retry once on provider trouble; a rejected message (4xx) will not get better.
         if (res.status >= 500 && attempt === 1) continue;
-        this.log.warn(`${msg.category} to ${mask(msg.to.email)} not sent: ${reason}`);
+        this.log.warn(`${msg.category} to ${maskEmail(msg.to.email)} not sent: ${reason}`);
         return { sent: false, reason };
       } catch (e) {
         if (attempt === 1) continue;
         const reason = e instanceof Error ? e.message : String(e);
-        this.log.warn(`${msg.category} to ${mask(msg.to.email)} not sent: ${reason}`);
+        this.log.warn(`${msg.category} to ${maskEmail(msg.to.email)} not sent: ${reason}`);
         return { sent: false, reason };
       }
     }
@@ -101,7 +101,7 @@ export class MailService {
 }
 
 /** a***@gmail.com — logs never hold full addresses. */
-function mask(email: string) {
+export function maskEmail(email: string) {
   const [local, domain] = email.split('@');
   return `${local.slice(0, 1)}***@${domain}`;
 }

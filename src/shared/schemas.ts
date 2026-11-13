@@ -134,6 +134,8 @@ export const switchTenantSchema = z.object({ tenantId: z.string().uuid() });
 export const acceptInvitationSchema = z.object({
   fullName: trimmed(120).min(2, 'Your name is required').optional(),
   password: password.optional(),
+  /** New accounts only: the 6-digit code emailed by POST /invitations/:token/send-code. */
+  code: z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit code').optional(),
 });
 
 /** How members can pay the gym directly (shown on their page). Turn `enabled` on to accept "I paid" claims. */
