@@ -2,6 +2,8 @@ import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService, type ScopedTx } from '../prisma/prisma.service';
 import { ctx } from '../common/request-context';
+import { topicsForAction } from '../shared';
+import { EventsService } from '../events/events.service';
 
 export interface AuditEntry {
   action: string;
@@ -17,15 +19,19 @@ export interface AuditEntry {
 
 @Injectable()
 export class AuditService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly events: EventsService,
+  ) {}
 
   /** Write an audit record — pass the transaction so the record commits with the change. */
   async log(entry: AuditEntry, tx?: ScopedTx | Prisma.TransactionClient) {
     const c = ctx();
     const client = (tx ?? this.prisma.system) as Prisma.TransactionClient;
+    const tenantId = entry.tenantId !== undefined ? entry.tenantId : (c.tenant?.id ?? null);
     await client.auditLog.create({
       data: {
-        tenantId: entry.tenantId !== undefined ? entry.tenantId : (c.tenant?.id ?? null),
+        tenantId,
         actorUserId: c.userId ?? null,
         actorName: c.userName ?? null,
         action: entry.action,
@@ -38,6 +44,8 @@ export class AuditService {
         ip: c.ip ?? null,
       },
     });
+    // Open staff screens refetch (sent when the transaction commits).
+    await this.events.publish(tenantId, topicsForAction(entry.action), tx);
   }
 }
 

@@ -13,8 +13,11 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AppError } from '../common/errors';
 import { ctx } from '../common/request-context';
 import { AuditService, diff } from '../audit/audit.service';
+import { MailService } from '../mail/mail.service';
+import { passwordChanged } from '../mail/emails';
 import { AuthTokensService } from './auth-tokens.service';
 import { SessionService } from './session.service';
+import { SaasService } from '../saas/saas.service';
 
 const BCRYPT_ROUNDS = 12;
 // Used to keep response time similar whether or not the email exists.
@@ -40,6 +43,8 @@ export class AuthService {
     private readonly audit: AuditService,
     private readonly tokens: AuthTokensService,
     private readonly sessions: SessionService,
+    private readonly mail: MailService,
+    private readonly saas: SaasService,
   ) {}
 
   /** Create a gym and its owner. An existing user (correct password) can register another gym. */
@@ -54,7 +59,7 @@ export class AuthService {
     }
     const passwordHash = existing ? null : await hashPassword(input.password);
 
-    return this.prisma.system.$transaction(async (tx) => {
+    const result = await this.prisma.system.$transaction(async (tx) => {
       const tenant = await tx.tenant.create({
         data: {
           name: input.gymName,
@@ -76,6 +81,8 @@ export class AuthService {
         data: { tenantId: tenant.id, name: 'Main', address: input.address, phone: input.gymPhone },
       });
       await tx.staffMembership.create({ data: { tenantId: tenant.id, userId: user.id, role: 'OWNER', branchId: branch.id } });
+      // Free trial of GymPin.
+      await this.saas.startTrial(tx, tenant.id, tenant.timezone);
       const store = ctx();
       store.userId = user.id;
       store.userName = user.fullName;
@@ -85,6 +92,9 @@ export class AuthService {
       );
       return { user, tenant };
     });
+    // Welcome + confirm the address (not awaited: sign-up stays fast; sending never throws).
+    if (!result.user.emailVerifiedAt) void this.tokens.issue('EMAIL_VERIFY', result.user, { isNewGym: true }).catch(() => undefined);
+    return result;
   }
 
   async validateLogin(input: z.infer<typeof loginSchema>) {
@@ -132,6 +142,10 @@ export class AuthService {
     const tenant = c.tenant
       ? await this.prisma.system.tenant.findUniqueOrThrow({ where: { id: c.tenant.id } })
       : null;
+    const gymPlan = c.tenant ? await this.saas.summary(c.tenant.id, c.tenant.timezone) : null;
+    const staffBranch = c.staffMembershipId
+      ? ((await this.prisma.db.staffMembership.findUnique({ where: { id: c.staffMembershipId }, select: { branch: { select: { id: true, name: true, status: true } } } }))?.branch ?? null)
+      : null;
     return {
       user: {
         id: user.id,
@@ -156,7 +170,19 @@ export class AuthService {
         logoUrl: tenant.logoPath ? `/api/files/${tenant.logoPath}` : null,
       },
       role: c.role ?? null,
+      /** The staff member's branch in this gym; receptionists check in only here (branchLocked). */
+      branch: staffBranch && staffBranch.status === 'ACTIVE' ? { id: staffBranch.id, name: staffBranch.name } : null,
+      branchLocked: c.role === 'RECEPTIONIST' && staffBranch?.status === 'ACTIVE',
       permissions: c.tenant ? [...c.permissions] : [],
+      /**
+       * The gym's GymPin plan, for banners and upgrade prompts (null = no plan: nothing limited).
+       * paused: areas paused because GymPin is not paid (changes there answer 402 GYM_RESTRICTED).
+       */
+      /**
+       * The gym's GymPin plan for banners / upgrade prompts. null while GymPin billing is OFF:
+       * show nothing about plans. freeAccess set: free (early access or founding gym).
+       */
+      gymPlan,
       gyms: memberships.map((m) => ({
         id: m.tenant.id,
         name: m.tenant.name,
@@ -213,6 +239,7 @@ export class AuthService {
       await tx.user.update({ where: { id: user.id }, data: { passwordHash } });
       await this.audit.log({ tenantId: null, action: 'user.password_changed', entityType: 'User', entityId: user.id, summary: 'Changed password' }, tx);
     });
+    void this.mail.send({ to: { email: user.email, name: user.fullName }, category: 'password-changed', ...passwordChanged(user.fullName, 'changed') });
     // Sign out other devices; keep this session.
     await this.sessions.revokeAllForUser(user.id, c.sessionId);
   }
@@ -240,6 +267,7 @@ export class AuthService {
       return u;
     });
     await this.sessions.revokeAllForUser(user.id);
+    void this.mail.send({ to: { email: user.email, name: user.fullName }, category: 'password-changed', ...passwordChanged(user.fullName, 'reset') });
   }
 
   async requestEmailVerification() {

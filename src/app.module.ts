@@ -3,6 +3,11 @@ import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { PrismaModule } from './prisma/prisma.module';
 import { AuditModule } from './audit/audit.module';
+import { EventsModule } from './events/events.module';
+import { MailModule } from './mail/mail.service';
+import { SaasModule } from './saas/saas.module';
+import { SaasGuard } from './saas/saas.guard';
+import { GracefulShutdown } from './common/graceful-shutdown';
 import { FilesModule } from './files/files.module';
 import { AuthGuard } from './common/auth.guard';
 import { CsrfGuard } from './common/csrf.guard';
@@ -46,6 +51,24 @@ import { AttendanceService } from './attendance/attendance.service';
 import { MemberQrService } from './attendance/member-qr.service';
 import { ClassesController } from './classes/classes.controller';
 import { ClassesService } from './classes/classes.service';
+import { ImportsController } from './imports/imports.controller';
+import { ImportsService } from './imports/imports.service';
+import { ExpensesController } from './expenses/expenses.controller';
+import { ExpensesService } from './expenses/expenses.service';
+import { EquipmentController } from './equipment/equipment.controller';
+import { EquipmentService } from './equipment/equipment.service';
+import { TasksController } from './tasks/tasks.controller';
+import { TasksService } from './tasks/tasks.service';
+import { MediaController, MessagingController, TwilioWebhooksController } from './messaging/messaging.controller';
+import { MessagingService } from './messaging/messaging.service';
+import { TemplatesController } from './messaging/templates.controller';
+import { TemplatesService } from './messaging/templates.service';
+import { RemindersController } from './messaging/reminders.controller';
+import { RemindersService } from './messaging/reminders.service';
+import { MemberLinksService } from './portal/member-links.service';
+import { MemberPageLinkController, PaymentClaimsController, PortalController } from './portal/portal.controller';
+import { PortalService } from './portal/portal.service';
+import { PaymentClaimsService } from './portal/payment-claims.service';
 import { ReportsService } from './reports/reports.service';
 import { AdminController } from './admin/admin.controller';
 import { HealthController } from './health.controller';
@@ -59,6 +82,9 @@ import { PublicController } from './public/public.controller';
     }),
     PrismaModule,
     AuditModule,
+    EventsModule,
+    MailModule,
+    SaasModule,
     FilesModule,
   ],
   controllers: [
@@ -85,6 +111,18 @@ import { PublicController } from './public/public.controller';
     ReportsController,
     AttendanceController,
     ClassesController,
+    ImportsController,
+    ExpensesController,
+    EquipmentController,
+    TasksController,
+    MessagingController,
+    TwilioWebhooksController,
+    MediaController,
+    TemplatesController,
+    RemindersController,
+    PortalController,
+    MemberPageLinkController,
+    PaymentClaimsController,
     AdminController,
   ],
   providers: [
@@ -92,6 +130,16 @@ import { PublicController } from './public/public.controller';
     AttendanceService,
     MemberQrService,
     ClassesService,
+    ImportsService,
+    ExpensesService,
+    EquipmentService,
+    TasksService,
+    MessagingService,
+    TemplatesService,
+    RemindersService,
+    MemberLinksService,
+    PortalService,
+    PaymentClaimsService,
     AuthService,
     SessionService,
     AuthTokensService,
@@ -115,7 +163,9 @@ import { PublicController } from './public/public.controller';
     { provide: APP_GUARD, useClass: ThrottlerGuard },
     { provide: APP_GUARD, useClass: CsrfGuard },
     { provide: APP_GUARD, useClass: AuthGuard },
+    { provide: APP_GUARD, useClass: SaasGuard },
     { provide: APP_FILTER, useClass: AllExceptionsFilter },
+    GracefulShutdown,
   ],
 })
 export class AppModule {}

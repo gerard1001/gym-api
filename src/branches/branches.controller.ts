@@ -11,9 +11,11 @@ import {
 import { RequirePermissions } from '../common/decorators';
 import { ZodPipe } from '../common/zod.pipe';
 import { BranchesService } from './branches.service';
+import { BillingArea } from '../saas/saas.guard';
 
 /** Branches, their weekly opening hours and closures. Reading is open to all staff; changes need settings.manage. */
 @Controller('branches')
+@BillingArea('settings')
 export class BranchesController {
   constructor(private readonly branches: BranchesService) {}
 

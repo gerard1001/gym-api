@@ -4,8 +4,10 @@ import { planSchema, priceOptionSchema, updatePlanSchema, updatePriceOptionSchem
 import { RequirePermissions } from '../common/decorators';
 import { ZodPipe } from '../common/zod.pipe';
 import { PlansService } from './plans.service';
+import { BillingArea } from '../saas/saas.guard';
 
 @Controller('plans')
+@BillingArea('sales')
 export class PlansController {
   constructor(private readonly plans: PlansService) {}
 

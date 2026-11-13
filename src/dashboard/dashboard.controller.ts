@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { PrismaService } from '../prisma/prisma.service';
 import { RequirePermissions } from '../common/decorators';
 import { ZodPipe } from '../common/zod.pipe';
-import { currentTenant, gymToday, hasPermission } from '../common/request-context';
+import { ctx, currentTenant, gymToday, hasPermission } from '../common/request-context';
 import { toDbDate } from '../common/db-dates';
 import { zonedDayStart } from '../common/tz';
 import { memberBalances, membershipStatusWhere, SUBS_FOR_SUMMARY, summarize } from '../members/membership.util';
@@ -79,11 +79,37 @@ export class DashboardController {
     };
 
     // Desk money (who owes, today's payments) needs payments.view; revenue figures need reports.view.
-    const [ops, finance] = await Promise.all([
+    const [ops, finance, equipment, tasks] = await Promise.all([
       hasPermission('payments.view') ? this.ops(today) : null,
       hasPermission('reports.view') ? this.finance(from, to, today) : null,
+      hasPermission('equipment.report') ? this.equipment(today) : null,
+      this.myTasks(today),
     ]);
-    return { ...base, ops, finance };
+    return { ...base, ops, finance, equipment, tasks };
+  }
+
+  /** Open tasks assigned to the signed-in staff member. */
+  private async myTasks(today: CalendarDate) {
+    const staffId = ctx().staffMembershipId;
+    if (!staffId) return { open: 0, overdue: 0, dueToday: 0 };
+    const mine = { assignedToId: staffId, status: { in: ['TODO' as const, 'IN_PROGRESS' as const, 'BLOCKED' as const] } };
+    const [open, overdue, dueToday] = await Promise.all([
+      this.prisma.db.task.count({ where: mine }),
+      this.prisma.db.task.count({ where: { ...mine, dueDate: { lt: toDbDate(today) } } }),
+      this.prisma.db.task.count({ where: { ...mine, dueDate: toDbDate(today) } }),
+    ]);
+    return { open, overdue, dueToday };
+  }
+
+  /** Machines out of order, and routine service due within 7 days or overdue. */
+  private async equipment(today: CalendarDate) {
+    const db = this.prisma.db;
+    const [outOfOrder, serviceDue, openRepairs] = await Promise.all([
+      db.equipment.count({ where: { status: 'OUT_OF_ORDER' } }),
+      db.equipment.count({ where: { status: { not: 'RETIRED' }, nextServiceDue: { lte: toDbDate(addDays(today, 7)) } } }),
+      db.equipmentMaintenance.count({ where: { status: 'OPEN', type: 'REPAIR' } }),
+    ]);
+    return { outOfOrder, serviceDue, openRepairs };
   }
 
   /** What the desk works from: who owes, refunds waiting, unpaid invoices, today's payments. */
@@ -93,7 +119,7 @@ export class DashboardController {
     const db = this.prisma.db;
     const todayRange = { gte: zonedDayStart(today, tz), lt: zonedDayStart(addDays(today, 1), tz) };
     const unpaidInvoices = { status: { in: ['ISSUED', 'PARTIALLY_PAID'] as ('ISSUED' | 'PARTIALLY_PAID')[] } };
-    const [openInvoices, overdueInvoices, pendingRefunds, balances, todayPayments] = await Promise.all([
+    const [openInvoices, overdueInvoices, pendingRefunds, balances, todayPayments, pendingClaims] = await Promise.all([
       db.invoice.aggregate({ where: unpaidInvoices, _sum: { total: true, amountPaid: true }, _count: { _all: true } }),
       db.invoice.aggregate({ where: { ...unpaidInvoices, dueDate: { lt: toDbDate(today) } }, _sum: { total: true, amountPaid: true }, _count: { _all: true } }),
       db.paymentRefund.aggregate({ where: { status: 'REQUESTED' }, _sum: { amount: true }, _count: { _all: true } }),
@@ -104,6 +130,7 @@ export class DashboardController {
         take: 6,
         include: { member: { select: { id: true, fullName: true, memberNumber: true } }, billingAccount: { select: { id: true, name: true } } },
       }),
+      db.paymentClaim.aggregate({ where: { status: 'PENDING' }, _sum: { amount: true }, _count: { _all: true } }),
     ]);
     const invoiceSum = (a: typeof openInvoices) => ({ count: a._count._all, amount: (a._sum.total ?? 0) - (a._sum.amountPaid ?? 0) });
     const owing = [...balances].filter(([, b]) => b > 0);
@@ -119,6 +146,8 @@ export class DashboardController {
       outstanding: { total: outstanding, members: owing.length },
       owing: topOwingIds.map(([id, balance]) => ({ ...owingById.get(id)!, balance })).filter((m) => m.id),
       refundRequests: { count: pendingRefunds._count._all, amount: pendingRefunds._sum.amount ?? 0 },
+      /** Payments members sent from their page, waiting to be confirmed. */
+      paymentsToConfirm: { count: pendingClaims._count._all, amount: pendingClaims._sum.amount ?? 0 },
       /** Issued, not fully paid (amount = what is still due), and those past their due date. */
       invoices: { open: invoiceSum(openInvoices), overdue: invoiceSum(overdueInvoices) },
       /** Latest payments taken today (gym timezone). */
@@ -171,7 +200,7 @@ export class DashboardController {
     // Refunds count on the day the money went back.
     const refundsDone = { status: 'COMPLETED' as const, refundedAt: range };
 
-    const [paid, byMethod, refunds, refundsByMethod, renewals, recentRenewals, distribution] = await Promise.all([
+    const [paid, byMethod, refunds, refundsByMethod, renewals, recentRenewals, distribution, spent] = await Promise.all([
       db.payment.aggregate({ where: completed, _sum: { amount: true } }),
       db.payment.groupBy({ by: ['method'], where: completed, _sum: { amount: true }, _count: { _all: true } }),
       db.paymentRefund.aggregate({ where: refundsDone, _sum: { amount: true } }),
@@ -190,6 +219,8 @@ export class DashboardController {
         where: { status: 'ACTIVE', startDate: { lte: toDbDate(today) }, endDate: { gte: toDbDate(today) }, member: { archivedAt: null } },
         _count: { _all: true },
       }),
+      // Expenses count when paid, like payments.
+      db.expense.aggregate({ where: { status: 'PAID', paidAt: range }, _sum: { amount: true }, _count: { _all: true } }),
     ]);
 
     const received = paid._sum.amount ?? 0;
@@ -240,6 +271,9 @@ export class DashboardController {
     return {
       currency: tenant.currency,
       revenue: { received, refunded, net: received - refunded },
+      /** Paid expenses in the period, and revenue net − expenses. */
+      expenses: { paid: spent._sum.amount ?? 0, count: spent._count._all },
+      profit: received - refunded - (spent._sum.amount ?? 0),
       renewals,
       paymentMethods: [...methods.values()].sort((a, b) => b.amount - a.amount),
       revenueByMonth: months,

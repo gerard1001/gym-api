@@ -13,9 +13,11 @@ import { RequirePermissions } from '../common/decorators';
 import { ZodPipe } from '../common/zod.pipe';
 import { DiscountsService } from './discounts.service';
 import { PromotionsService } from './promotions.service';
+import { BillingArea } from '../saas/saas.guard';
 
 /** Reading needs subscriptions.manage (the sale screen picks from these); changes need discounts.manage. */
 @Controller('discounts')
+@BillingArea('sales')
 export class DiscountsController {
   constructor(private readonly discounts: DiscountsService) {}
 
@@ -45,6 +47,7 @@ export class DiscountsController {
 }
 
 @Controller('promotions')
+@BillingArea('sales')
 export class PromotionsController {
   constructor(private readonly promotions: PromotionsService) {}
 

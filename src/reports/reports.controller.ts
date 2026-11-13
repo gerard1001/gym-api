@@ -1,9 +1,10 @@
 import { Controller, Get, Query } from '@nestjs/common';
 import type { z } from 'zod';
-import { attendanceReportQuerySchema, inactiveMembersQuerySchema, retentionReportQuerySchema, revenueReportQuerySchema } from '../shared';
+import { attendanceReportQuerySchema, inactiveMembersQuerySchema, profitReportQuerySchema, retentionReportQuerySchema, revenueReportQuerySchema } from '../shared';
 import { RequirePermissions } from '../common/decorators';
 import { ZodPipe } from '../common/zod.pipe';
 import { ReportsService } from './reports.service';
+import { RequireFeature } from '../saas/saas.guard';
 
 /** Reports. Revenue, retention and attendance need reports.view; the inactive list needs members.view. */
 @Controller('reports')
@@ -17,8 +18,17 @@ export class ReportsController {
     return this.reports.revenue(q);
   }
 
+  /** Revenue − paid expenses, by month, branch or expense category. */
+  @Get('profit')
+  @RequireFeature('advanced_reports')
+  @RequirePermissions('reports.view')
+  profit(@Query(new ZodPipe(profitReportQuerySchema)) q: z.infer<typeof profitReportQuerySchema>) {
+    return this.reports.profit(q);
+  }
+
   /** Visits per day, hour and weekday (busiest hours). */
   @Get('attendance')
+  @RequireFeature('advanced_reports')
   @RequirePermissions('reports.view')
   attendance(@Query(new ZodPipe(attendanceReportQuerySchema)) q: z.infer<typeof attendanceReportQuerySchema>) {
     return this.reports.attendance(q);
@@ -33,6 +43,7 @@ export class ReportsController {
 
   /** Memberships that ended in a period and whether the member renewed. */
   @Get('retention')
+  @RequireFeature('advanced_reports')
   @RequirePermissions('reports.view')
   retention(@Query(new ZodPipe(retentionReportQuerySchema)) q: z.infer<typeof retentionReportQuerySchema>) {
     return this.reports.retention(q);

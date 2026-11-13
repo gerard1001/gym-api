@@ -20,6 +20,7 @@ import { StorageService } from '../files/storage.service';
 import { PaymentsService } from '../payments/payments.service';
 import { paymentMoney, WITH_MONEY } from '../payments/ledger.service';
 import { ACTIVE_FREEZES, memberBalances, membersOwing, membershipStatusWhere, presentSubscription, SUBS_FOR_SUMMARY, summarize } from './membership.util';
+import { SaasService } from '../saas/saas.service';
 
 type CreateInput = z.infer<typeof createMemberSchema>;
 type UpdateInput = z.infer<typeof updateMemberSchema>;
@@ -34,6 +35,7 @@ export class MembersService {
     private readonly storage: StorageService,
     private readonly branches: BranchesService,
     private readonly payments: PaymentsService,
+    private readonly saas: SaasService,
   ) {}
 
   // ---------- Queries ----------
@@ -71,9 +73,9 @@ export class MembersService {
       }),
       this.prisma.db.member.count({ where }),
     ]);
-    const balances = await memberBalances(this.prisma.db, tenant.id, rows.map((r) => r.id));
+    const [balances, waiting] = await Promise.all([memberBalances(this.prisma.db, tenant.id, rows.map((r) => r.id)), this.paymentsWaiting(rows.map((r) => r.id))]);
     return {
-      items: rows.map((m) => this.presentListItem(m, today, tenant.expiringSoonDays, balances.get(m.id) ?? 0)),
+      items: rows.map((m) => this.presentListItem(m, today, tenant.expiringSoonDays, balances.get(m.id) ?? 0, waiting)),
       total,
       page: query.page,
       pageSize: query.pageSize,
@@ -104,11 +106,23 @@ export class MembersService {
     return { AND: and };
   }
 
+  /**
+   * "I paid" claims from the member page still waiting for staff, per member; null for staff
+   * who cannot see payments.
+   */
+  private async paymentsWaiting(memberIds: string[]): Promise<Map<string, { count: number; amount: number }> | null> {
+    if (!hasPermission('payments.view')) return null;
+    if (!memberIds.length) return new Map();
+    const rows = await this.prisma.db.paymentClaim.groupBy({ by: ['memberId'], where: { memberId: { in: memberIds }, status: 'PENDING' }, _count: { _all: true }, _sum: { amount: true } });
+    return new Map(rows.map((r) => [r.memberId, { count: r._count._all, amount: r._sum.amount ?? 0 }]));
+  }
+
   private presentListItem(
     m: Member & { subscriptions: Parameters<typeof summarize>[0]; branch?: { id: string; name: string } | null },
     today: string,
     expiringSoonDays: number,
     balance: number,
+    waiting: Map<string, { count: number; amount: number }> | null,
   ) {
     return {
       id: m.id,
@@ -123,6 +137,8 @@ export class MembersService {
       lastVisitAt: m.lastVisitAt,
       membership: summarize(m.subscriptions, today, expiringSoonDays),
       balance,
+      /** Sent "I paid" from their page, not confirmed yet (null = no permission to see payments). */
+      paymentWaiting: waiting ? (waiting.get(m.id) ?? null) : null,
     };
   }
 
@@ -137,7 +153,8 @@ export class MembersService {
       orderBy: { fullName: 'asc' },
       take: 8,
     });
-    return rows.map((m) => this.presentListItem(m, today, tenant.expiringSoonDays, 0));
+    const waiting = await this.paymentsWaiting(rows.map((r) => r.id));
+    return rows.map((m) => this.presentListItem(m, today, tenant.expiringSoonDays, 0, waiting));
   }
 
   async get(id: string) {
@@ -161,7 +178,7 @@ export class MembersService {
       },
     });
     if (!m) throw notFound('Member');
-    const notesCount = await this.prisma.db.memberNote.count({ where: { memberId: m.id, ...visibleNotesWhere() } });
+    const [notesCount, waiting] = await Promise.all([this.prisma.db.memberNote.count({ where: { memberId: m.id, ...visibleNotesWhere() } }), this.paymentsWaiting([m.id])]);
     const money = await this.payments.payerFigures({ memberId: m.id });
     const staffIds = [...new Set(m.payments.map((p) => p.recordedById))];
     const staff = await this.prisma.system.user.findMany({ where: { id: { in: staffIds } }, select: { id: true, fullName: true } });
@@ -198,6 +215,8 @@ export class MembersService {
       balance: money.balance,
       /** Paid but not yet put towards a membership (e.g. after a cancellation). */
       credit: money.credit,
+      /** "I paid" from the member page waiting for staff; details: GET /payment-claims?memberId=. */
+      paymentWaiting: waiting ? (waiting.get(m.id) ?? null) : null,
       money,
       subscriptions: m.subscriptions.map((s) => presentSubscription(s, today)),
       payments: m.payments.map((p) => {
@@ -242,6 +261,7 @@ export class MembersService {
   // ---------- Mutations ----------
 
   async create(input: CreateInput) {
+    await this.saas.assertCanAdd('members');
     const { confirmDuplicate, ...data } = input;
     const duplicates = await this.findDuplicates(data.phone);
     if (duplicates.length && !confirmDuplicate) {
@@ -325,6 +345,7 @@ export class MembersService {
     const member = await this.prisma.db.member.findUnique({ where: { id } });
     if (!member) throw notFound('Member');
     if (!member.archivedAt) throw new AppError('NOT_ARCHIVED', 'This member is not archived');
+    await this.saas.assertCanAdd('members');
     if (member.mergedIntoId) throw new AppError('MERGED', 'This record was merged into another member and cannot be restored');
     await this.prisma.db.$transaction(async (tx) => {
       await tx.member.update({ where: { id }, data: { archivedAt: null, archivedReason: null } });

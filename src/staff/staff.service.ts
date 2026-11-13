@@ -17,9 +17,21 @@ import { newToken, sha256 } from '../common/crypto';
 import { hashPassword, verifyPassword } from '../auth/auth.service';
 import { SessionService } from '../auth/session.service';
 import { BranchesService } from '../branches/branches.service';
+import { MailService } from '../mail/mail.service';
+import { inviteCode, staffInvitation, staffJoined } from '../mail/emails';
+import { maskEmail } from '../mail/mail.service';
+import { randomInt, timingSafeEqual } from 'node:crypto';
+import { Logger } from '@nestjs/common';
 import { fromDbDate, toDbDate } from '../common/db-dates';
+import { SaasService } from '../saas/saas.service';
 
-const INVITE_TTL_DAYS = 7;
+const INVITE_TTL_DAYS = 3;
+/** Email code for new accounts joining from an invitation. */
+const CODE_TTL_MINUTES = 15;
+const CODE_RESEND_SECONDS = 60;
+const CODE_MAX_SENDS = 5;
+const CODE_MAX_ATTEMPTS = 5;
+const codeHash = (invitationId: string, code: string) => sha256(`invite:${invitationId}:${code}`);
 
 @Injectable()
 export class StaffService {
@@ -28,7 +40,11 @@ export class StaffService {
     private readonly audit: AuditService,
     private readonly sessions: SessionService,
     private readonly branches: BranchesService,
+    private readonly mail: MailService,
+    private readonly saas: SaasService,
   ) {}
+
+  private readonly logger = new Logger('StaffInvitations');
 
   async list() {
     const staff = await this.prisma.db.staffMembership.findMany({
@@ -43,6 +59,7 @@ export class StaffService {
       where: { acceptedAt: null, revokedAt: null, expiresAt: { gt: new Date() } },
       orderBy: { createdAt: 'desc' },
     });
+    const multiBranch = (await this.prisma.db.branch.count({ where: { status: 'ACTIVE' } })) > 1;
     return {
       staff: staff.map((s) => ({
         id: s.id,
@@ -59,9 +76,21 @@ export class StaffService {
         revokes: s.revokes,
         permissions: effectivePermissions(s.role, s.grants, s.revokes),
         isYou: s.userId === ctx().userId,
+        /** A receptionist without a branch in a gym with several: assign one (check-in uses it). */
+        needsBranch: multiBranch && s.role === 'RECEPTIONIST' && !s.branch,
       })),
       invitations: invitations.map((i) => ({ id: i.id, email: i.email, role: i.role, branchId: i.branchId, expiresAt: i.expiresAt, createdAt: i.createdAt })),
     };
+  }
+
+  /** In a gym with several branches, a receptionist works at one: their branch is required. */
+  private async branchRequired(role: string) {
+    if (role !== 'RECEPTIONIST') return false;
+    return (await this.prisma.db.branch.count({ where: { status: 'ACTIVE' } })) > 1;
+  }
+
+  private branchMissing() {
+    return new AppError('BRANCH_REQUIRED', 'Choose the branch this receptionist works at', HttpStatus.BAD_REQUEST, { fieldErrors: { branchId: 'Required for receptionists' } });
   }
 
   /** A staff manager can never hand out more access than they have themselves. */
@@ -78,6 +107,10 @@ export class StaffService {
     const tenant = currentTenant();
     this.assertCanGrant(effectivePermissions(input.role));
     if (input.branchId) await this.branches.assertBranch(input.branchId);
+    if (!input.branchId && (await this.branchRequired(input.role))) throw this.branchMissing();
+    // Re-sending to someone already invited replaces that invite, so it adds nobody.
+    const replacing = await this.prisma.db.invitation.count({ where: { email: input.email, acceptedAt: null, revokedAt: null, expiresAt: { gt: new Date() } } });
+    if (!replacing) await this.saas.assertCanAdd('staff');
     const user = await this.prisma.system.user.findUnique({ where: { email: input.email } });
     if (user) {
       const existing = await this.prisma.db.staffMembership.findFirst({ where: { userId: user.id } });
@@ -107,14 +140,23 @@ export class StaffService {
       );
       return inv;
     });
+    const inviteUrl = `${config.webOrigin}/invite/${token}`;
+    const branch = input.branchId ? await this.prisma.db.branch.findUnique({ where: { id: input.branchId }, select: { name: true } }) : null;
+    const mail = await this.mail.send({
+      to: { email: invitation.email },
+      category: 'staff-invitation',
+      ...staffInvitation({ gymName: tenant.name, inviterName: ctx().userName ?? null, role: invitation.role, branchName: branch?.name ?? null, url: inviteUrl, expiresAt: invitation.expiresAt, hasAccount: !!user }),
+    });
     return {
       id: invitation.id,
       email: invitation.email,
       role: invitation.role,
       branchId: invitation.branchId,
       expiresAt: invitation.expiresAt,
-      // No email provider in Phase 1: the owner shares this link (WhatsApp, SMS...).
-      inviteUrl: `${config.webOrigin}/invite/${token}`,
+      /** Also shown to the inviter, to share another way (WhatsApp, SMS) if the email does not arrive. */
+      inviteUrl,
+      /** The invitation email went out (false: no mail provider, or the provider refused it). */
+      emailSent: mail.sent,
     };
   }
 
@@ -141,6 +183,8 @@ export class StaffService {
     this.assertCanGrant(next);
     if (input.branchId) await this.branches.assertBranch(input.branchId);
     const branchId = input.branchId !== undefined ? input.branchId : staff.branchId;
+    // Checked when the role or branch is being set (other edits don't force it on older records).
+    if ((input.role !== undefined || input.branchId !== undefined) && !branchId && (await this.branchRequired(role))) throw this.branchMissing();
 
     const updated = await this.prisma.db.$transaction(async (tx) => {
       const u = await tx.staffMembership.update({ where: { id }, data: { role, grants, revokes, branchId, status: input.status ?? staff.status } });
@@ -227,7 +271,79 @@ export class StaffService {
   async describeInvitation(token: string) {
     const inv = await this.findValidInvitation(token);
     const user = await this.prisma.system.user.findUnique({ where: { email: inv.email } });
-    return { gymName: inv.tenant.name, email: inv.email, role: inv.role, hasAccount: !!user };
+    // A new account must enter a code sent to the invited email (POST /invitations/:token/send-code).
+    return { gymName: inv.tenant.name, email: inv.email, role: inv.role, hasAccount: !!user, needsCode: !user };
+  }
+
+  /**
+   * Emails a 6-digit code to the invited address, so a new account proves it owns that email:
+   * a forwarded or leaked link alone is not enough to join. Once a minute, 5 per invitation.
+   */
+  async sendInvitationCode(token: string) {
+    const inv = await this.findValidInvitation(token);
+    if (await this.prisma.system.user.findUnique({ where: { email: inv.email }, select: { id: true } })) {
+      throw new AppError('NO_CODE_NEEDED', 'You already have an account — enter its password to join', HttpStatus.CONFLICT);
+    }
+    if (inv.codeSends >= CODE_MAX_SENDS) {
+      throw new AppError('TOO_MANY_CODES', 'Too many codes were sent — ask the gym for a new invitation', HttpStatus.TOO_MANY_REQUESTS);
+    }
+    const wait = inv.codeSentAt ? Math.ceil(CODE_RESEND_SECONDS - (Date.now() - inv.codeSentAt.getTime()) / 1000) : 0;
+    if (wait > 0) throw new AppError('CODE_RECENTLY_SENT', `A code was just sent — you can ask for another in ${wait} s`, HttpStatus.TOO_MANY_REQUESTS, { retryAfterSeconds: wait });
+    const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
+    const expiresAt = new Date(Date.now() + CODE_TTL_MINUTES * 60_000);
+    // Conditional, so two clicks at once cannot both send.
+    const { count } = await this.prisma.system.invitation.updateMany({
+      where: { id: inv.id, codeSends: inv.codeSends },
+      data: { codeHash: codeHash(inv.id, code), codeExpiresAt: expiresAt, codeSentAt: new Date(), codeSends: { increment: 1 }, codeAttempts: 0 },
+    });
+    if (!count) throw new AppError('CODE_RECENTLY_SENT', 'A code was just sent — check your email', HttpStatus.TOO_MANY_REQUESTS, { retryAfterSeconds: CODE_RESEND_SECONDS });
+    if (process.env.NODE_ENV !== 'production') this.logger.log(`[dev only] invitation code for ${inv.email}: ${code}`);
+    const sent = await this.mail.send({ to: { email: inv.email }, category: 'invite-code', ...inviteCode(inv.tenant.name, code, CODE_TTL_MINUTES) });
+    if (!sent.sent && this.mail.enabled) {
+      // Let them try again straight away.
+      await this.prisma.system.invitation.update({ where: { id: inv.id }, data: { codeSentAt: null, codeSends: { decrement: 1 } } });
+      throw new AppError('EMAIL_FAILED', 'We could not send the code — try again in a moment', HttpStatus.SERVICE_UNAVAILABLE);
+    }
+    return { sentTo: maskEmail(inv.email), expiresAt, resendAfterSeconds: CODE_RESEND_SECONDS };
+  }
+
+  /** Checks the code for a new account; a wrong one counts, 5 wrong and a new code is needed. */
+  private async checkCode(inv: { id: string; codeHash: string | null; codeExpiresAt: Date | null; codeAttempts: number }, code: string | undefined) {
+    if (!code) throw new AppError('CODE_REQUIRED', 'Enter the code we emailed you', HttpStatus.BAD_REQUEST, { fieldErrors: { code: 'Enter the 6-digit code' } });
+    if (!inv.codeHash || !inv.codeExpiresAt || inv.codeExpiresAt < new Date() || inv.codeAttempts >= CODE_MAX_ATTEMPTS) {
+      throw new AppError('CODE_EXPIRED', 'This code has expired — send a new one', HttpStatus.BAD_REQUEST, { fieldErrors: { code: 'Expired — send a new code' } });
+    }
+    const a = Buffer.from(codeHash(inv.id, code));
+    const b = Buffer.from(inv.codeHash);
+    if (a.length === b.length && timingSafeEqual(a, b)) return;
+    const u = await this.prisma.system.invitation.update({ where: { id: inv.id }, data: { codeAttempts: { increment: 1 } }, select: { codeAttempts: true } });
+    const left = Math.max(0, CODE_MAX_ATTEMPTS - u.codeAttempts);
+    throw new AppError('CODE_WRONG', left ? `That code is not right — ${left} ${left === 1 ? 'try' : 'tries'} left` : 'Too many wrong codes — send a new one', HttpStatus.BAD_REQUEST, {
+      fieldErrors: { code: left ? 'Wrong code' : 'Send a new code' },
+      attemptsLeft: left,
+    });
+  }
+
+  /** Tell the owners and the inviter that someone joined (never fails the join). */
+  private async notifyJoined(inv: { tenantId: string; invitedById: string; role: string; branchId: string | null; tenant: { name: string } }, joined: { id: string; fullName: string; email: string }) {
+    try {
+      const [owners, inviter, branch] = await Promise.all([
+        this.prisma.system.staffMembership.findMany({ where: { tenantId: inv.tenantId, role: 'OWNER', status: 'ACTIVE' }, include: { user: { select: { id: true, email: true, fullName: true } } } }),
+        this.prisma.system.user.findUnique({ where: { id: inv.invitedById }, select: { id: true, email: true, fullName: true } }),
+        inv.branchId ? this.prisma.system.branch.findUnique({ where: { id: inv.branchId }, select: { name: true } }) : null,
+      ]);
+      const to = new Map<string, { email: string; fullName: string }>();
+      for (const u of [...owners.map((o) => o.user), ...(inviter ? [inviter] : [])]) if (u.id !== joined.id) to.set(u.id, u);
+      for (const u of to.values()) {
+        await this.mail.send({
+          to: { email: u.email, name: u.fullName },
+          category: 'staff-joined',
+          ...staffJoined({ recipientName: u.fullName, gymName: inv.tenant.name, name: joined.fullName, email: joined.email, role: inv.role, branchName: branch?.name ?? null, staffUrl: `${config.webOrigin}/staff` }),
+        });
+      }
+    } catch (e) {
+      this.logger.warn(`Could not send "joined" emails: ${e instanceof Error ? e.message : String(e)}`);
+    }
   }
 
   async acceptInvitation(token: string, input: z.infer<typeof acceptInvitationSchema>) {
@@ -246,25 +362,31 @@ export class StaffService {
         fieldErrors: { password: 'Incorrect password for your existing account' },
       });
     }
+    // A new account must prove it owns the invited email.
+    if (!existing) await this.checkCode(inv, input.code);
     const passwordHash = existing ? null : await hashPassword(password);
     const tenant = inv.tenant;
-    return runAsTenant(
+    const result = await runAsTenant(
       { id: tenant.id, name: tenant.name, currency: tenant.currency, timezone: tenant.timezone, renewalMode: tenant.renewalMode, expiringSoonDays: tenant.expiringSoonDays },
       () =>
         this.prisma.db.$transaction(async (tx) => {
           const user =
-            existing ?? (await tx.user.create({ data: { email: inv.email, fullName: fullName!, passwordHash: passwordHash! } }));
+            existing ?? (await tx.user.create({ data: { email: inv.email, fullName: fullName!, passwordHash: passwordHash!, emailVerifiedAt: new Date() } }));
           const already = await tx.staffMembership.findFirst({ where: { userId: user.id } });
           if (already) throw new AppError('ALREADY_STAFF', 'You are already on this gym’s staff', HttpStatus.CONFLICT);
           await tx.staffMembership.create({ data: { tenantId: tenant.id, userId: user.id, role: inv.role, branchId: inv.branchId } });
-          await tx.invitation.update({ where: { id: inv.id }, data: { acceptedAt: new Date() } });
+          // Conditional: the same link used twice at once joins only once.
+          const used = await tx.invitation.updateMany({ where: { id: inv.id, acceptedAt: null, revokedAt: null }, data: { acceptedAt: new Date(), codeHash: null } });
+          if (!used.count) throw new AppError('INVITE_INVALID', 'This invitation was already used', HttpStatus.CONFLICT);
           const store = ctx();
           store.userId = user.id;
           store.userName = user.fullName;
           await this.audit.log({ action: 'staff.joined', entityType: 'User', entityId: user.id, summary: `${user.fullName} joined as ${inv.role}` }, tx);
-          return { userId: user.id, tenantId: tenant.id };
+          return { userId: user.id, tenantId: tenant.id, user: { id: user.id, fullName: user.fullName, email: user.email } };
         }),
       { ip: ctx().ip },
     );
+    void this.notifyJoined(inv, result.user);
+    return { userId: result.userId, tenantId: result.tenantId };
   }
 }

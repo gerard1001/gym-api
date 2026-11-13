@@ -1,7 +1,21 @@
 import { z } from 'zod';
+import { SAAS_AREAS, SAAS_BILLING_MODES, SAAS_FEATURES, SAAS_INTERVALS, SAAS_PAYMENT_METHODS, SAAS_STATUSES } from './saas';
 import { ASSIGNABLE_ROLES, PERMISSIONS } from './permissions';
 import {
   CLASS_STATUSES,
+  REMINDER_TRIGGERS,
+  MESSAGE_CHANNELS,
+  MESSAGE_PURPOSES,
+  MESSAGE_STATUSES,
+  TASK_PRIORITIES,
+  TASK_REPEATS,
+  TASK_STATUSES,
+  EQUIPMENT_STATUSES,
+  MAINTENANCE_STATUSES,
+  MAINTENANCE_TYPES,
+  EXPENSE_STATUSES,
+  IMPORT_FIELDS,
+  IMPORT_ROW_STATUSES,
   DOOR_POLICIES,
   BRANCH_STATUSES,
   COMMON_TIMEZONES,
@@ -24,6 +38,7 @@ import {
 } from './enums';
 import { isCalendarDate } from './dates';
 import { normalizePhone } from './phone';
+import { TEMPLATE_KEYS, TEMPLATE_PLACEHOLDERS, unknownPlaceholders } from './message-templates';
 
 const trimmed = (max = 200) => z.string().trim().max(max);
 const optionalText = (max = 500) =>
@@ -120,6 +135,26 @@ export const switchTenantSchema = z.object({ tenantId: z.string().uuid() });
 export const acceptInvitationSchema = z.object({
   fullName: trimmed(120).min(2, 'Your name is required').optional(),
   password: password.optional(),
+  /** New accounts only: the 6-digit code emailed by POST /invitations/:token/send-code. */
+  code: z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit code').optional(),
+});
+
+/** How members can pay the gym directly (shown on their page). Turn `enabled` on to accept "I paid" claims. */
+export const gymPaymentDetailsSchema = z.object({
+  enabled: z.boolean().default(false),
+  /** MTN MoMo merchant / pay code (dial *182*8*1*code#). */
+  momoPayCode: optionalText(40),
+  /** Merchant name shown after dialling the pay code (often not the MoMo number's name). */
+  momoPayCodeName: optionalText(120),
+  momoNumber: optionalPhone,
+  momoName: optionalText(120),
+  airtelNumber: optionalPhone,
+  airtelName: optionalText(120),
+  bankName: optionalText(120),
+  bankAccount: optionalText(60),
+  bankAccountName: optionalText(120),
+  /** Extra words for members, e.g. "Use your member ID as the reference". */
+  note: optionalText(500),
 });
 
 export const updateTenantSchema = z
@@ -147,6 +182,12 @@ export const updateTenantSchema = z
     // Check-in at the door
     checkInWhenExpired: z.enum(DOOR_POLICIES),
     checkInWhenOwing: z.enum(DOOR_POLICIES),
+    /** Outside the branch's opening hours or on a closed day. */
+    checkInOutsideHours: z.enum(DOOR_POLICIES),
+    /** Minutes before opening that already count as open (0–180). */
+    checkInGraceMinutes: z.number().int().min(0).max(180),
+    /** How members pay the gym directly; shown on the member page. null removes it. */
+    paymentDetails: gymPaymentDetailsSchema.nullable(),
   })
   .partial();
 
@@ -685,7 +726,12 @@ export const checkInSchema = z
 
 /** GET /attendance/status: a member id or a QR code. */
 export const doorStatusQuerySchema = z
-  .object({ memberId: z.string().uuid().optional(), qr: z.string().trim().min(8).max(200).optional() })
+  .object({
+    memberId: z.string().uuid().optional(),
+    qr: z.string().trim().min(8).max(200).optional(),
+    /** The desk's branch (opening hours); default the member's home branch. */
+    branchId: z.string().uuid().optional(),
+  })
   .superRefine((v, ctx) => {
     if (!v.memberId === !v.qr) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['memberId'], message: 'Send a member or a QR code' });
   });
@@ -700,6 +746,487 @@ export const attendanceListQuerySchema = z.object({
   result: z.enum(['all', 'allowed', 'refused', 'voided']).default('all'),
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(200).default(50),
+});
+
+// ---------- Spreadsheet import ----------
+const importMappingShape = Object.fromEntries(IMPORT_FIELDS.map((f) => [f, z.string().max(255).nullable().optional()])) as Record<
+  (typeof IMPORT_FIELDS)[number],
+  z.ZodOptional<z.ZodNullable<z.ZodString>>
+>;
+
+/** What to do with a plan name found in the sheet. */
+export const importPlanChoiceSchema = z
+  .object({
+    /** The name as written in the sheet (matched ignoring case). */
+    name: z.string().trim().max(160),
+    /** EXISTING: use planId; CREATE: make a plan with this name; IMPORTED: the generic "Imported membership". */
+    action: z.enum(['EXISTING', 'CREATE', 'IMPORTED']),
+    planId: z.string().uuid().optional(),
+    /** For CREATE: its price (else the sheet's price, else 0) and length (used when a row has no end date). */
+    price: z.number().int().min(0).optional(),
+    durationValue: z.number().int().min(1).max(3650).optional(),
+    durationUnit: z.enum(DURATION_UNITS).optional(),
+  })
+  .superRefine((v, ctx) => {
+    if (v.action === 'EXISTING' && !v.planId) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['planId'], message: 'Choose the plan' });
+    if (v.action === 'CREATE' && (!v.durationValue || !v.durationUnit)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['durationValue'], message: 'Give the plan a length' });
+    }
+  });
+
+/** PUT /imports/:id/mapping: which column holds which field, and how to read it. Validates every row. */
+export const importMappingSchema = z.object({
+  /** field → column header (null / missing = not in the file). fullName and phone are required. */
+  mapping: z.object(importMappingShape).refine((m) => !!m.fullName && !!m.phone, { message: 'Choose the columns for name and phone' }),
+  /** How to read dates like 05/03/2025: DMY (5 March, default), MDY (May 3) or YMD. */
+  dateOrder: z.enum(['DMY', 'MDY', 'YMD']).default('DMY'),
+  /** Rows whose phone already belongs to a member (or appears earlier in the file). */
+  duplicates: z.enum(['SKIP', 'IMPORT']).default('SKIP'),
+  /** Branch for rows without one (default: the gym's only branch). */
+  branchId: z.string().uuid().nullable().optional(),
+  /** Choices for plan names in the sheet. Names that match an active plan are used automatically. */
+  plans: z.array(importPlanChoiceSchema).max(200).default([]),
+});
+
+export const importRowsQuerySchema = z.object({
+  status: z.enum([...IMPORT_ROW_STATUSES, 'PROBLEMS']).optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(200).default(50),
+});
+
+/** PATCH /imports/:id/rows/:rowNumber: fix cells (field → text, as you would type it in the sheet), skip, or include again. */
+export const importRowUpdateSchema = z.object({
+  values: z.record(z.enum(IMPORT_FIELDS), z.string().max(500).nullable()).optional(),
+  skip: z.boolean().optional(),
+});
+
+// ---------- Expenses ----------
+export const expenseCategorySchema = z.object({ name: trimmed(120).min(2, 'Category name is required') });
+export const updateExpenseCategorySchema = z.object({ name: trimmed(120).min(2), isActive: z.boolean() }).partial();
+
+const expenseFields = {
+  description: trimmed(240).min(2, 'Say what it was for'),
+  amount: money.refine((v) => v > 0, 'Amount must be greater than zero'),
+  /** The day the cost belongs to; default today. */
+  expenseDate: calendarDate.optional(),
+  categoryId: z.string().uuid().nullable().optional(),
+  branchId: z.string().uuid().nullable().optional(),
+  vendorName: optionalText(180),
+  notes: optionalText(2000),
+};
+
+/**
+ * POST /expenses. With expenses.manage it is APPROVED, or PAID when `paid` is sent. Without it
+ * (desk staff, petty cash) it is DRAFT until approved — `paid` is then recorded on approval.
+ */
+export const createExpenseSchema = z.object({
+  ...expenseFields,
+  /** Already paid: how and when (default now). */
+  paid: z
+    .object({
+      method: z.enum(PAYMENT_METHODS),
+      reference: optionalText(120),
+      paidAt: z.string().datetime({ offset: true }).optional(),
+    })
+    .optional(),
+});
+
+export const updateExpenseSchema = z
+  .object({
+    description: expenseFields.description,
+    amount: expenseFields.amount,
+    expenseDate: calendarDate,
+    categoryId: z.string().uuid().nullable(),
+    branchId: z.string().uuid().nullable(),
+    vendorName: optionalText(180),
+    notes: optionalText(2000),
+  })
+  .partial();
+
+/** POST /expenses/:id/pay (expenses.manage): marks a DRAFT or APPROVED expense paid. */
+export const payExpenseSchema = z.object({
+  method: z.enum(PAYMENT_METHODS),
+  reference: optionalText(120),
+  paidAt: z.string().datetime({ offset: true }).optional(),
+});
+
+/** GET /expenses. Dates filter expenseDate; default this month so far. */
+export const expenseListQuerySchema = z.object({
+  from: calendarDate.optional(),
+  to: calendarDate.optional(),
+  status: z.enum([...EXPENSE_STATUSES, 'all']).default('all'),
+  categoryId: z.string().uuid().optional(),
+  branchId: z.string().uuid().optional(),
+  q: z.string().trim().max(100).optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(200).default(50),
+});
+
+/** GET /reports/profit: revenue − paid expenses over a period (default this month so far). */
+export const profitReportQuerySchema = z.object({
+  from: calendarDate.optional(),
+  to: calendarDate.optional(),
+  groupBy: z.enum(['month', 'category', 'branch']).default('month'),
+  branchId: z.string().uuid().optional(),
+});
+
+// ---------- Equipment ----------
+const equipmentFields = {
+  name: trimmed(180).min(2, 'Name is required'),
+  /** Free text, e.g. "Cardio", "Strength", "Air conditioning". */
+  category: optionalText(120),
+  brand: optionalText(120),
+  model: optionalText(120),
+  serialNumber: optionalText(120),
+  branchId: z.string().uuid().nullable().optional(),
+  purchaseDate: optionalDate,
+  purchaseCost: money.nullable().optional(),
+  warrantyExpiresOn: optionalDate,
+  /** Routine service every N days; next due is worked out from the last routine service. */
+  serviceIntervalDays: z.number().int().min(1).max(3650).nullable().optional(),
+  /** Set the first due date yourself (default: today + interval). */
+  nextServiceDue: optionalDate,
+  notes: optionalText(2000),
+};
+export const equipmentSchema = z.object(equipmentFields);
+export const updateEquipmentSchema = z
+  .object({
+    ...equipmentFields,
+    /** ACTIVE / OUT_OF_ORDER / RETIRED (retiring keeps the history). */
+    status: z.enum(EQUIPMENT_STATUSES),
+  })
+  .partial();
+
+export const equipmentListQuerySchema = z.object({
+  status: z.enum([...EQUIPMENT_STATUSES, 'all', 'in_use']).default('in_use'),
+  branchId: z.string().uuid().optional(),
+  category: z.string().trim().max(120).optional(),
+  q: z.string().trim().max(100).optional(),
+  /** Only equipment whose routine service is due within 7 days or overdue. */
+  serviceDue: z
+    .enum(['true', 'false'])
+    .optional()
+    .transform((v) => v === 'true'),
+});
+
+/** POST /equipment/:id/faults (equipment.report): something is wrong with it. */
+export const reportFaultSchema = z.object({
+  description: trimmed(2000).min(3, 'Say what is wrong'),
+  /** Can't be used until fixed (default true). */
+  outOfOrder: z.boolean().default(true),
+});
+
+/** POST /equipment/:id/maintenance (equipment.manage): plan a service, inspection or repair. */
+export const scheduleMaintenanceSchema = z.object({
+  type: z.enum(MAINTENANCE_TYPES),
+  description: trimmed(2000).min(3, 'Describe the work'),
+  scheduledFor: calendarDate.optional(),
+});
+
+/**
+ * POST /maintenance/:id/complete. With a cost, `expense` records it as an expense in the same step
+ * (PAID with expenses.manage, else waiting for approval). The equipment is back in use unless
+ * `backInService` is false or another repair is still open.
+ */
+export const completeMaintenanceSchema = z.object({
+  completedOn: calendarDate.optional(),
+  resolution: optionalText(2000),
+  cost: money.nullable().optional(),
+  vendorName: optionalText(180),
+  performedBy: optionalText(180),
+  backInService: z.boolean().default(true),
+  expense: z
+    .object({
+      method: z.enum(PAYMENT_METHODS),
+      reference: optionalText(120),
+      /** Default: the gym's "Maintenance & repairs" category, if it has one. */
+      categoryId: z.string().uuid().nullable().optional(),
+    })
+    .optional(),
+});
+
+export const maintenanceListQuerySchema = z.object({
+  status: z.enum([...MAINTENANCE_STATUSES, 'all']).default('OPEN'),
+  type: z.enum(MAINTENANCE_TYPES).optional(),
+  equipmentId: z.string().uuid().optional(),
+  branchId: z.string().uuid().optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(200).default(50),
+});
+
+// ---------- Tasks ----------
+const taskFields = {
+  title: trimmed(180).min(2, 'Give the task a title'),
+  description: optionalText(4000),
+  /** Staff id (GET /staff). Assigning someone else needs tasks.manage; omit to take it yourself. */
+  assignedToId: z.string().uuid().nullable().optional(),
+  priority: z.enum(TASK_PRIORITIES).default('NORMAL'),
+  dueDate: optionalDate,
+  /** Repeats need a due date; completing one creates the next. */
+  repeat: z.enum(TASK_REPEATS).default('NONE'),
+  branchId: z.string().uuid().nullable().optional(),
+  memberId: z.string().uuid().nullable().optional(),
+  equipmentId: z.string().uuid().nullable().optional(),
+};
+export const createTaskSchema = z.object(taskFields).superRefine((v, ctx) => {
+  if (v.repeat !== 'NONE' && !v.dueDate) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['dueDate'], message: 'A repeating task needs a due date' });
+});
+
+/** PATCH /tasks/:id. Status here moves between TODO / IN_PROGRESS / BLOCKED (and reopens a completed task). */
+export const updateTaskSchema = z
+  .object({
+    title: taskFields.title,
+    description: taskFields.description,
+    assignedToId: z.string().uuid().nullable(),
+    priority: z.enum(TASK_PRIORITIES),
+    dueDate: optionalDate,
+    repeat: z.enum(TASK_REPEATS),
+    branchId: z.string().uuid().nullable(),
+    memberId: z.string().uuid().nullable(),
+    equipmentId: z.string().uuid().nullable(),
+    status: z.enum(['TODO', 'IN_PROGRESS', 'BLOCKED']),
+    /** Why it is blocked (with status BLOCKED). */
+    blockedReason: optionalText(1000),
+  })
+  .partial();
+
+export const completeTaskSchema = z.object({ note: optionalText(2000) });
+
+/** GET /tasks. Without tasks.manage only your own (assigned to or created by you). */
+export const taskListQuerySchema = z.object({
+  /** open = TODO, IN_PROGRESS, BLOCKED. */
+  status: z.enum([...TASK_STATUSES, 'open', 'all']).default('open'),
+  /** "me", "unassigned" or a staff id. */
+  assignedTo: z.union([z.literal('me'), z.literal('unassigned'), z.string().uuid()]).optional(),
+  priority: z.enum(TASK_PRIORITIES).optional(),
+  /** overdue, today, week (next 7 days incl. today), none (no due date). */
+  due: z.enum(['overdue', 'today', 'week', 'none']).optional(),
+  memberId: z.string().uuid().optional(),
+  equipmentId: z.string().uuid().optional(),
+  branchId: z.string().uuid().optional(),
+  q: z.string().trim().max(100).optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(200).default(50),
+});
+
+// ---------- Messaging ----------
+const messageContent = {
+  channel: z.enum(MESSAGE_CHANNELS),
+  /** Free text. WhatsApp only delivers free text within 24 h of the member writing to you — otherwise use a template. */
+  body: z.string().trim().min(1).max(1600).optional(),
+  /** WhatsApp template (Twilio Content SID, "HX…") with its variables {"1": "12/1", "2": "3pm"}. */
+  contentSid: z.string().trim().regex(/^HX[0-9a-fA-F]{32}$/, 'Use a Twilio Content SID (HX…)').optional(),
+  variables: z.record(z.string().regex(/^\d{1,2}$/), z.string().max(500)).optional(),
+};
+function refineMessage(v: { channel: string; body?: string; contentSid?: string }, ctx: z.RefinementCtx) {
+  if (!v.body && !v.contentSid) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['body'], message: 'Write a message or choose a template' });
+  if (v.body && v.contentSid) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['contentSid'], message: 'Send either text or a template' });
+  if (v.contentSid && v.channel !== 'WHATSAPP') ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['contentSid'], message: 'Templates are for WhatsApp' });
+}
+
+/** POST /members/:id/messages: text, a WhatsApp template, or one of the gym's templates (templateKey [+ templateName for CUSTOM]). */
+export const sendMemberMessageSchema = z
+  .object({
+    ...messageContent,
+    templateKey: z.enum(TEMPLATE_KEYS).optional(),
+    templateName: z.string().trim().max(120).optional(),
+    /** MARKETING needs messages.marketing and the member's marketing opt-in. Templates use their own purpose. */
+    purpose: z.enum(MESSAGE_PURPOSES).default('UTILITY'),
+  })
+  .superRefine((v, ctx) => {
+    if (v.templateKey) {
+      if (v.body || v.contentSid) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['templateKey'], message: 'Send a template or text, not both' });
+      if (v.templateKey === 'CUSTOM' && !v.templateName) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['templateName'], message: 'Choose the template' });
+      return;
+    }
+    refineMessage(v, ctx);
+  });
+
+const templateBody = z
+  .string()
+  .trim()
+  .min(2, 'Write the message')
+  .max(1000)
+  .superRefine((b, ctx) => {
+    const bad = unknownPlaceholders(b);
+    if (bad.length) ctx.addIssue({ code: z.ZodIssueCode.custom, message: `Unknown placeholder${bad.length > 1 ? 's' : ''}: ${bad.map((p) => `{{${p}}}`).join(', ')}` });
+  });
+const whatsappTemplate = {
+  /** Approved WhatsApp template; null clears it. */
+  whatsappContentSid: z.string().trim().regex(/^HX[0-9a-fA-F]{32}$/, 'Use a Twilio Content SID (HX…)').nullable().optional(),
+  /** Placeholder for each WhatsApp variable in order: ["firstName", "validUntil"] fills {{1}}, {{2}}. */
+  whatsappVariables: z
+    .array(z.string().refine((p) => p in TEMPLATE_PLACEHOLDERS, 'Unknown placeholder'))
+    .max(10)
+    .nullable()
+    .optional(),
+};
+
+/** PUT /message-templates/:key — edit a built-in message. */
+export const updateBuiltinTemplateSchema = z.object({ body: templateBody.optional(), isActive: z.boolean().optional(), ...whatsappTemplate });
+
+/** POST /message-templates — a gym's own template. */
+export const customTemplateSchema = z.object({
+  name: trimmed(120).min(2, 'Name the template'),
+  body: templateBody,
+  purpose: z.enum(MESSAGE_PURPOSES).default('UTILITY'),
+  ...whatsappTemplate,
+});
+export const updateCustomTemplateSchema = z.object({
+  name: trimmed(120).min(2),
+  body: templateBody,
+  purpose: z.enum(MESSAGE_PURPOSES),
+  isActive: z.boolean(),
+  ...whatsappTemplate,
+}).partial();
+
+const reminderFields = {
+  trigger: z.enum(REMINDER_TRIGGERS),
+  /** EXPIRING: days before the end (0 = last day); EXPIRED: days after (1 = the day after); INACTIVE: days without a visit; BALANCE_DUE: repeat every N days. */
+  days: z.number().int().min(0).max(365).default(0),
+  channel: z.enum(MESSAGE_CHANNELS).default('WHATSAPP'),
+  smsFallback: z.boolean().default(true),
+  /** Another template than the trigger's built-in one (CUSTOM needs templateName). */
+  templateKey: z.enum(TEMPLATE_KEYS).nullable().optional(),
+  templateName: z.string().trim().max(120).nullable().optional(),
+  sendHour: z.number().int().min(0).max(23).default(9),
+  isActive: z.boolean().default(true),
+};
+function refineReminder(v: { trigger?: string; days?: number; templateKey?: string | null; templateName?: string | null }, ctx: z.RefinementCtx) {
+  if ((v.trigger === 'BALANCE_DUE' || v.trigger === 'INACTIVE') && v.days !== undefined && v.days < 1) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['days'], message: 'At least 1 day' });
+  }
+  if (v.templateKey === 'CUSTOM' && !v.templateName) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['templateName'], message: 'Choose the template' });
+}
+/** POST /reminder-rules (settings.manage) */
+export const reminderRuleSchema = z.object(reminderFields).superRefine(refineReminder);
+/** PATCH /reminder-rules/:id (trigger cannot change) */
+export const updateReminderRuleSchema = z
+  .object({
+    days: z.number().int().min(0).max(365),
+    channel: z.enum(MESSAGE_CHANNELS),
+    smsFallback: z.boolean(),
+    templateKey: z.enum(TEMPLATE_KEYS).nullable(),
+    templateName: z.string().trim().max(120).nullable(),
+    sendHour: z.number().int().min(0).max(23),
+    isActive: z.boolean(),
+  })
+  .partial()
+  .superRefine(refineReminder);
+
+/** POST /reminder-rules/starter-set */
+export const reminderStarterSchema = z.object({ channel: z.enum(MESSAGE_CHANNELS).default('WHATSAPP') });
+
+/** POST /reminders/run: send what is due now (ignores the send hour), or only list it with dryRun. */
+export const runRemindersSchema = z.object({
+  dryRun: z.boolean().default(false),
+  ruleId: z.string().uuid().optional(),
+});
+
+/** POST /message-templates/preview: render a text (or a saved template) for a member, or with sample values. */
+export const templatePreviewSchema = z.object({
+  body: z.string().max(1000).optional(),
+  templateKey: z.enum(TEMPLATE_KEYS).optional(),
+  templateName: z.string().trim().max(120).optional(),
+  memberId: z.string().uuid().optional(),
+});
+
+/** POST /messaging/test (settings.manage): send to any number to check the setup. */
+export const testMessageSchema = z.object({ ...messageContent, to: phoneSchema }).superRefine(refineMessage);
+
+/** PUT /members/:id/consents */
+export const memberConsentSchema = z.object({
+  channel: z.enum(MESSAGE_CHANNELS),
+  utility: z.boolean().optional(),
+  marketing: z.boolean().optional(),
+});
+
+export const messageListQuerySchema = z.object({
+  from: calendarDate.optional(),
+  to: calendarDate.optional(),
+  memberId: z.string().uuid().optional(),
+  channel: z.enum(MESSAGE_CHANNELS).optional(),
+  status: z.enum(MESSAGE_STATUSES).optional(),
+  kind: z.string().trim().max(80).optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(200).default(50),
+});
+
+// ---------- Member page (pay the gym, then claim) ----------
+/** Methods a member can pay the gym with remotely. */
+export const CLAIM_METHODS = ['MTN_MOMO', 'AIRTEL_MONEY', 'BANK_TRANSFER'] as const;
+
+/** POST /members/:id/page-link/send */
+export const sendMemberPageLinkSchema = z.object({ channel: z.enum(MESSAGE_CHANNELS).default('WHATSAPP') });
+
+/** POST /portal/preview — what a renewal would cost and when it would run. */
+export const portalPreviewSchema = z
+  .object({
+    planId: z.string().uuid().optional(),
+    priceOptionId: z.string().uuid().optional(),
+    promotionCode: z.string().trim().max(40).optional(),
+  })
+  .refine((v) => v.planId || v.priceOptionId, { message: 'Choose a plan', path: ['planId'] });
+
+/**
+ * POST /portal/claims — "I paid": the member paid the gym directly. A MoMo Pay / bank payment has a
+ * transaction ID; a plain MoMo/Airtel transfer to a number does not, so then the sender's number
+ * (and the exact time) is what staff match against the gym's own "You have received…" message.
+ */
+export const portalClaimSchema = z
+  .object({
+    /** RENEW = for a membership (planId / priceOptionId); BALANCE = towards what they owe. */
+    kind: z.enum(['RENEW', 'BALANCE']),
+    planId: z.string().uuid().optional(),
+    priceOptionId: z.string().uuid().optional(),
+    promotionCode: z.string().trim().max(40).optional(),
+    amount: z.number().int().min(1, 'Enter the amount you paid'),
+    method: z.enum(CLAIM_METHODS),
+    /** Transaction ID (TxId / TransactionId) from the payment message, when it has one. */
+    reference: z
+      .string()
+      .trim()
+      .max(120)
+      .optional()
+      .nullable()
+      .transform((v) => v || null)
+      .refine((v) => v == null || v.length >= 4, 'Enter the full transaction ID'),
+    /** Number the money was sent from (prefill with the member's phone). Required without a reference. */
+    payerPhone: optionalPhone,
+    /** Name on the sending account, if not the member's (e.g. a relative paid). */
+    payerName: optionalText(80),
+    /** When they paid, with the time from the payment message (within the last 30 days). */
+    paidAt: z.string({ required_error: 'Enter when you paid' }).datetime({ offset: true, message: 'Enter the date and time from your payment message' }),
+    note: optionalText(500),
+  })
+  .superRefine((v, ctx) => {
+    if (v.kind === 'RENEW' && !v.planId && !v.priceOptionId) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['planId'], message: 'Choose a plan' });
+    if (v.kind === 'BALANCE' && (v.planId || v.priceOptionId)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['planId'], message: 'A balance payment has no plan' });
+    if (!v.reference && !v.payerPhone) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['payerPhone'], message: 'Enter the number you paid from, or the transaction ID' });
+    }
+  });
+
+export const claimListQuerySchema = z.object({
+  status: z.enum(['PENDING', 'CONFIRMED', 'REJECTED', 'CANCELLED', 'all']).default('PENDING'),
+  memberId: z.string().uuid().optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(200).default(50),
+});
+
+/** POST /payment-claims/:id/confirm — staff may correct the amount after checking their statement. */
+export const confirmClaimSchema = z.object({
+  amount: z.number().int().min(1).optional(),
+  /** Transaction ID from the gym's own message (e.g. "FT Id: 31894822486"); recorded on the payment. */
+  reference: z.string().trim().max(120).optional().nullable().transform((v) => v || null),
+  /** Tell the member by WhatsApp / SMS (default true). */
+  notify: z.boolean().default(true),
+});
+
+/** POST /payment-claims/:id/reject */
+export const rejectClaimSchema = z.object({
+  reason: trimmed(300).min(3, 'Say why, e.g. "No payment with this transaction ID"'),
+  notify: z.boolean().default(true),
 });
 
 // ---------- Classes ----------
@@ -1126,4 +1653,99 @@ export const promotionListQuerySchema = z.object({
 export const validatePromotionCodeSchema = z.object({
   code: z.string().trim().min(1).max(40),
   memberId: z.string().uuid().optional(),
+});
+
+// ---------- GymPin plan & billing ----------
+const saasInterval = z.enum(SAAS_INTERVALS);
+
+/** POST /saas/change-plan (owner). Trial: switches now. Upgrade: now, with an invoice for the rest of the period. Downgrade / interval change: at the end of the period. */
+export const saasChangePlanSchema = z.object({ planId: z.string().uuid(), interval: saasInterval.default('MONTH') });
+
+/** POST /saas/invoices/:id/payments: "we paid GymPin" (a platform admin confirms). */
+export const saasReportPaymentSchema = z
+  .object({
+    amount: z.number().int().min(1, 'Enter the amount you paid'),
+    method: z.enum(SAAS_PAYMENT_METHODS),
+    reference: z.string().trim().max(120).optional().nullable().transform((v) => v || null),
+    payerPhone: optionalPhone,
+    paidAt: z.string().datetime({ offset: true, message: 'Enter the date and time from your payment message' }),
+    note: optionalText(500),
+  })
+  .superRefine((v, ctx) => {
+    if (!v.reference && !v.payerPhone) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['reference'], message: 'Enter the transaction ID, or the number you paid from' });
+  });
+
+/** Platform admin: create / edit a GymPin plan. */
+export const saasPlanSchema = z.object({
+  code: z.string().trim().toUpperCase().regex(/^[A-Z0-9_]{2,40}$/, 'Use letters, numbers and _'),
+  name: trimmed(80).min(2),
+  description: optionalText(500),
+  monthlyPrice: money,
+  annualPrice: money,
+  maxMembers: z.number().int().min(1).nullable().default(null),
+  maxBranches: z.number().int().min(1).nullable().default(null),
+  maxStaff: z.number().int().min(1).nullable().default(null),
+  messagesPerMonth: z.number().int().min(0).nullable().default(null),
+  features: z.array(z.enum(SAAS_FEATURES)).default([]).transform((f) => [...new Set(f)]),
+  isPublic: z.boolean().default(true),
+  status: z.enum(['ACTIVE', 'ARCHIVED']).default('ACTIVE'),
+  sortOrder: z.number().int().min(0).max(1000).default(0),
+});
+export const updateSaasPlanSchema = saasPlanSchema.omit({ code: true }).partial();
+
+/** Platform admin settings for billing gyms. */
+export const saasSettingsSchema = z.object({
+  trialDays: z.number().int().min(0).max(90),
+  /** Plan a new gym tries (its code). */
+  trialPlanCode: z.string().trim().toUpperCase().min(2).max(40),
+  /** Days after the due date before the paused areas (SUSPENDED) apply. */
+  graceDays: z.number().int().min(0).max(60),
+  /** Days after the due date before an unpaid gym is ended (CANCELLED, unpaid invoices voided, data kept). 0 = never. */
+  autoEndAfterDays: z.number().int().min(0).max(365),
+  /** Renewal invoices are issued this many days before the period ends. */
+  invoiceDaysBefore: z.number().int().min(1).max(30),
+  /** VAT % added to invoices (0 = not charged). */
+  vatRate: z.number().min(0).max(50),
+  /** How gyms pay GymPin (shown on invoices). */
+  payTo: gymPaymentDetailsSchema.omit({ enabled: true }),
+  /** What is paused for gyms that are late (PAST_DUE), unpaid after the grace days (SUSPENDED) or ended (CANCELLED). */
+  restrictions: z
+    .object({
+      PAST_DUE: z.array(z.enum(SAAS_AREAS)).transform((a) => [...new Set(a)]),
+      SUSPENDED: z.array(z.enum(SAAS_AREAS)).transform((a) => [...new Set(a)]),
+      CANCELLED: z.array(z.enum(SAAS_AREAS)).transform((a) => [...new Set(a)]),
+    })
+    .partial(),
+}).partial();
+
+export const saasCreditSchema = z.object({ amount: z.number().int().min(1), reason: trimmed(300).min(3, 'Give a reason') });
+export const saasExtendTrialSchema = z.object({ days: z.number().int().min(1).max(90), reason: trimmed(300).min(3, 'Give a reason') });
+export const saasAdminChangePlanSchema = z.object({ planId: z.string().uuid(), interval: saasInterval.default('MONTH'), reason: trimmed(300).min(3, 'Give a reason') });
+export const saasRecordPaymentSchema = z.object({
+  amount: z.number().int().min(1),
+  method: z.enum(PAYMENT_METHODS),
+  reference: z.string().trim().max(120).optional().nullable().transform((v) => v || null),
+  paidAt: z.string().datetime({ offset: true }).optional(),
+  note: optionalText(500),
+});
+export const saasTenantListQuerySchema = z.object({
+  status: z.enum([...SAAS_STATUSES, 'all']).default('all'),
+  q: z.string().trim().max(100).optional(),
+});
+
+/**
+ * PUT /admin/saas/mode. Turning ON gives every gym (except free-forever ones) a fresh trial of
+ * `trialDays` from today and emails the owners (announce), so nobody gets a surprise invoice.
+ */
+export const saasModeSchema = z.object({
+  mode: z.enum(SAAS_BILLING_MODES),
+  trialDays: z.number().int().min(1).max(180).optional(),
+  announce: z.boolean().default(true),
+});
+
+/** POST /admin/saas/tenants/:id/deal: founding gym (free forever) and/or a lasting discount. */
+export const saasDealSchema = z.object({
+  freeForever: z.boolean(),
+  discountPercent: z.number().int().min(0).max(100).default(0),
+  note: optionalText(300),
 });

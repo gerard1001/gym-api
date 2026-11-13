@@ -16,10 +16,12 @@ import { ZodPipe } from '../common/zod.pipe';
 import { gymToday } from '../common/request-context';
 import { uploadOptions } from '../files/storage.service';
 import { MembersService } from './members.service';
+import { BillingArea } from '../saas/saas.guard';
 
 const updateWithConfirm = updateMemberSchema.extend({ confirmDuplicate: z.boolean().optional() });
 
 @Controller('members')
+@BillingArea('members')
 export class MembersController {
   constructor(private readonly members: MembersService) {}
 

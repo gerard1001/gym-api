@@ -225,6 +225,113 @@ enum BookingStatus {
   NO_SHOW
 }
 
+enum ImportStatus {
+  UPLOADED
+  VALIDATED
+  IMPORTING
+  COMPLETED
+  COMPLETED_WITH_ERRORS
+  FAILED
+  CANCELLED
+}
+
+enum ImportRowStatus {
+  PENDING
+  VALID
+  INVALID
+  DUPLICATE
+  SKIPPED
+  IMPORTED
+  FAILED
+}
+
+/// DRAFT = recorded by staff, waiting for approval; APPROVED = approved, not paid yet; PAID = money out.
+enum ExpenseStatus {
+  DRAFT
+  APPROVED
+  PAID
+  VOID
+}
+
+enum EquipmentStatus {
+  ACTIVE
+  OUT_OF_ORDER
+  RETIRED
+}
+
+enum MaintenanceType {
+  ROUTINE
+  REPAIR
+  INSPECTION
+  CLEANING
+}
+
+enum MaintenanceStatus {
+  OPEN
+  DONE
+  CANCELLED
+}
+
+enum TaskStatus {
+  TODO
+  IN_PROGRESS
+  BLOCKED
+  COMPLETED
+  CANCELLED
+}
+
+enum TaskPriority {
+  LOW
+  NORMAL
+  HIGH
+  URGENT
+}
+
+enum TaskRepeat {
+  NONE
+  DAILY
+  WEEKLY
+  MONTHLY
+}
+
+enum MessageChannel {
+  WHATSAPP
+  SMS
+}
+
+/// UTILITY = about the member's own membership (reminders, receipts); MARKETING = offers (opt-in only).
+enum MessagePurpose {
+  UTILITY
+  MARKETING
+}
+
+enum MessageStatus {
+  QUEUED
+  SENT
+  DELIVERED
+  READ
+  FAILED
+  UNDELIVERED
+  SKIPPED
+}
+
+enum ReminderTrigger {
+  EXPIRING
+  EXPIRED
+  BALANCE_DUE
+  INACTIVE
+  BIRTHDAY
+  RECEIPT
+  WELCOME
+}
+
+enum PaymentClaimStatus {
+  PENDING
+  CONFIRMED
+  REJECTED
+  CANCELLED
+}
+
 enum RefundStatus {
   REQUESTED
   REJECTED
@@ -266,10 +373,16 @@ model Tenant {
   showPricesPublicly Boolean  @default(true)
 
   // Check-in at the door. WARN lets them in with a warning; BLOCK needs attendance.override.
-  checkInWhenExpired DoorPolicy @default(WARN)
-  checkInWhenOwing   DoorPolicy @default(ALLOW)
-  createdAt          DateTime   @default(now()) @db.Timestamptz(3)
-  updatedAt          DateTime   @updatedAt @db.Timestamptz(3)
+  checkInWhenExpired  DoorPolicy @default(WARN)
+  checkInWhenOwing    DoorPolicy @default(ALLOW)
+  /// Before opening / after closing / closed days (branch hours and closures).
+  checkInOutsideHours DoorPolicy @default(WARN)
+  /// Minutes before opening that already count as open.
+  checkInGraceMinutes Int        @default(15)
+  /// How members can pay the gym directly (MoMo code / numbers, bank, note) — shown on the member page.
+  paymentDetails      Json?
+  createdAt           DateTime   @default(now()) @db.Timestamptz(3)
+  updatedAt           DateTime   @updatedAt @db.Timestamptz(3)
 
   staff                 StaffMembership[]
   invitations           Invitation[]
@@ -307,6 +420,24 @@ model Tenant {
   classes               GymClass[]
   classSessions         ClassSession[]
   classBookings         ClassBooking[]
+  importJobs            ImportJob[]
+  importRows            ImportRow[]
+  expenseCategories     ExpenseCategory[]
+  expenses              Expense[]
+  equipment             Equipment[]
+  maintenance           EquipmentMaintenance[]
+  tasks                 Task[]
+  messages              OutboundMessage[]
+  consents              MemberConsent[]
+  mediaFiles            MessageMedia[]
+  messageTemplates      MessageTemplate[]
+  reminderRules         ReminderRule[]
+  memberAccessLinks     MemberAccessLink[]
+  saasSubscription      TenantSaasSubscription?
+  saasInvoices          SaasInvoice[]
+  saasPayments          SaasPayment[]
+  saasNotices           SaasNotice[]
+  paymentClaims         PaymentClaim[]
 
   @@index([isListed, status])
   @@map("tenants")
@@ -353,6 +484,7 @@ model StaffMembership {
   branch        Branch?        @relation(fields: [branchId], references: [id])
   profile       StaffProfile?
   classSessions ClassSession[]
+  tasks         Task[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, userId])
@@ -371,6 +503,13 @@ model Invitation {
   expiresAt   DateTime  @db.Timestamptz(3)
   acceptedAt  DateTime? @db.Timestamptz(3)
   revokedAt   DateTime? @db.Timestamptz(3)
+  /// New accounts prove they own the invited email with a 6-digit code (hash of invitation id + code).
+  codeHash      String?
+  codeExpiresAt DateTime? @db.Timestamptz(3)
+  codeSentAt    DateTime? @db.Timestamptz(3)
+  /// Codes sent for this invitation, and wrong tries for the current code.
+  codeSends     Int       @default(0)
+  codeAttempts  Int       @default(0)
   createdAt   DateTime  @default(now()) @db.Timestamptz(3)
   updatedAt   DateTime  @default(now()) @updatedAt @db.Timestamptz(3)
 
@@ -421,6 +560,8 @@ model Member {
   notes                 String?
   archivedAt            DateTime?          @db.Timestamptz(3)
   archivedReason        String?
+  /// The spreadsheet import that created this member.
+  importJobId           String?            @db.Uuid
   /// Last check-in that let them in (kept in step with attendance_records).
   lastVisitAt           DateTime?          @db.Timestamptz(3)
   mergedIntoId          String?            @db.Uuid
@@ -441,6 +582,11 @@ model Member {
   attendance           AttendanceRecord[]
   qrCodes              MemberQrCode[]
   classBookings        ClassBooking[]
+  tasks                Task[]
+  messages             OutboundMessage[]
+  consents             MemberConsent[]
+  accessLinks          MemberAccessLink[]
+  paymentClaims        PaymentClaim[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, memberNumber])
@@ -926,6 +1072,9 @@ model Branch {
   attendance    AttendanceRecord[]
   classes       GymClass[]
   classSessions ClassSession[]
+  expenses      Expense[]
+  equipment     Equipment[]
+  tasks         Task[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, name])
@@ -1401,4 +1550,627 @@ model ClassBooking {
   @@unique([sessionId, memberId])
   @@index([tenantId, memberId])
   @@map("class_bookings")
+}
+
+// ---------- Section 7: spreadsheet import ----------
+
+/**
+ * One uploaded spreadsheet and its progress: upload → map columns → review → import.
+ */
+model ImportJob {
+  id            String       @id @default(uuid()) @db.Uuid
+  tenantId      String       @db.Uuid
+  createdById   String?      @db.Uuid
+  /// What the rows become; MEMBERS = members with their current membership and payment.
+  type          String       @default("MEMBERS") @db.VarChar(40)
+  fileName      String       @db.VarChar(255)
+  status        ImportStatus @default(UPLOADED)
+  /// Column headers as found in the file, in order.
+  headers       Json
+  /// field → header, e.g. {"fullName": "Names", "phone": "Tel"}.
+  mapping       Json?
+  /// dateOrder, duplicates, plans, branchId… chosen at mapping.
+  options       Json?
+  totalRows     Int          @default(0)
+  validRows     Int          @default(0)
+  invalidRows   Int          @default(0)
+  duplicateRows Int          @default(0)
+  importedRows  Int          @default(0)
+  skippedRows   Int          @default(0)
+  failedRows    Int          @default(0)
+  error         String?
+  startedAt     DateTime?    @db.Timestamptz(3)
+  finishedAt    DateTime?    @db.Timestamptz(3)
+  createdAt     DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime     @updatedAt @db.Timestamptz(3)
+
+  tenant Tenant      @relation(fields: [tenantId], references: [id])
+  rows   ImportRow[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, createdAt])
+  @@map("import_jobs")
+}
+
+/**
+ * One spreadsheet row. Every row ends IMPORTED, SKIPPED or FAILED (with a reason) — never dropped.
+ */
+model ImportRow {
+  id             String          @id @default(uuid()) @db.Uuid
+  tenantId       String          @db.Uuid
+  jobId          String          @db.Uuid
+  /// Row number in the sheet (header = row 1).
+  rowNumber      Int
+  /// header → cell text, as in the file.
+  raw            Json
+  /// Cleaned values by field (after mapping and fixes).
+  normalized     Json?
+  /// Fixes typed in during review: field → value; applied over the raw cells.
+  overrides      Json?
+  status         ImportRowStatus @default(PENDING)
+  /// field → problem, e.g. {"phone": "Not a phone number"}.
+  errors         Json?
+  /// Existing member (or earlier row) with the same phone.
+  duplicateOf    String?         @db.VarChar(120)
+  memberId       String?         @db.Uuid
+  subscriptionId String?         @db.Uuid
+  paymentId      String?         @db.Uuid
+  createdAt      DateTime        @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime        @updatedAt @db.Timestamptz(3)
+
+  tenant Tenant    @relation(fields: [tenantId], references: [id])
+  job    ImportJob @relation(fields: [tenantId, jobId], references: [tenantId, id], onDelete: Cascade)
+
+  @@unique([jobId, rowNumber])
+  @@index([tenantId, jobId, status])
+  @@map("import_rows")
+}
+
+// ---------- Section 9: operations — expenses ----------
+
+model ExpenseCategory {
+  id        String   @id @default(uuid()) @db.Uuid
+  tenantId  String   @db.Uuid
+  name      String   @db.VarChar(120)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  tenant   Tenant    @relation(fields: [tenantId], references: [id])
+  expenses Expense[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, name])
+  @@map("expense_categories")
+}
+
+/**
+ * Money the gym spends (rent, salaries, repairs…). Counts against revenue when PAID, on its paid day.
+ */
+model Expense {
+  id            String         @id @default(uuid()) @db.Uuid
+  tenantId      String         @db.Uuid
+  branchId      String?        @db.Uuid
+  categoryId    String?        @db.Uuid
+  description   String         @db.VarChar(240)
+  amount        Int
+  currency      String         @db.VarChar(3)
+  /// The day the cost belongs to (bill / purchase date).
+  expenseDate   DateTime       @db.Date
+  status        ExpenseStatus  @default(DRAFT)
+  vendorName    String?        @db.VarChar(180)
+  paymentMethod PaymentMethod?
+  reference     String?        @db.VarChar(120)
+  notes         String?
+  receiptPath   String?
+  recordedById  String?        @db.Uuid
+  approvedById  String?        @db.Uuid
+  approvedAt    DateTime?      @db.Timestamptz(3)
+  paidAt        DateTime?      @db.Timestamptz(3)
+  paidById      String?        @db.Uuid
+  voidedAt      DateTime?      @db.Timestamptz(3)
+  voidedById    String?        @db.Uuid
+  voidReason    String?
+  createdAt     DateTime       @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime       @updatedAt @db.Timestamptz(3)
+
+  tenant      Tenant                 @relation(fields: [tenantId], references: [id])
+  branch      Branch?                @relation(fields: [branchId], references: [id])
+  category    ExpenseCategory?       @relation(fields: [categoryId], references: [id])
+  maintenance EquipmentMaintenance[]
+
+  @@index([tenantId, expenseDate])
+  @@index([tenantId, status])
+  @@index([tenantId, paidAt])
+  @@map("expenses")
+}
+
+// ---------- Section 9: operations — equipment ----------
+
+/**
+ * A machine or item the gym owns (treadmill, rack, AC…).
+ */
+model Equipment {
+  id                  String          @id @default(uuid()) @db.Uuid
+  tenantId            String          @db.Uuid
+  branchId            String?         @db.Uuid
+  name                String          @db.VarChar(180)
+  category            String?         @db.VarChar(120)
+  brand               String?         @db.VarChar(120)
+  model               String?         @db.VarChar(120)
+  serialNumber        String?         @db.VarChar(120)
+  purchaseDate        DateTime?       @db.Date
+  purchaseCost        Int?
+  currency            String          @db.VarChar(3)
+  warrantyExpiresOn   DateTime?       @db.Date
+  /// Routine service every N days; sets nextServiceDue when a routine service is done.
+  serviceIntervalDays Int?
+  nextServiceDue      DateTime?       @db.Date
+  status              EquipmentStatus @default(ACTIVE)
+  notes               String?
+  photoPath           String?
+  retiredAt           DateTime?       @db.Timestamptz(3)
+  createdAt           DateTime        @default(now()) @db.Timestamptz(3)
+  updatedAt           DateTime        @updatedAt @db.Timestamptz(3)
+
+  tenant      Tenant                 @relation(fields: [tenantId], references: [id])
+  branch      Branch?                @relation(fields: [branchId], references: [id])
+  maintenance EquipmentMaintenance[]
+  tasks       Task[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, status])
+  @@index([tenantId, nextServiceDue])
+  @@map("equipment")
+}
+
+/**
+ * A fault report, planned service or repair, and how it ended.
+ */
+model EquipmentMaintenance {
+  id            String            @id @default(uuid()) @db.Uuid
+  tenantId      String            @db.Uuid
+  equipmentId   String            @db.Uuid
+  type          MaintenanceType
+  status        MaintenanceStatus @default(OPEN)
+  description   String
+  /// Planned day (routine / inspection); null for a fault reported now.
+  scheduledFor  DateTime?         @db.Date
+  reportedById  String?           @db.Uuid
+  completedOn   DateTime?         @db.Date
+  completedById String?           @db.Uuid
+  cost          Int?
+  vendorName    String?           @db.VarChar(180)
+  /// Who did the work (technician, company).
+  performedBy   String?           @db.VarChar(180)
+  resolution    String?
+  /// The expense recorded for its cost.
+  expenseId     String?           @db.Uuid
+  cancelReason  String?
+  createdAt     DateTime          @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime          @updatedAt @db.Timestamptz(3)
+
+  tenant    Tenant    @relation(fields: [tenantId], references: [id])
+  equipment Equipment @relation(fields: [tenantId, equipmentId], references: [tenantId, id])
+  expense   Expense?  @relation(fields: [expenseId], references: [id])
+
+  @@index([tenantId, equipmentId, createdAt])
+  @@index([tenantId, status])
+  @@map("equipment_maintenance")
+}
+
+// ---------- Section 9: operations — tasks ----------
+
+/**
+ * A staff to-do. Repeating tasks create the next one when completed.
+ */
+model Task {
+  id             String       @id @default(uuid()) @db.Uuid
+  tenantId       String       @db.Uuid
+  branchId       String?      @db.Uuid
+  title          String       @db.VarChar(180)
+  description    String?
+  /// Staff member doing it (staff_memberships.id); null = not assigned yet.
+  assignedToId   String?      @db.Uuid
+  createdById    String?      @db.Uuid
+  status         TaskStatus   @default(TODO)
+  priority       TaskPriority @default(NORMAL)
+  dueDate        DateTime?    @db.Date
+  repeat         TaskRepeat   @default(NONE)
+  /// Optional links: the member to call, the machine to check.
+  memberId       String?      @db.Uuid
+  equipmentId    String?      @db.Uuid
+  blockedReason  String?
+  completedAt    DateTime?    @db.Timestamptz(3)
+  completedById  String?      @db.Uuid
+  completionNote String?
+  cancelReason   String?
+  /// The task this one was repeated from (each task repeats at most once).
+  previousTaskId String?      @unique @db.Uuid
+  createdAt      DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime     @updatedAt @db.Timestamptz(3)
+
+  tenant     Tenant           @relation(fields: [tenantId], references: [id])
+  branch     Branch?          @relation(fields: [branchId], references: [id])
+  assignedTo StaffMembership? @relation(fields: [assignedToId], references: [id])
+  member     Member?          @relation(fields: [memberId], references: [id])
+  equipment  Equipment?       @relation(fields: [equipmentId], references: [id])
+
+  @@index([tenantId, status, dueDate])
+  @@index([tenantId, assignedToId, status])
+  @@map("tasks")
+}
+
+// ---------- Section 10: communication ----------
+
+/**
+ * A member's choice per channel. No row = defaults: utility messages allowed, marketing not.
+ * Replying STOP opts out of that channel entirely.
+ */
+model MemberConsent {
+  id          String         @id @default(uuid()) @db.Uuid
+  tenantId    String         @db.Uuid
+  memberId    String         @db.Uuid
+  channel     MessageChannel
+  utility     Boolean        @default(true)
+  marketing   Boolean        @default(false)
+  /// STAFF (set at the desk), MEMBER_REPLY (STOP / START), IMPORT…
+  source      String         @db.VarChar(40)
+  updatedById String?        @db.Uuid
+  createdAt   DateTime       @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime       @updatedAt @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+  member Member @relation(fields: [tenantId, memberId], references: [tenantId, id])
+
+  @@unique([memberId, channel])
+  @@index([tenantId, memberId])
+  @@map("member_consents")
+}
+
+/**
+ * Every message sent (or not sent, with why), and its delivery status from the provider.
+ */
+model OutboundMessage {
+  id             String         @id @default(uuid()) @db.Uuid
+  tenantId       String         @db.Uuid
+  memberId       String?        @db.Uuid
+  channel        MessageChannel
+  purpose        MessagePurpose @default(UTILITY)
+  /// E.164 phone.
+  to             String         @db.VarChar(32)
+  /// The text sent (for WhatsApp templates, as filled in, when known).
+  body           String?
+  /// Image sent with it (e.g. the member's QR code).
+  mediaUrl       String?
+  /// WhatsApp template (Twilio Content SID) and its variables.
+  contentSid     String?        @db.VarChar(64)
+  variables      Json?
+  /// Template / reminder that produced it, e.g. "manual", "reminder.expiring".
+  kind           String         @default("manual") @db.VarChar(80)
+  status         MessageStatus  @default(QUEUED)
+  /// twilio | log (no provider configured: written to the server log only).
+  provider       String         @db.VarChar(20)
+  providerId     String?        @unique @db.VarChar(64)
+  errorCode      String?        @db.VarChar(40)
+  errorMessage   String?
+  /// Same key in the same gym = same message (no double send).
+  idempotencyKey String?        @db.VarChar(200)
+  sentById       String?        @db.Uuid
+  sentAt         DateTime?      @db.Timestamptz(3)
+  deliveredAt    DateTime?      @db.Timestamptz(3)
+  readAt         DateTime?      @db.Timestamptz(3)
+  createdAt      DateTime       @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime       @updatedAt @db.Timestamptz(3)
+
+  tenant Tenant  @relation(fields: [tenantId], references: [id])
+  member Member? @relation(fields: [memberId], references: [id])
+
+  @@unique([tenantId, idempotencyKey])
+  @@index([tenantId, createdAt])
+  @@index([tenantId, memberId, createdAt])
+  @@map("outbound_messages")
+}
+
+/**
+ * An image a message points to (WhatsApp fetches it from MediaUrl), e.g. a member's QR code.
+ * Served publicly by an unguessable token, and only until it expires (one hour).
+ */
+model MessageMedia {
+  id          String   @id @default(uuid()) @db.Uuid
+  tenantId    String   @db.Uuid
+  /// Random, 43 characters (base64url of 32 bytes).
+  token       String   @unique @db.VarChar(64)
+  contentType String   @db.VarChar(60)
+  data        Bytes
+  expiresAt   DateTime @db.Timestamptz(3)
+  fetchCount  Int      @default(0)
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@index([expiresAt])
+  @@map("message_media")
+}
+
+/**
+ * A gym's version of a message. Built-in keys (EXPIRING_SOON, RECEIPT…) override the default text;
+ * key CUSTOM is a gym's own template (several, by name). Text uses {{placeholders}}.
+ */
+model MessageTemplate {
+  id                 String         @id @default(uuid()) @db.Uuid
+  tenantId           String         @db.Uuid
+  key                String         @db.VarChar(40)
+  name               String         @db.VarChar(120)
+  body               String
+  purpose            MessagePurpose @default(UTILITY)
+  isActive           Boolean        @default(true)
+  /// Approved WhatsApp template (Twilio Content SID); used on WhatsApp instead of the text.
+  whatsappContentSid String?        @db.VarChar(64)
+  /// Placeholder per WhatsApp variable, in order: ["firstName", "validUntil"] → {"1": …, "2": …}.
+  whatsappVariables  Json?
+  updatedById        String?        @db.Uuid
+  createdAt          DateTime       @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime       @updatedAt @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@unique([tenantId, key, name])
+  @@index([tenantId, key])
+  @@map("message_templates")
+}
+
+/**
+ * When to message members automatically. Each member gets each occasion once (idempotency key per
+ * rule, member and occasion), so runs can repeat safely.
+ */
+model ReminderRule {
+  id           String          @id @default(uuid()) @db.Uuid
+  tenantId     String          @db.Uuid
+  trigger      ReminderTrigger
+  /// EXPIRING: days before the end; EXPIRED: days after; INACTIVE: days without a visit;
+  /// BALANCE_DUE: repeat every N days while owing; others: 0.
+  days         Int             @default(0)
+  channel      MessageChannel  @default(WHATSAPP)
+  /// When WhatsApp is off or the member opted out of it, send by SMS instead.
+  smsFallback  Boolean         @default(true)
+  /// Template used; null = the trigger's built-in message.
+  templateKey  String?         @db.VarChar(40)
+  templateName String?         @db.VarChar(120)
+  /// Gym-time hour (0–23) from which time-based reminders go out. Receipts and welcomes go out at once.
+  sendHour     Int             @default(9)
+  isActive     Boolean         @default(true)
+  lastRunOn    DateTime?       @db.Date
+  lastSent     Int             @default(0)
+  createdById  String?         @db.Uuid
+  createdAt    DateTime        @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime        @updatedAt @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@unique([tenantId, trigger, days, channel])
+  @@map("reminder_rules")
+}
+
+// ---------- Member page (pay the gym, then claim) ----------
+
+/**
+ * A personal link that opens a member's own page without an account. Only the token's hash is
+ * kept; links expire and can be revoked. A member can have several (one per message sent).
+ */
+model MemberAccessLink {
+  id          String    @id @default(uuid()) @db.Uuid
+  tenantId    String    @db.Uuid
+  memberId    String    @db.Uuid
+  tokenHash   String    @unique
+  expiresAt   DateTime  @db.Timestamptz(3)
+  revokedAt   DateTime? @db.Timestamptz(3)
+  lastUsedAt  DateTime? @db.Timestamptz(3)
+  createdById String?   @db.Uuid
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+  member Member @relation(fields: [tenantId, memberId], references: [tenantId, id])
+
+  @@index([tenantId, memberId])
+  @@map("member_access_links")
+}
+
+/**
+ * "I paid": a member paid the gym directly (MoMo, Airtel, bank) and sends the transaction ID.
+ * Staff check it against their statement and confirm (membership + payment are created) or reject.
+ */
+model PaymentClaim {
+  id             String             @id @default(uuid()) @db.Uuid
+  tenantId       String             @db.Uuid
+  memberId       String             @db.Uuid
+  /// RENEW = a membership (planId / priceOptionId); BALANCE = towards what they owe.
+  kind           String             @db.VarChar(20)
+  planId         String?            @db.Uuid
+  priceOptionId  String?            @db.Uuid
+  /// What it cost when the member claimed (for staff to compare).
+  expectedAmount Int?
+  /// What the member says they paid.
+  amount         Int
+  method         PaymentMethod
+  /// Transaction ID from the MoMo / bank message (a plain transfer to a number has none).
+  reference      String?            @db.VarChar(120)
+  /// Number the money came from; with no reference, staff match on amount + time + sender.
+  payerPhone     String?            @db.VarChar(20)
+  payerName      String?            @db.VarChar(80)
+  paidAt         DateTime           @db.Timestamptz(3)
+  note           String?
+  promotionCode  String?            @db.VarChar(40)
+  status         PaymentClaimStatus @default(PENDING)
+  decidedById    String?            @db.Uuid
+  decidedAt      DateTime?          @db.Timestamptz(3)
+  rejectReason   String?
+  subscriptionId String?            @db.Uuid
+  paymentId      String?            @db.Uuid
+  createdAt      DateTime           @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime           @updatedAt @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+  member Member @relation(fields: [tenantId, memberId], references: [tenantId, id])
+
+  @@index([tenantId, status, createdAt])
+  @@index([tenantId, memberId])
+  @@map("payment_claims")
+}
+
+// ---------- GymPin plans & billing (the platform charging gyms) ----------
+// Platform-owned: read across gyms by platform admins, so NOT in TENANT_MODELS; gym-facing
+// code always filters by the current gym explicitly.
+
+/// A GymPin plan (Starter, Growth, Pro). Prices in RWF, before VAT. null limit = unlimited.
+model SaasPlan {
+  id               String   @id @default(uuid()) @db.Uuid
+  code             String   @unique @db.VarChar(40)
+  name             String   @db.VarChar(80)
+  description      String?
+  monthlyPrice     Int
+  /// Paid once a year (usually 10 months' price).
+  annualPrice      Int
+  maxMembers       Int?
+  maxBranches      Int?
+  maxStaff         Int?
+  messagesPerMonth Int?
+  /// Feature keys (SAAS_FEATURES) this plan includes.
+  features         String[]
+  isPublic         Boolean  @default(true)
+  status           String   @default("ACTIVE") @db.VarChar(20)
+  sortOrder        Int      @default(0)
+  createdAt        DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime @updatedAt @db.Timestamptz(3)
+
+  subscriptions TenantSaasSubscription[] @relation("currentPlan")
+  scheduled     TenantSaasSubscription[] @relation("scheduledPlan")
+  invoices      SaasInvoice[]
+
+  @@map("saas_plans")
+}
+
+/// A gym's GymPin subscription (one per gym).
+model TenantSaasSubscription {
+  id                 String    @id @default(uuid()) @db.Uuid
+  tenantId           String    @unique @db.Uuid
+  planId             String    @db.Uuid
+  /// MONTH | YEAR
+  interval           String    @default("MONTH") @db.VarChar(10)
+  /// TRIALING | ACTIVE | PAST_DUE | SUSPENDED | CANCELLED
+  status             String    @db.VarChar(20)
+  trialEndsAt        DateTime? @db.Date
+  currentPeriodStart DateTime? @db.Date
+  currentPeriodEnd   DateTime? @db.Date
+  /// Stop at the end of the current period (no new invoice).
+  cancelAtPeriodEnd  Boolean   @default(false)
+  /// Downgrade waiting for the end of the period.
+  scheduledPlanId    String?   @db.Uuid
+  scheduledInterval  String?   @db.VarChar(10)
+  /// Money GymPin owes the gym (overpayment, goodwill); used on the next invoices.
+  creditBalance      Int       @default(0)
+  /// Founding gym: never charged, nothing limited (a thank-you to early gyms).
+  freeForever        Boolean   @default(false)
+  /// Lasting discount on every invoice (0–100), e.g. for founding gyms that do pay.
+  discountPercent    Int       @default(0)
+  /// Why (free forever / discount), for the admins.
+  dealNote           String?
+  suspendedAt        DateTime? @db.Timestamptz(3)
+  createdAt          DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime  @updatedAt @db.Timestamptz(3)
+
+  tenant        Tenant    @relation(fields: [tenantId], references: [id])
+  plan          SaasPlan  @relation("currentPlan", fields: [planId], references: [id])
+  scheduledPlan SaasPlan? @relation("scheduledPlan", fields: [scheduledPlanId], references: [id])
+
+  @@index([status])
+  @@map("tenant_saas_subscriptions")
+}
+
+/// An invoice from GymPin to a gym.
+model SaasInvoice {
+  id           String    @id @default(uuid()) @db.Uuid
+  tenantId     String    @db.Uuid
+  number       String    @unique @db.VarChar(30)
+  planId       String    @db.Uuid
+  interval     String    @db.VarChar(10)
+  /// RENEWAL (next period) | UPGRADE (difference for the rest of the period) | MANUAL
+  kind         String    @db.VarChar(20)
+  description  String
+  periodStart  DateTime  @db.Date
+  periodEnd    DateTime  @db.Date
+  subtotal     Int
+  /// The gym's lasting discount (discountPercent) on this invoice.
+  discountAmount Int     @default(0)
+  /// Credit used from the gym's balance.
+  creditApplied Int      @default(0)
+  vatRate      Decimal   @default(0) @db.Decimal(5, 2)
+  vatAmount    Int       @default(0)
+  total        Int
+  amountPaid   Int       @default(0)
+  /// OPEN | PAID | VOID
+  status       String    @db.VarChar(10)
+  issuedOn     DateTime  @db.Date
+  dueOn        DateTime  @db.Date
+  paidAt       DateTime? @db.Timestamptz(3)
+  voidReason   String?
+  createdAt    DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime  @updatedAt @db.Timestamptz(3)
+
+  tenant   Tenant        @relation(fields: [tenantId], references: [id])
+  plan     SaasPlan      @relation(fields: [planId], references: [id])
+  payments SaasPayment[]
+
+  @@index([tenantId, status])
+  @@index([status, dueOn])
+  @@map("saas_invoices")
+}
+
+/// Money a gym paid GymPin: reported by the gym ("we paid", PENDING) or recorded by a platform admin.
+model SaasPayment {
+  id           String    @id @default(uuid()) @db.Uuid
+  tenantId     String    @db.Uuid
+  invoiceId    String    @db.Uuid
+  amount       Int
+  method       PaymentMethod
+  reference    String?   @db.VarChar(120)
+  payerPhone   String?   @db.VarChar(20)
+  paidAt       DateTime  @db.Timestamptz(3)
+  note         String?
+  /// PENDING | CONFIRMED | REJECTED
+  status       String    @db.VarChar(10)
+  reportedById String?   @db.Uuid
+  decidedById  String?   @db.Uuid
+  decidedAt    DateTime? @db.Timestamptz(3)
+  rejectReason String?
+  createdAt    DateTime  @default(now()) @db.Timestamptz(3)
+
+  tenant  Tenant      @relation(fields: [tenantId], references: [id])
+  invoice SaasInvoice @relation(fields: [invoiceId], references: [id])
+
+  @@index([status, createdAt])
+  @@index([tenantId])
+  @@map("saas_payments")
+}
+
+/// Billing emails already sent (each once).
+model SaasNotice {
+  id        String   @id @default(uuid()) @db.Uuid
+  tenantId  String   @db.Uuid
+  key       String   @db.VarChar(120)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@unique([tenantId, key])
+  @@map("saas_notices")
+}
+
+/// Platform-wide settings edited by platform admins (e.g. how gyms pay GymPin).
+model PlatformSetting {
+  key       String   @id @db.VarChar(80)
+  value     Json
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  @@map("platform_settings")
 }

@@ -13,8 +13,10 @@ import { RequirePermissions } from '../common/decorators';
 import { ZodPipe } from '../common/zod.pipe';
 import { SubscriptionsService } from './subscriptions.service';
 import { FreezesService } from './freezes.service';
+import { BillingArea } from '../saas/saas.guard';
 
 @Controller()
+@BillingArea('sales')
 export class SubscriptionsController {
   constructor(
     private readonly subs: SubscriptionsService,

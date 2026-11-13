@@ -139,6 +139,46 @@
     {
       "key": "classBookingId",
       "value": ""
+    },
+    {
+      "key": "importId",
+      "value": ""
+    },
+    {
+      "key": "expenseId",
+      "value": ""
+    },
+    {
+      "key": "expenseCategoryId",
+      "value": ""
+    },
+    {
+      "key": "equipmentId",
+      "value": ""
+    },
+    {
+      "key": "maintenanceId",
+      "value": ""
+    },
+    {
+      "key": "taskId",
+      "value": ""
+    },
+    {
+      "key": "templateId",
+      "value": ""
+    },
+    {
+      "key": "reminderRuleId",
+      "value": ""
+    },
+    {
+      "key": "memberLinkToken",
+      "value": ""
+    },
+    {
+      "key": "claimId",
+      "value": ""
     }
   ],
   "item": [
@@ -1273,6 +1313,53 @@
           }
         },
         {
+          "name": "Send invitation code (new accounts)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Requested-With",
+                "value": "postman"
+              },
+              {
+                "key": "X-Client",
+                "value": "api",
+                "description": "Non-browser client: return the session token in the body"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/invitations/{{inviteToken}}/send-code",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "invitations",
+                "{{inviteToken}}",
+                "send-code"
+              ]
+            },
+            "description": "Emails a 6-digit code to the invited address (15 min; once a minute; 5 per invitation). In dev the code is also in the server log.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300) { pm.collectionVariables.set('staffAuthToken', pm.response.json().token); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Accept invitation",
           "request": {
             "method": "POST",
@@ -1304,17 +1391,14 @@
             },
             "body": {
               "mode": "raw",
-              "raw": {
-                "fullName": "New Receptionist",
-                "password": "password123"
-              },
+              "raw": "{\n  \"fullName\": \"New Receptionist\",\n  \"password\": \"password123\",\n  \"code\": \"123456\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
                 }
               }
             },
-            "description": "Public. Creates/joins the account and returns a token for the NEW staff member, saved to `staffAuthToken` (your `authToken` is left alone). To act as them, set `authToken` to that value.",
+            "description": "New account: fullName + password + code (6 digits from the email sent by 'Send invitation code'). Existing account: password only.",
             "auth": {
               "type": "noauth"
             }
@@ -5357,6 +5441,38 @@
             },
             "description": "Covered today but no visit for N days, or never. members.view."
           }
+        },
+        {
+          "name": "Profit",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/reports/profit?groupBy=month&from=2026-01-01&to=2026-12-31",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "reports",
+                "profit"
+              ],
+              "query": [
+                {
+                  "key": "groupBy",
+                  "value": "month"
+                },
+                {
+                  "key": "from",
+                  "value": "2026-01-01"
+                },
+                {
+                  "key": "to",
+                  "value": "2026-12-31"
+                }
+              ]
+            },
+            "description": "Revenue − paid expenses. groupBy month | branch | category."
+          }
         }
       ]
     },
@@ -5727,16 +5843,36 @@
               ],
               "query": []
             },
-            "description": "ALLOW | WARN | BLOCK for not covered and for owing. settings.manage.",
+            "description": "ALLOW | WARN | BLOCK for not covered, owing, and outside opening hours (branch hours + closures); minutes before opening that count as open. settings.manage.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"checkInWhenExpired\": \"WARN\",\n  \"checkInWhenOwing\": \"ALLOW\"\n}",
+              "raw": "{\n  \"checkInWhenExpired\": \"WARN\",\n  \"checkInWhenOwing\": \"ALLOW\",\n  \"checkInOutsideHours\": \"WARN\",\n  \"checkInGraceMinutes\": 15\n}",
               "options": {
                 "raw": {
                   "language": "json"
                 }
               }
             }
+          }
+        },
+        {
+          "name": "Send QR code on WhatsApp",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/members/{{memberId}}/qr-code/send",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "members",
+                "{{memberId}}",
+                "qr-code",
+                "send"
+              ]
+            },
+            "description": "Makes a NEW code (older cards stop working) and sends it as an image. Needs PUBLIC_API_URL with Twilio. Returns the message and the new code (to print if WhatsApp fails)."
           }
         }
       ]
@@ -6159,6 +6295,3191 @@
             },
             "description": ""
           }
+        }
+      ]
+    },
+    {
+      "name": "Imports",
+      "description": "Members from a spreadsheet (members.import): upload → map columns → review → run. Every row ends IMPORTED, SKIPPED or FAILED with a reason.",
+      "item": [
+        {
+          "name": "Download template",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/imports/template.csv",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "imports",
+                "template.csv"
+              ],
+              "query": []
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Upload file",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/imports",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "imports"
+              ],
+              "query": []
+            },
+            "description": "multipart `file`: .xlsx or .csv (up to 10 MB / 20,000 rows). Returns headers, suggestedMapping and a sample.",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": ""
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) pm.collectionVariables.set('importId', pm.response.json().id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List imports",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/imports",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "imports"
+              ],
+              "query": []
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Get import",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/imports/{{importId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "imports",
+                "{{importId}}"
+              ],
+              "query": []
+            },
+            "description": "Poll this while status is IMPORTING."
+          }
+        },
+        {
+          "name": "Map columns (checks every row)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/imports/{{importId}}/mapping",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "imports",
+                "{{importId}}",
+                "mapping"
+              ],
+              "query": []
+            },
+            "description": "dateOrder DMY|MDY|YMD; duplicates SKIP|IMPORT; plans: EXISTING (planId) / CREATE / IMPORTED for names in the sheet.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"mapping\": {\n    \"fullName\": \"Full name\",\n    \"phone\": \"Phone\",\n    \"email\": \"Email\",\n    \"gender\": \"Gender\",\n    \"dateOfBirth\": \"Date of birth\",\n    \"registrationDate\": \"Registration date\",\n    \"plan\": \"Plan\",\n    \"startDate\": \"Start date\",\n    \"endDate\": \"End date\",\n    \"price\": \"Price\",\n    \"amountPaid\": \"Amount paid\",\n    \"paymentMethod\": \"Payment method\",\n    \"paymentDate\": \"Payment date\",\n    \"paymentReference\": \"Reference\"\n  },\n  \"dateOrder\": \"DMY\",\n  \"duplicates\": \"SKIP\",\n  \"plans\": [\n    {\n      \"name\": \"Quarterly\",\n      \"action\": \"CREATE\",\n      \"price\": 80000,\n      \"durationValue\": 3,\n      \"durationUnit\": \"MONTH\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Problem rows",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/imports/{{importId}}/rows?status=PROBLEMS",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "imports",
+                "{{importId}}",
+                "rows"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "PROBLEMS"
+                }
+              ]
+            },
+            "description": "status: VALID, INVALID, DUPLICATE, SKIPPED, IMPORTED, FAILED or PROBLEMS."
+          }
+        },
+        {
+          "name": "Fix a row",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/imports/{{importId}}/rows/3",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "imports",
+                "{{importId}}",
+                "rows",
+                "3"
+              ],
+              "query": []
+            },
+            "description": "Values are typed as in the sheet; the row is checked again.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"values\": {\n    \"phone\": \"0788 600 700\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Skip a row",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/imports/{{importId}}/rows/3",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "imports",
+                "{{importId}}",
+                "rows",
+                "3"
+              ],
+              "query": []
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"skip\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Run import",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/imports/{{importId}}/run",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "imports",
+                "{{importId}}",
+                "run"
+              ],
+              "query": []
+            },
+            "description": "202; runs in the background. Safe to run again (imported rows are never imported twice)."
+          }
+        },
+        {
+          "name": "Problems file (CSV)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/imports/{{importId}}/problems.csv",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "imports",
+                "{{importId}}",
+                "problems.csv"
+              ],
+              "query": []
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Cancel import",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/imports/{{importId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "imports",
+                "{{importId}}"
+              ],
+              "query": []
+            },
+            "description": ""
+          }
+        }
+      ]
+    },
+    {
+      "name": "Expenses",
+      "description": "expenses.record: record (see own); expenses.manage: see all, approve, pay, void, categories.",
+      "item": [
+        {
+          "name": "Starter categories",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/expense-categories/starter-set",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "expense-categories",
+                "starter-set"
+              ],
+              "query": []
+            },
+            "description": "Only while the gym has none."
+          }
+        },
+        {
+          "name": "List categories",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/expense-categories?includeInactive=false",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "expense-categories"
+              ],
+              "query": [
+                {
+                  "key": "includeInactive",
+                  "value": "false"
+                }
+              ]
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Add category",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/expense-categories",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "expense-categories"
+              ],
+              "query": []
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Snacks for members\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) pm.collectionVariables.set('expenseCategoryId', pm.response.json().id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Record expense (paid)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/expenses",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "expenses"
+              ],
+              "query": []
+            },
+            "description": "Manager: PAID (or APPROVED without paid). Desk staff: DRAFT until approved.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"description\": \"November rent\",\n  \"amount\": 400000,\n  \"categoryId\": \"{{expenseCategoryId}}\",\n  \"vendorName\": \"Landlord\",\n  \"paid\": {\n    \"method\": \"BANK_TRANSFER\",\n    \"reference\": \"TRF-11\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) pm.collectionVariables.set('expenseId', pm.response.json().id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List expenses",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/expenses?status=all",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "expenses"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "all"
+                }
+              ]
+            },
+            "description": "from/to (expense date, default this month), status, categoryId, branchId, q."
+          }
+        },
+        {
+          "name": "Get expense",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/expenses/{{expenseId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "expenses",
+                "{{expenseId}}"
+              ],
+              "query": []
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Edit expense",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/expenses/{{expenseId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "expenses",
+                "{{expenseId}}"
+              ],
+              "query": []
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": 410000\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Approve",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/expenses/{{expenseId}}/approve",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "expenses",
+                "{{expenseId}}",
+                "approve"
+              ],
+              "query": []
+            },
+            "description": "DRAFT → APPROVED, or PAID if the recorder said it was paid."
+          }
+        },
+        {
+          "name": "Pay",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/expenses/{{expenseId}}/pay",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "expenses",
+                "{{expenseId}}",
+                "pay"
+              ],
+              "query": []
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"method\": \"MTN_MOMO\",\n  \"reference\": \"MP123\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Void",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/expenses/{{expenseId}}/void",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "expenses",
+                "{{expenseId}}",
+                "void"
+              ],
+              "query": []
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Entered twice\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Upload receipt photo",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/expenses/{{expenseId}}/receipt",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "expenses",
+                "{{expenseId}}",
+                "receipt"
+              ],
+              "query": []
+            },
+            "description": "",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": ""
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Equipment",
+      "description": "equipment.report: see equipment, report faults (receptionists, trainers). equipment.manage: register, plan and complete maintenance.",
+      "item": [
+        {
+          "name": "List equipment",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/equipment?status=in_use",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "equipment"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "in_use"
+                }
+              ]
+            },
+            "description": "status in_use | all | ACTIVE | OUT_OF_ORDER | RETIRED; branchId, category, q, serviceDue=true."
+          }
+        },
+        {
+          "name": "Add equipment",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/equipment",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "equipment"
+              ],
+              "query": []
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Treadmill 1\",\n  \"category\": \"Cardio\",\n  \"brand\": \"Life Fitness\",\n  \"serialNumber\": \"LF-001\",\n  \"purchaseDate\": \"2025-10-01\",\n  \"purchaseCost\": 4500000,\n  \"warrantyExpiresOn\": \"2027-10-01\",\n  \"serviceIntervalDays\": 90\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) pm.collectionVariables.set('equipmentId', pm.response.json().id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Equipment detail (with history)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/equipment/{{equipmentId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "equipment",
+                "{{equipmentId}}"
+              ],
+              "query": []
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Edit / retire equipment",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/equipment/{{equipmentId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "equipment",
+                "{{equipmentId}}"
+              ],
+              "query": []
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"RETIRED\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Upload photo",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/equipment/{{equipmentId}}/photo",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "equipment",
+                "{{equipmentId}}",
+                "photo"
+              ],
+              "query": []
+            },
+            "description": "",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": ""
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Report a fault",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/equipment/{{equipmentId}}/faults",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "equipment",
+                "{{equipmentId}}",
+                "faults"
+              ],
+              "query": []
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"description\": \"Belt slipping at high speed\",\n  \"outOfOrder\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) pm.collectionVariables.set('maintenanceId', pm.response.json().id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Plan maintenance",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/equipment/{{equipmentId}}/maintenance",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "equipment",
+                "{{equipmentId}}",
+                "maintenance"
+              ],
+              "query": []
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"ROUTINE\",\n  \"description\": \"Quarterly service\",\n  \"scheduledFor\": \"2026-12-01\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) pm.collectionVariables.set('maintenanceId', pm.response.json().id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Open maintenance",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/maintenance?status=OPEN",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "maintenance"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "OPEN"
+                }
+              ]
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Complete (with expense)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/maintenance/{{maintenanceId}}/complete",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "maintenance",
+                "{{maintenanceId}}",
+                "complete"
+              ],
+              "query": []
+            },
+            "description": "The cost becomes an expense (PAID for managers); the machine is back in use; routine service sets the next due date.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"resolution\": \"Belt replaced\",\n  \"cost\": 85000,\n  \"vendorName\": \"FitFix Ltd\",\n  \"performedBy\": \"Jean\",\n  \"backInService\": true,\n  \"expense\": {\n    \"method\": \"MTN_MOMO\",\n    \"reference\": \"MP7\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Cancel maintenance",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/maintenance/{{maintenanceId}}/cancel",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "maintenance",
+                "{{maintenanceId}}",
+                "cancel"
+              ],
+              "query": []
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"False alarm\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Tasks",
+      "description": "Any staff member works on their own tasks; tasks.manage assigns to others and sees all.",
+      "item": [
+        {
+          "name": "My open tasks",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/tasks?status=open&assignedTo=me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tasks"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "open"
+                },
+                {
+                  "key": "assignedTo",
+                  "value": "me"
+                }
+              ]
+            },
+            "description": "status open|all|TODO|…; assignedTo me|unassigned|<staffId>; due overdue|today|week|none; priority, memberId, equipmentId, branchId, q."
+          }
+        },
+        {
+          "name": "Create task",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/tasks",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tasks"
+              ],
+              "query": []
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Call Jean about renewal\",\n  \"assignedToId\": \"{{staffId}}\",\n  \"priority\": \"HIGH\",\n  \"dueDate\": \"2026-11-15\",\n  \"memberId\": \"{{memberId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) pm.collectionVariables.set('taskId', pm.response.json().id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create repeating task",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/tasks",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tasks"
+              ],
+              "query": []
+            },
+            "description": "Completing it creates the next one.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Clean changing rooms\",\n  \"dueDate\": \"2026-11-12\",\n  \"repeat\": \"DAILY\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Get task",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/tasks/{{taskId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tasks",
+                "{{taskId}}"
+              ],
+              "query": []
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Block task",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/tasks/{{taskId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tasks",
+                "{{taskId}}"
+              ],
+              "query": []
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"BLOCKED\",\n  \"blockedReason\": \"No answer, will retry\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Edit task",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/tasks/{{taskId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tasks",
+                "{{taskId}}"
+              ],
+              "query": []
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"priority\": \"URGENT\",\n  \"dueDate\": \"2026-11-14\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Complete task",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/tasks/{{taskId}}/complete",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tasks",
+                "{{taskId}}",
+                "complete"
+              ],
+              "query": []
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"note\": \"Renewed for 3 months\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Cancel task",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/tasks/{{taskId}}/cancel",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tasks",
+                "{{taskId}}",
+                "cancel"
+              ],
+              "query": []
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"No longer needed\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Messaging",
+      "description": "WhatsApp and SMS through Twilio (or the server log when TWILIO_* is not set).",
+      "item": [
+        {
+          "name": "Messaging status",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/messaging/status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "messaging",
+                "status"
+              ],
+              "query": []
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Test SMS (settings.manage)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/messaging/test",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "messaging",
+                "test"
+              ],
+              "query": []
+            },
+            "description": "Trial accounts only deliver to verified numbers.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"channel\": \"SMS\",\n  \"to\": \"+250789933604\",\n  \"body\": \"Test message from GymPin\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Test WhatsApp template",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/messaging/test",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "messaging",
+                "test"
+              ],
+              "query": []
+            },
+            "description": "Sandbox: the phone must have joined it.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"channel\": \"WHATSAPP\",\n  \"to\": \"+250735258951\",\n  \"contentSid\": \"HXb5b62575e6e4ff6129ad7c8efe1f983e\",\n  \"variables\": {\n    \"1\": \"12/1\",\n    \"2\": \"3pm\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Send SMS to member",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/members/{{memberId}}/messages",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "members",
+                "{{memberId}}",
+                "messages"
+              ],
+              "query": []
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"channel\": \"SMS\",\n  \"body\": \"Hi, your membership ends on 30 Nov.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Send WhatsApp template to member",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/members/{{memberId}}/messages",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "members",
+                "{{memberId}}",
+                "messages"
+              ],
+              "query": []
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"channel\": \"WHATSAPP\",\n  \"contentSid\": \"HXb5b62575e6e4ff6129ad7c8efe1f983e\",\n  \"variables\": {\n    \"1\": \"12/1\",\n    \"2\": \"3pm\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Member consents",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/members/{{memberId}}/consents",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "members",
+                "{{memberId}}",
+                "consents"
+              ],
+              "query": []
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Opt member in to offers (SMS)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/members/{{memberId}}/consents",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "members",
+                "{{memberId}}",
+                "consents"
+              ],
+              "query": []
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"channel\": \"SMS\",\n  \"marketing\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Message log",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/messages?status=",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "messages"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": ""
+                }
+              ]
+            },
+            "description": "from/to (default last 30 days), memberId, channel, status, kind."
+          }
+        },
+        {
+          "name": "List templates",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/message-templates",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "message-templates"
+              ]
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Preview template for member",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/message-templates/preview",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "message-templates",
+                "preview"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"templateKey\": \"EXPIRING_SOON\",\n  \"memberId\": \"{{memberId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Edit built-in (Kinyarwanda + WhatsApp template)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/message-templates/EXPIRING_SOON",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "message-templates",
+                "EXPIRING_SOON"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"body\": \"Muraho {{firstName}}! Ifatabuguzi ryawe rirangira {{validUntil}}.\",\n  \"whatsappContentSid\": \"HXb5b62575e6e4ff6129ad7c8efe1f983e\",\n  \"whatsappVariables\": [\n    \"firstName\",\n    \"validUntil\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Reset built-in",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/message-templates/EXPIRING_SOON",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "message-templates",
+                "EXPIRING_SOON"
+              ]
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Create custom template",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/message-templates",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "message-templates"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Closed Monday\",\n  \"body\": \"Hi {{firstName}}, {{gymName}} is closed on Monday for repairs.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) pm.collectionVariables.set('templateId', pm.response.json().id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Edit custom template",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/message-templates/custom/{{templateId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "message-templates",
+                "custom",
+                "{{templateId}}"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"body\": \"Hi {{firstName}}, closed Monday.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Delete custom template",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/message-templates/custom/{{templateId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "message-templates",
+                "custom",
+                "{{templateId}}"
+              ]
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Send template to member",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/members/{{memberId}}/messages",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "members",
+                "{{memberId}}",
+                "messages"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"channel\": \"SMS\",\n  \"templateKey\": \"EXPIRING_SOON\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Reminders",
+      "description": "Automatic reminders. Background runs every 15 minutes (REMINDERS_ENABLED); nobody gets the same reminder twice; max one nudge per member per day.",
+      "item": [
+        {
+          "name": "List reminder rules",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/reminder-rules",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "reminder-rules"
+              ]
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Add recommended reminders",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/reminder-rules/starter-set",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "reminder-rules",
+                "starter-set"
+              ]
+            },
+            "description": "Only while the gym has none: expiring 7 & 1 days, expired 1 day, owing every 7 days, not visiting 14 days, receipt, welcome.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"channel\": \"WHATSAPP\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Add birthday reminder (SMS)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/reminder-rules",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "reminder-rules"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"trigger\": \"BIRTHDAY\",\n  \"channel\": \"SMS\",\n  \"sendHour\": 8\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) pm.collectionVariables.set('reminderRuleId', pm.response.json().id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Change rule",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/reminder-rules/{{reminderRuleId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "reminder-rules",
+                "{{reminderRuleId}}"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"sendHour\": 10,\n  \"isActive\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Delete rule",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/reminder-rules/{{reminderRuleId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "reminder-rules",
+                "{{reminderRuleId}}"
+              ]
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Preview who gets what (dry run)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/reminders/run",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "reminders",
+                "run"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"dryRun\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Run reminders now",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/reminders/run",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "reminders",
+                "run"
+              ]
+            },
+            "description": "Ignores the send hour. Safe to repeat.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"dryRun\": false\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Member page & payments to confirm",
+      "description": "Members pay the gym directly and send the transaction ID from their page; staff confirm.",
+      "item": [
+        {
+          "name": "Gym payment details",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/tenant",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tenant"
+              ],
+              "query": []
+            },
+            "description": "settings.manage",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"paymentDetails\": {\n    \"enabled\": true,\n    \"momoPayCode\": \"123456\",\n    \"momoPayCodeName\": \"POWER GYM\",\n    \"momoName\": \"POWER GYM\",\n    \"bankName\": \"Bank of Kigali\",\n    \"bankAccount\": \"000-111-222\",\n    \"note\": \"Use your member ID as the reference\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Create member page link",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/members/{{memberId}}/page-link",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "members",
+                "{{memberId}}",
+                "page-link"
+              ],
+              "query": []
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) pm.collectionVariables.set('memberLinkToken', pm.response.json().url.split('/').pop());"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Send member page link (WhatsApp)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/members/{{memberId}}/page-link/send",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "members",
+                "{{memberId}}",
+                "page-link",
+                "send"
+              ],
+              "query": []
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"channel\": \"WHATSAPP\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Stop member page links",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/members/{{memberId}}/page-links",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "members",
+                "{{memberId}}",
+                "page-links"
+              ],
+              "query": []
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Member: my page",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Member-Link",
+                "value": "{{memberLinkToken}}"
+              },
+              {
+                "key": "X-Requested-With",
+                "value": "postman"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/portal/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "portal",
+                "me"
+              ],
+              "query": []
+            },
+            "description": "Header X-Member-Link = token from /m/<token>. No staff auth.",
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "Member: plans",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Member-Link",
+                "value": "{{memberLinkToken}}"
+              },
+              {
+                "key": "X-Requested-With",
+                "value": "postman"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/portal/plans",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "portal",
+                "plans"
+              ],
+              "query": []
+            },
+            "description": "",
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "Member: preview renewal",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Member-Link",
+                "value": "{{memberLinkToken}}"
+              },
+              {
+                "key": "X-Requested-With",
+                "value": "postman"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/portal/preview",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "portal",
+                "preview"
+              ],
+              "query": []
+            },
+            "description": "",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"planId\": \"{{planId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Member: I paid (renewal, MoMo Pay with TxId)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Member-Link",
+                "value": "{{memberLinkToken}}"
+              },
+              {
+                "key": "X-Requested-With",
+                "value": "postman"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/portal/claims",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "portal",
+                "claims"
+              ],
+              "query": []
+            },
+            "description": "",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"kind\": \"RENEW\",\n  \"planId\": \"{{planId}}\",\n  \"amount\": 30000,\n  \"method\": \"MTN_MOMO\",\n  \"reference\": \"31895774143\",\n  \"paidAt\": \"2026-11-13T19:32:00+02:00\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) pm.collectionVariables.set('claimId', pm.response.json().id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Member: I paid (renewal, transfer to number — no ID)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Member-Link",
+                "value": "{{memberLinkToken}}"
+              },
+              {
+                "key": "X-Requested-With",
+                "value": "postman"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/portal/claims",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "portal",
+                "claims"
+              ],
+              "query": []
+            },
+            "description": "A plain MoMo/Airtel transfer to a number has no transaction ID: send payerPhone (number it came from) and paidAt with the time from the SMS. reference OR payerPhone is required.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"kind\": \"RENEW\",\n  \"planId\": \"{{planId}}\",\n  \"amount\": 30000,\n  \"method\": \"MTN_MOMO\",\n  \"payerPhone\": \"0788990915\",\n  \"payerName\": \"Jean Uwase\",\n  \"paidAt\": \"2026-11-13T19:32:00+02:00\",\n  \"note\": \"Sent by my brother\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) pm.collectionVariables.set('claimId', pm.response.json().id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Member: I paid (balance)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Member-Link",
+                "value": "{{memberLinkToken}}"
+              },
+              {
+                "key": "X-Requested-With",
+                "value": "postman"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/portal/claims",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "portal",
+                "claims"
+              ],
+              "query": []
+            },
+            "description": "",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"kind\": \"BALANCE\",\n  \"amount\": 10000,\n  \"method\": \"AIRTEL_MONEY\",\n  \"reference\": \"AM778899\",\n  \"paidAt\": \"2026-11-13T08:15:00+02:00\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Member: cancel my claim",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Member-Link",
+                "value": "{{memberLinkToken}}"
+              },
+              {
+                "key": "X-Requested-With",
+                "value": "postman"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/portal/claims/{{claimId}}/cancel",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "portal",
+                "claims",
+                "{{claimId}}",
+                "cancel"
+              ],
+              "query": []
+            },
+            "description": "",
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "Payments to confirm",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/payment-claims?status=PENDING",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "payment-claims"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "PENDING"
+                }
+              ]
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Confirm payment",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/payment-claims/{{claimId}}/confirm",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "payment-claims",
+                "{{claimId}}",
+                "confirm"
+              ],
+              "query": []
+            },
+            "description": "reference (optional): the transaction ID from the gym's own SMS (e.g. FT Id), recorded on the payment. amount (optional) corrects what was paid. 409 DUPLICATE_REFERENCE if that ID is already on a receipt or another claim.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reference\": \"31894822486\",\n  \"notify\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Reject payment",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/payment-claims/{{claimId}}/reject",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "payment-claims",
+                "{{claimId}}",
+                "reject"
+              ],
+              "query": []
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"No payment with this transaction ID\",\n  \"notify\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Live updates & attention",
+      "item": [
+        {
+          "name": "Needs attention (sidebar badges)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/attention",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "attention"
+              ]
+            },
+            "description": "Counts for badges; a part is null when the caller can't act on it."
+          },
+          "response": []
+        },
+        {
+          "name": "Live updates stream (SSE)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/events",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "events"
+              ]
+            },
+            "description": "Server-Sent Events: ready / change {topics} / resync / ping / ended. Postman shows the stream; in the browser use new EventSource('/api/events', {withCredentials:true})."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "GymPin plan & billing",
+      "item": [
+        {
+          "name": "My GymPin plan, usage & invoices",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/saas",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "saas"
+              ]
+            },
+            "description": "settings.manage. readOnly = unpaid/ended: writes answer 402 GYM_READ_ONLY."
+          },
+          "response": []
+        },
+        {
+          "name": "GymPin plans",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/saas/plans",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "saas",
+                "plans"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Change plan (owner)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/saas/change-plan",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "saas",
+                "change-plan"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"planId\": \"{{saasPlanId}}\",\n  \"interval\": \"MONTH\"\n}"
+            },
+            "description": "Trial: switches now. Upgrade: now + UPGRADE invoice for the rest of the period. Downgrade / yearly↔monthly: from the next period."
+          },
+          "response": []
+        },
+        {
+          "name": "Cancel at period end (owner)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/saas/cancel",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "saas",
+                "cancel"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Undo cancel (owner)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/saas/resume",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "saas",
+                "resume"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "GymPin invoice (printable)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/saas/invoices/{{saasInvoiceId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "saas",
+                "invoices",
+                "{{saasInvoiceId}}"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "We paid GymPin",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/saas/invoices/{{saasInvoiceId}}/payments",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "saas",
+                "invoices",
+                "{{saasInvoiceId}}",
+                "payments"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": 35000,\n  \"method\": \"MTN_MOMO\",\n  \"reference\": \"31899990001\",\n  \"paidAt\": \"2026-11-13T09:30:00+02:00\"\n}"
+            },
+            "description": "A platform admin confirms it. Transaction ID or payerPhone required."
+          },
+          "response": []
+        },
+        {
+          "name": "Pricing (public)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/public/saas-plans",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "public",
+                "saas-plans"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Platform admin: GymPin billing",
+      "item": [
+        {
+          "name": "Billing mode (OFF / PREVIEW / ON)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/saas/mode",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "saas",
+                "mode"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"mode\": \"PREVIEW\"\n}"
+            },
+            "description": "OFF: nothing shown or enforced. PREVIEW: plans shown as coming later, nothing charged. ON: every gym (not free-forever) starts a fresh trial of trialDays from today; announce emails the owners."
+          },
+          "response": []
+        },
+        {
+          "name": "Founding gym / lasting discount",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/saas/tenants/{{tenantId}}/deal",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "saas",
+                "tenants",
+                "{{tenantId}}",
+                "deal"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"freeForever\": true,\n  \"discountPercent\": 0,\n  \"note\": \"One of our first gyms\"\n}"
+            },
+            "description": "freeForever: never charged, nothing limited. Otherwise discountPercent applies to every invoice. Going back to paying starts a fresh trial."
+          },
+          "response": []
+        },
+        {
+          "name": "Plans",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/saas/plans",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "saas",
+                "plans"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Create plan",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/saas/plans",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "saas",
+                "plans"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"code\": \"BASIC\",\n  \"name\": \"Basic\",\n  \"monthlyPrice\": 10000,\n  \"annualPrice\": 100000,\n  \"maxMembers\": 80,\n  \"maxBranches\": 1,\n  \"maxStaff\": 2,\n  \"messagesPerMonth\": 100,\n  \"features\": [],\n  \"isPublic\": true,\n  \"sortOrder\": 0\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Edit plan",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/saas/plans/{{saasPlanId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "saas",
+                "plans",
+                "{{saasPlanId}}"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"monthlyPrice\": 30000\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Billing settings",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/saas/settings",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "saas",
+                "settings"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Save billing settings",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/saas/settings",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "saas",
+                "settings"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"trialDays\": 14,\n  \"trialPlanCode\": \"GROWTH\",\n  \"graceDays\": 7,\n  \"invoiceDaysBefore\": 7,\n  \"vatRate\": 0,\n  \"payTo\": {\n    \"momoPayCode\": \"123456\",\n    \"momoPayCodeName\": \"GYMPIN LTD\",\n    \"momoName\": \"GYMPIN LTD\",\n    \"bankName\": \"Bank of Kigali\",\n    \"bankAccount\": \"000-111-222\",\n    \"bankAccountName\": \"GymPin Ltd\",\n    \"note\": \"Use the invoice number as the reference\"\n  },\n  \"restrictions\": {\n    \"PAST_DUE\": [],\n    \"SUSPENDED\": [\n      \"members\",\n      \"sales\",\n      \"payments\",\n      \"classes\",\n      \"messaging\",\n      \"operations\",\n      \"settings\",\n      \"member_page\"\n    ],\n    \"CANCELLED\": [\n      \"checkin\",\n      \"members\",\n      \"sales\",\n      \"payments\",\n      \"classes\",\n      \"messaging\",\n      \"operations\",\n      \"settings\",\n      \"member_page\"\n    ]\n  },\n  \"autoEndAfterDays\": 60\n}"
+            },
+            "description": "restrictions: what pauses for gyms that are late (PAST_DUE), unpaid after the grace days (SUSPENDED) or ended (CANCELLED). Areas: checkin, members, sales, payments, classes, messaging, operations, settings, member_page. Partial updates keep the other statuses."
+          },
+          "response": []
+        },
+        {
+          "name": "Gyms",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/saas/tenants?status=all",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "saas",
+                "tenants"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "all"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "One gym's billing",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/saas/tenants/{{tenantId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "saas",
+                "tenants",
+                "{{tenantId}}"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Add credit",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/saas/tenants/{{tenantId}}/credit",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "saas",
+                "tenants",
+                "{{tenantId}}",
+                "credit"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": 5000,\n  \"reason\": \"Goodwill for the outage\"\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Remove credit",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/saas/tenants/{{tenantId}}/credit/remove",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "saas",
+                "tenants",
+                "{{tenantId}}",
+                "credit",
+                "remove"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": 5000,\n  \"reason\": \"Added by mistake\"\n}"
+            },
+            "description": "Takes back unused credit first, then credit used on open invoices (they go back up). Credit on paid invoices stays; at most removableCredit. 409 CREDIT_TOO_HIGH (max)."
+          },
+          "response": []
+        },
+        {
+          "name": "Extend trial",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/saas/tenants/{{tenantId}}/extend-trial",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "saas",
+                "tenants",
+                "{{tenantId}}",
+                "extend-trial"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"days\": 14,\n  \"reason\": \"Onboarding took longer\"\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Move gym to a plan",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/saas/tenants/{{tenantId}}/change-plan",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "saas",
+                "tenants",
+                "{{tenantId}}",
+                "change-plan"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"planId\": \"{{saasPlanId}}\",\n  \"interval\": \"MONTH\",\n  \"reason\": \"Agreed by phone\"\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Refresh one gym now",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/saas/tenants/{{tenantId}}/refresh",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "saas",
+                "tenants",
+                "{{tenantId}}",
+                "refresh"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Payments to confirm",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/saas/payments",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "saas",
+                "payments"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Confirm payment",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/saas/payments/{{saasPaymentId}}/confirm",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "saas",
+                "payments",
+                "{{saasPaymentId}}",
+                "confirm"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Reject payment",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/saas/payments/{{saasPaymentId}}/reject",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "saas",
+                "payments",
+                "{{saasPaymentId}}",
+                "reject"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"No payment with this transaction ID\"\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Record a payment",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/saas/invoices/{{saasInvoiceId}}/payments",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "saas",
+                "invoices",
+                "{{saasInvoiceId}}",
+                "payments"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": 35000,\n  \"method\": \"BANK_TRANSFER\",\n  \"reference\": \"FT1234567\"\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Void invoice",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/saas/invoices/{{saasInvoiceId}}/void",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "saas",
+                "invoices",
+                "{{saasInvoiceId}}",
+                "void"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Issued by mistake\"\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Run billing job now",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/saas/run",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "saas",
+                "run"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            }
+          },
+          "response": []
         }
       ]
     }

@@ -4,8 +4,10 @@ import { memberNoteSchema, memberNotesQuerySchema, updateMemberNoteSchema } from
 import { RequirePermissions } from '../common/decorators';
 import { ZodPipe } from '../common/zod.pipe';
 import { MemberNotesService } from './member-notes.service';
+import { BillingArea } from '../saas/saas.guard';
 
 @Controller('members/:memberId/notes')
+@BillingArea('members')
 export class MemberNotesController {
   constructor(private readonly notes: MemberNotesService) {}
 

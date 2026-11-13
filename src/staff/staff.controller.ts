@@ -7,8 +7,10 @@ import { Public, RequirePermissions } from '../common/decorators';
 import { ZodPipe } from '../common/zod.pipe';
 import { SessionService } from '../auth/session.service';
 import { StaffService } from './staff.service';
+import { BillingArea } from '../saas/saas.guard';
 
 @Controller('staff')
+@BillingArea('settings')
 export class StaffController {
   constructor(private readonly staff: StaffService) {}
 
@@ -63,6 +65,15 @@ export class InvitationsController {
   @Throttle({ default: { limit: 30, ttl: 60_000 } })
   describe(@Param('token') token: string) {
     return this.staff.describeInvitation(token);
+  }
+
+  /** New accounts: email a 6-digit code to the invited address. */
+  @Post(':token/send-code')
+  @Public()
+  @HttpCode(200)
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  sendCode(@Param('token') token: string) {
+    return this.staff.sendInvitationCode(token);
   }
 
   @Post(':token/accept')

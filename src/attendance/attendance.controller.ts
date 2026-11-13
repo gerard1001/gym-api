@@ -5,8 +5,10 @@ import { RequirePermissions } from '../common/decorators';
 import { ZodPipe } from '../common/zod.pipe';
 import { AttendanceService } from './attendance.service';
 import { MemberQrService } from './member-qr.service';
+import { BillingArea } from '../saas/saas.guard';
 
 @Controller()
+@BillingArea('checkin')
 export class AttendanceController {
   constructor(
     private readonly attendance: AttendanceService,
@@ -62,6 +64,13 @@ export class AttendanceController {
   @RequirePermissions('members.edit')
   issueQr(@Param('id', ParseUUIDPipe) id: string) {
     return this.qr.issue(id);
+  }
+
+  /** New code sent as an image on WhatsApp (replaces the old one). */
+  @Post('members/:id/qr-code/send')
+  @RequirePermissions('members.edit', 'messages.send')
+  sendQr(@Param('id', ParseUUIDPipe) id: string) {
+    return this.qr.sendByWhatsApp(id);
   }
 
   @Delete('members/:id/qr-code')

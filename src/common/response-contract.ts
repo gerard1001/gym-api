@@ -20,6 +20,8 @@ import type { PublicController } from '../public/public.controller';
 import type { SubscriptionsService } from '../subscriptions/subscriptions.service';
 import type { TenantController } from '../tenant/tenant.controller';
 import type { AuditController } from '../audit/audit.controller';
+import type { EventsController } from '../events/events.controller';
+import type { AdminSaasController, PublicSaasPlansController, SaasController } from '../saas/saas.controller';
 import type { BillingAccountsController } from '../billing/billing-accounts.controller';
 import type { BranchesController } from '../branches/branches.controller';
 import type { DiscountsController, PromotionsController } from '../discounts/discounts.controller';
@@ -30,6 +32,14 @@ import type { InvitationsController, StaffController } from '../staff/staff.cont
 import type { ReportsController } from '../reports/reports.controller';
 import type { AttendanceController } from '../attendance/attendance.controller';
 import type { ClassesController } from '../classes/classes.controller';
+import type { ImportsController } from '../imports/imports.controller';
+import type { ExpensesController } from '../expenses/expenses.controller';
+import type { EquipmentController } from '../equipment/equipment.controller';
+import type { TasksController } from '../tasks/tasks.controller';
+import type { MessagingController } from '../messaging/messaging.controller';
+import type { TemplatesController } from '../messaging/templates.controller';
+import type { RemindersController } from '../messaging/reminders.controller';
+import type { MemberPageLinkController, PaymentClaimsController, PortalController } from '../portal/portal.controller';
 import type * as S from '../shared/responses';
 
 /** What JSON.stringify makes of a value: Dates become strings, undefined fields become optional. */
@@ -76,6 +86,7 @@ export type Contract = [
   Expect<Same<Returns<DashboardController['get']>, S.DashboardResponse>>,
 
   Expect<Same<Returns<InvitationsController['describe']>, S.InvitationDescription>>,
+  Expect<Same<Returns<InvitationsController['sendCode']>, S.InvitationCodeSent>>,
   Expect<Same<Returns<InvitationsController['accept']>, S.AcceptInvitationResponse>>,
   Expect<Same<Returns<StaffController['list']>, S.StaffListResponse>>,
   Expect<Same<Returns<StaffController['invite']>, S.InvitationCreated>>,
@@ -169,6 +180,7 @@ export type Contract = [
   Expect<Same<Returns<AttendanceController['qrStatus']>, S.MemberQrStatus>>,
   Expect<Same<Returns<AttendanceController['issueQr']>, S.MemberQrIssued>>,
   Expect<Same<Returns<AttendanceController['revokeQr']>, S.MemberQrRevoked>>,
+  Expect<Same<Returns<AttendanceController['sendQr']>, S.MemberQrSent>>,
   Expect<Same<Returns<ClassesController['listClasses']>, S.GymClassListItem[]>>,
   Expect<Same<Returns<ClassesController['createClass']>, S.GymClass>>,
   Expect<Same<Returns<ClassesController['getClass']>, S.GymClass>>,
@@ -183,6 +195,94 @@ export type Contract = [
   Expect<Same<Returns<ClassesController['attend']>, S.ClassAttendResponse>>,
   Expect<Same<Returns<ClassesController['noShow']>, S.ClassBooking>>,
   Expect<Same<Returns<ClassesController['memberBookings']>, S.MemberClassBooking[]>>,
+  Expect<Same<Returns<ImportsController['list']>, S.ImportJobView[]>>,
+  Expect<Same<Returns<ImportsController['upload']>, S.ImportUploaded>>,
+  Expect<Same<Returns<ImportsController['get']>, S.ImportJobDetail>>,
+  Expect<Same<Returns<ImportsController['map']>, S.ImportJobDetail>>,
+  Expect<Same<Returns<ImportsController['rows']>, S.Paginated<S.ImportRowView>>>,
+  Expect<Same<Returns<ImportsController['updateRow']>, S.ImportRowUpdated>>,
+  Expect<Same<Returns<ImportsController['run']>, S.ImportJobDetail>>,
+  Expect<Same<Returns<ImportsController['cancel']>, S.ImportJobDetail>>,
+  Expect<Same<Returns<ExpensesController['categories']>, S.ExpenseCategory[]>>,
+  Expect<Same<Returns<ExpensesController['createCategory']>, S.ExpenseCategory>>,
+  Expect<Same<Returns<ExpensesController['starter']>, S.ExpenseCategory[]>>,
+  Expect<Same<Returns<ExpensesController['updateCategory']>, S.ExpenseCategory>>,
+  Expect<Same<Returns<ExpensesController['list']>, S.ExpenseList>>,
+  Expect<Same<Returns<ExpensesController['create']>, S.Expense>>,
+  Expect<Same<Returns<ExpensesController['get']>, S.Expense>>,
+  Expect<Same<Returns<ExpensesController['update']>, S.Expense>>,
+  Expect<Same<Returns<ExpensesController['approve']>, S.Expense>>,
+  Expect<Same<Returns<ExpensesController['pay']>, S.Expense>>,
+  Expect<Same<Returns<ExpensesController['void']>, S.Expense>>,
+  Expect<Same<Returns<ExpensesController['receipt']>, S.Expense>>,
+  Expect<Same<Returns<ReportsController['profit']>, S.ProfitReport>>,
+  Expect<Same<Returns<EquipmentController['list']>, S.EquipmentList>>,
+  Expect<Same<Returns<EquipmentController['create']>, S.EquipmentItem>>,
+  Expect<Same<Returns<EquipmentController['get']>, S.EquipmentDetail>>,
+  Expect<Same<Returns<EquipmentController['update']>, S.EquipmentItem>>,
+  Expect<Same<Returns<EquipmentController['photo']>, S.EquipmentItem>>,
+  Expect<Same<Returns<EquipmentController['reportFault']>, S.MaintenanceItem>>,
+  Expect<Same<Returns<EquipmentController['schedule']>, S.MaintenanceItem>>,
+  Expect<Same<Returns<EquipmentController['listMaintenance']>, S.Paginated<S.MaintenanceItem>>>,
+  Expect<Same<Returns<EquipmentController['complete']>, S.MaintenanceItem>>,
+  Expect<Same<Returns<EquipmentController['cancel']>, S.MaintenanceItem>>,
+  Expect<Same<Returns<TasksController['list']>, S.TaskList>>,
+  Expect<Same<Returns<TasksController['create']>, S.TaskItem>>,
+  Expect<Same<Returns<TasksController['get']>, S.TaskItem>>,
+  Expect<Same<Returns<TasksController['update']>, S.TaskItem>>,
+  Expect<Same<Returns<TasksController['complete']>, S.TaskCompleted>>,
+  Expect<Same<Returns<TasksController['cancel']>, S.TaskItem>>,
+  Expect<Same<Returns<MessagingController['status']>, S.MessagingStatus>>,
+  Expect<Same<Returns<MessagingController['test']>, S.OutboundMessage>>,
+  Expect<Same<Returns<MessagingController['list']>, S.MessageList>>,
+  Expect<Same<Returns<MessagingController['get']>, S.OutboundMessage>>,
+  Expect<Same<Returns<MessagingController['send']>, S.MessageSent>>,
+  Expect<Same<Returns<MessagingController['consents']>, S.MemberConsent[]>>,
+  Expect<Same<Returns<MessagingController['setConsent']>, S.MemberConsent[]>>,
+  Expect<Same<Returns<TemplatesController['list']>, S.MessageTemplateList>>,
+  Expect<Same<Returns<TemplatesController['preview']>, S.TemplatePreview>>,
+  Expect<Same<Returns<TemplatesController['createCustom']>, S.MessageTemplate>>,
+  Expect<Same<Returns<TemplatesController['updateCustom']>, S.MessageTemplate>>,
+  Expect<Same<Returns<TemplatesController['deleteCustom']>, S.OkResponse>>,
+  Expect<Same<Returns<TemplatesController['updateBuiltin']>, S.MessageTemplateList>>,
+  Expect<Same<Returns<TemplatesController['reset']>, S.MessageTemplateList>>,
+  Expect<Same<Returns<RemindersController['list']>, S.ReminderRule[]>>,
+  Expect<Same<Returns<RemindersController['create']>, S.ReminderRule>>,
+  Expect<Same<Returns<RemindersController['starter']>, S.ReminderRule[]>>,
+  Expect<Same<Returns<RemindersController['update']>, S.ReminderRule>>,
+  Expect<Same<Returns<RemindersController['remove']>, S.OkResponse>>,
+  Expect<Same<Returns<RemindersController['run']>, S.ReminderRunResult>>,
+  Expect<Same<Returns<PortalController['me']>, S.PortalMe>>,
+  Expect<Same<Returns<PortalController['plans']>, S.PortalPlan[]>>,
+  Expect<Same<Returns<PortalController['preview']>, S.PortalPreview>>,
+  Expect<Same<Returns<PortalController['claim']>, S.PortalClaim>>,
+  Expect<Same<Returns<PortalController['cancel']>, S.PortalClaim>>,
+  Expect<Same<Returns<MemberPageLinkController['create']>, S.MemberPageLink>>,
+  Expect<Same<Returns<MemberPageLinkController['send']>, S.MessageSent>>,
+  Expect<Same<Returns<MemberPageLinkController['revoke']>, S.MemberPageLinksRevoked>>,
+  Expect<Same<Returns<PaymentClaimsController['list']>, S.PaymentClaimList>>,
+  Expect<Same<Returns<PaymentClaimsController['get']>, S.PaymentClaim>>,
+  Expect<Same<Returns<PaymentClaimsController['confirm']>, S.PaymentClaim>>,
+  Expect<Same<Returns<PaymentClaimsController['reject']>, S.PaymentClaim>>,
+  Expect<Same<Returns<EventsController['get']>, S.Attention>>,
+  Expect<Same<Returns<SaasController['overview']>, S.SaasOverview>>,
+  Expect<Same<Returns<SaasController['plans']>, S.SaasPlanInfo[]>>,
+  Expect<Same<Returns<PublicSaasPlansController['list']>, S.SaasPlanInfo[]>>,
+  Expect<Same<Returns<SaasController['changePlan']>, S.SaasChangePlanResult>>,
+  Expect<Same<Returns<SaasController['cancel']>, S.SaasOverview>>,
+  Expect<Same<Returns<SaasController['resume']>, S.SaasOverview>>,
+  Expect<Same<Returns<SaasController['invoice']>, S.SaasInvoiceDocument>>,
+  Expect<Same<Returns<SaasController['reportPayment']>, S.SaasPaymentInfo>>,
+  Expect<Same<Returns<AdminSaasController['plans']>, S.SaasAdminPlan[]>>,
+  Expect<Same<Returns<AdminSaasController['createPlan']>, S.SaasPlanInfo>>,
+  Expect<Same<Returns<AdminSaasController['settings']>, S.SaasSettingsInfo>>,
+  Expect<Same<Returns<AdminSaasController['tenants']>, S.SaasAdminTenantRow[]>>,
+  Expect<Same<Returns<AdminSaasController['tenant']>, S.SaasAdminTenantDetail>>,
+  Expect<Same<Returns<AdminSaasController['confirm']>, S.SaasAdminTenantDetail>>,
+  Expect<Same<Returns<AdminSaasController['pending']>, S.SaasPendingPayment[]>>,
+  Expect<Same<Returns<AdminSaasController['setMode']>, S.SaasModeResult>>,
+  Expect<Same<Returns<AdminSaasController['deal']>, S.SaasAdminTenantDetail>>,
+  Expect<Same<Returns<AdminSaasController['removeCredit']>, S.SaasAdminTenantDetail>>,
 
   // before/after are free-form JSON (Prisma JsonValue), too recursive to compare; the rest must match.
   Expect<Same<Omit<Returns<AuditController['list']>['items'][number], 'before' | 'after'>, Omit<S.AuditEntry, 'before' | 'after'>>>,

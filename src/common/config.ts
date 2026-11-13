@@ -11,4 +11,35 @@ export const config = {
    * API is 2. Set to the real count at deploy time.
    */
   trustProxy: Number(process.env.TRUST_PROXY ?? 1),
+  /**
+   * Twilio (one platform account for now). Without ACCOUNT_SID + AUTH_TOKEN messages are only
+   * written to the server log. WHATSAPP_FROM like "whatsapp:+14155238886" (sandbox) or "+1415…".
+   */
+  twilio: {
+    accountSid: process.env.TWILIO_ACCOUNT_SID ?? '',
+    authToken: process.env.TWILIO_AUTH_TOKEN ?? '',
+    whatsappFrom: process.env.TWILIO_WHATSAPP_FROM ?? '',
+    smsFrom: process.env.TWILIO_SMS_FROM ?? '',
+    /** The sandbox only delivers to phones that joined it; shown to staff as a hint. */
+    whatsappSandbox: (process.env.TWILIO_WHATSAPP_FROM ?? '').includes('+14155238886'),
+  },
+  /**
+   * This API's public URL (e.g. https://api.gympin.app), so Twilio can call back with delivery
+   * status and STOP replies. Empty = no callbacks (status stays SENT).
+   */
+  publicApiUrl: (process.env.PUBLIC_API_URL ?? '').replace(/\/$/, ''),
+  /** Messages a gym may send per day (cost guard). */
+  messagesPerGymPerDay: Number(process.env.MESSAGES_PER_GYM_PER_DAY ?? 500),
+  /**
+   * Email through Mailjet. Without key + secret + MAIL_FROM ("GymPin <no-reply@gympin.app>") emails
+   * are only logged. MAILJET_SANDBOX=true validates with Mailjet but delivers nothing.
+   */
+  mail: {
+    apiKey: process.env.MAILJET_API_KEY ?? '',
+    apiSecret: process.env.MAILJET_API_SECRET ?? '',
+    from: process.env.MAIL_FROM ?? '',
+    sandbox: process.env.MAILJET_SANDBOX === 'true',
+  },
+  /** Background reminder runs (every 15 minutes). false = only "run now" from the API. */
+  remindersEnabled: process.env.REMINDERS_ENABLED !== 'false',
 };

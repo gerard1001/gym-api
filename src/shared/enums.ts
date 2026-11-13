@@ -173,7 +173,8 @@ export const ATTENDANCE_METHODS = ['MANUAL', 'QR', 'KIOSK'] as const;
 export type AttendanceMethod = (typeof ATTENDANCE_METHODS)[number];
 
 /** Why a check-in got the result it did. */
-export const DOOR_STATUSES = ['ACTIVE', 'EXPIRING_SOON', 'EXPIRED', 'NO_MEMBERSHIP', 'UPCOMING', 'FROZEN', 'VISITS_USED_UP', 'OWING'] as const;
+/** OUTSIDE_HOURS = before opening / after closing; CLOSED = a closed day or a branch closure. */
+export const DOOR_STATUSES = ['ACTIVE', 'EXPIRING_SOON', 'EXPIRED', 'NO_MEMBERSHIP', 'UPCOMING', 'FROZEN', 'VISITS_USED_UP', 'OWING', 'OUTSIDE_HOURS', 'CLOSED'] as const;
 export type DoorStatus = (typeof DOOR_STATUSES)[number];
 
 export const CLASS_STATUSES = ['ACTIVE', 'ARCHIVED'] as const;
@@ -184,3 +185,65 @@ export type ClassSessionStatus = (typeof CLASS_SESSION_STATUSES)[number];
 
 export const BOOKING_STATUSES = ['BOOKED', 'WAITLISTED', 'CANCELLED', 'ATTENDED', 'NO_SHOW'] as const;
 export type BookingStatus = (typeof BOOKING_STATUSES)[number];
+
+export const IMPORT_STATUSES = ['UPLOADED', 'VALIDATED', 'IMPORTING', 'COMPLETED', 'COMPLETED_WITH_ERRORS', 'FAILED', 'CANCELLED'] as const;
+export type ImportStatus = (typeof IMPORT_STATUSES)[number];
+
+export const IMPORT_ROW_STATUSES = ['PENDING', 'VALID', 'INVALID', 'DUPLICATE', 'SKIPPED', 'IMPORTED', 'FAILED'] as const;
+export type ImportRowStatus = (typeof IMPORT_ROW_STATUSES)[number];
+
+/** Fields a member import can fill, in the order the template lists them. */
+export const IMPORT_FIELDS = [
+  'fullName',
+  'phone',
+  'email',
+  'gender',
+  'dateOfBirth',
+  'address',
+  'emergencyContactName',
+  'emergencyContactPhone',
+  'registrationDate',
+  'branch',
+  'notes',
+  'plan',
+  'startDate',
+  'endDate',
+  'price',
+  'amountPaid',
+  'paymentMethod',
+  'paymentDate',
+  'paymentReference',
+] as const;
+export type ImportField = (typeof IMPORT_FIELDS)[number];
+
+/** DRAFT = waiting for approval; APPROVED = approved, not paid; PAID = money out; VOID = cancelled. */
+export const EXPENSE_STATUSES = ['DRAFT', 'APPROVED', 'PAID', 'VOID'] as const;
+export type ExpenseStatus = (typeof EXPENSE_STATUSES)[number];
+
+export const EQUIPMENT_STATUSES = ['ACTIVE', 'OUT_OF_ORDER', 'RETIRED'] as const;
+export type EquipmentStatus = (typeof EQUIPMENT_STATUSES)[number];
+
+export const MAINTENANCE_TYPES = ['ROUTINE', 'REPAIR', 'INSPECTION', 'CLEANING'] as const;
+export type MaintenanceType = (typeof MAINTENANCE_TYPES)[number];
+
+export const MAINTENANCE_STATUSES = ['OPEN', 'DONE', 'CANCELLED'] as const;
+export type MaintenanceStatus = (typeof MAINTENANCE_STATUSES)[number];
+
+export const TASK_STATUSES = ['TODO', 'IN_PROGRESS', 'BLOCKED', 'COMPLETED', 'CANCELLED'] as const;
+export type TaskStatus = (typeof TASK_STATUSES)[number];
+export const TASK_PRIORITIES = ['LOW', 'NORMAL', 'HIGH', 'URGENT'] as const;
+export type TaskPriority = (typeof TASK_PRIORITIES)[number];
+export const TASK_REPEATS = ['NONE', 'DAILY', 'WEEKLY', 'MONTHLY'] as const;
+export type TaskRepeat = (typeof TASK_REPEATS)[number];
+
+export const MESSAGE_CHANNELS = ['WHATSAPP', 'SMS'] as const;
+export type MessageChannel = (typeof MESSAGE_CHANNELS)[number];
+/** UTILITY = about their own membership (allowed unless they opted out); MARKETING = offers (opt-in only). */
+export const MESSAGE_PURPOSES = ['UTILITY', 'MARKETING'] as const;
+export type MessagePurpose = (typeof MESSAGE_PURPOSES)[number];
+export const MESSAGE_STATUSES = ['QUEUED', 'SENT', 'DELIVERED', 'READ', 'FAILED', 'UNDELIVERED', 'SKIPPED'] as const;
+export type MessageStatus = (typeof MESSAGE_STATUSES)[number];
+
+/** What a reminder rule reacts to. */
+export const REMINDER_TRIGGERS = ['EXPIRING', 'EXPIRED', 'BALANCE_DUE', 'INACTIVE', 'BIRTHDAY', 'RECEIPT', 'WELCOME'] as const;
+export type ReminderTrigger = (typeof REMINDER_TRIGGERS)[number];

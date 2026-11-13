@@ -1,4 +1,6 @@
 import { CanActivate, ExecutionContext, ForbiddenException, Injectable } from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
+import { IS_WEBHOOK } from './decorators';
 import type { Request } from 'express';
 
 const SAFE = new Set(['GET', 'HEAD', 'OPTIONS']);
@@ -10,9 +12,13 @@ const SAFE = new Set(['GET', 'HEAD', 'OPTIONS']);
  */
 @Injectable()
 export class CsrfGuard implements CanActivate {
+  constructor(private readonly reflector: Reflector) {}
+
   canActivate(context: ExecutionContext): boolean {
     const req = context.switchToHttp().getRequest<Request>();
     if (SAFE.has(req.method)) return true;
+    // Signature-verified provider callbacks (no cookies involved).
+    if (this.reflector.getAllAndOverride<boolean>(IS_WEBHOOK, [context.getHandler(), context.getClass()])) return true;
     if (req.headers['x-requested-with']) return true;
     // Bearer-token clients (scripts, future mobile apps) are not exposed to CSRF.
     if (req.headers.authorization?.startsWith('Bearer ')) return true;

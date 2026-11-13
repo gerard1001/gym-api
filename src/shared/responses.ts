@@ -8,6 +8,20 @@
  */
 import type { CalendarDate } from './dates';
 import type {
+  ReminderTrigger,
+  MessageChannel,
+  MessagePurpose,
+  MessageStatus,
+  TaskPriority,
+  TaskRepeat,
+  TaskStatus,
+  EquipmentStatus,
+  MaintenanceStatus,
+  MaintenanceType,
+  ExpenseStatus,
+  ImportField,
+  ImportRowStatus,
+  ImportStatus,
   AttendanceMethod,
   BookingStatus,
   ClassSessionStatus,
@@ -53,6 +67,8 @@ import type {
 } from './enums';
 import type { Permission, StaffRole } from './permissions';
 import type { OverlapResolution, RevenueGrouping } from './schemas';
+import type { TemplateKey, TemplatePlaceholder } from './message-templates';
+import type { SaasArea, SaasBillingMode, SaasFeature, SaasFreeAccess, SaasInterval, SaasLimit, SaasRestrictions, SaasStatus } from './saas';
 
 /** ISO 8601 timestamp, e.g. "2026-11-11T08:30:00.000Z". */
 export type IsoDateTime = string;
@@ -124,7 +140,13 @@ export interface MeResponse {
     logoUrl: string | null;
   } | null;
   role: StaffRole | null;
+  /** The staff member's branch in this gym (null = none / all branches). */
+  branch: Ref | null;
+  /** Receptionist with a branch: check-in is locked to it (other branches → 403 WRONG_BRANCH). */
+  branchLocked: boolean;
   permissions: Permission[];
+  /** The gym's GymPin plan for banners / upgrade prompts; null = no plan (nothing limited). */
+  gymPlan: GymPlanSummary | null;
   /** Gyms the user can switch to; `permissions` is a count. */
   gyms: { id: string; name: string; role: StaffRole; permissions: number }[];
 }
@@ -172,10 +194,33 @@ export interface TenantSettings {
   checkInWhenExpired: DoorPolicy;
   /** Door rule when the member owes money. Default ALLOW. */
   checkInWhenOwing: DoorPolicy;
+  /** Door rule outside the branch's opening hours or on a closed day. Default WARN. */
+  checkInOutsideHours: DoorPolicy;
+  /** Minutes before opening that already count as open. Default 15. */
+  checkInGraceMinutes: number;
+  /** How members pay the gym directly (member page); null = not set. */
+  paymentDetails: GymPaymentDetails | null;
   logoUrl: string | null;
   coverImageUrl: string | null;
   createdAt: IsoDateTime;
   updatedAt: IsoDateTime;
+}
+
+/** How members can pay the gym directly; `enabled` turns on "I paid" claims on the member page. */
+export interface GymPaymentDetails {
+  enabled: boolean;
+  momoPayCode: string | null;
+  /** Merchant name for the pay code (*182*8*1*code#). */
+  momoPayCodeName: string | null;
+  momoNumber: string | null;
+  /** Name on the MoMo number. */
+  momoName: string | null;
+  airtelNumber: string | null;
+  airtelName: string | null;
+  bankName: string | null;
+  bankAccount: string | null;
+  bankAccountName: string | null;
+  note: string | null;
 }
 
 // ---------- Public directory ----------
@@ -300,6 +345,11 @@ export interface MemberListItem {
   membership: MembershipInfo;
   /** What the member owes on their own memberships (positive = owes). */
   balance: number;
+  /**
+   * "I paid" claims from the member page waiting for staff to confirm. null = none waiting, or the
+   * caller lacks payments.view. Not money received yet: the membership is created on Confirm.
+   */
+  paymentWaiting: { count: number; amount: number } | null;
 }
 
 export interface Freeze {
@@ -419,6 +469,8 @@ export interface MemberDetail {
   membership: MembershipInfo;
   balance: number;
   credit: number;
+  /** As on MemberListItem; show a banner with Confirm / Reject (GET /payment-claims?memberId=<id>). */
+  paymentWaiting: { count: number; amount: number } | null;
   money: { due: number; received: number; paid: number; owed: number; credit: number; pendingRefunds: number; balance: number };
   subscriptions: SubscriptionSummary[];
   payments: MemberPayment[];
@@ -702,6 +754,8 @@ export interface DashboardOps {
   owing: (MemberRef & { phone: string; balance: number })[];
   /** Refunds waiting for approval. */
   refundRequests: { count: number; amount: number };
+  /** Payments members sent from their page, waiting to be confirmed (GET /payment-claims). */
+  paymentsToConfirm: { count: number; amount: number };
   /** Issued, not fully paid (amount = still due), and those past their due date. */
   invoices: { open: { count: number; amount: number }; overdue: { count: number; amount: number } };
   /** Latest 6 payments taken today (gym timezone). */
@@ -721,6 +775,10 @@ export interface DashboardOps {
 export interface DashboardFinance {
   currency: string;
   revenue: { received: number; refunded: number; net: number };
+  /** Paid expenses in the period (by paid day). */
+  expenses: { paid: number; count: number };
+  /** revenue.net − expenses.paid. */
+  profit: number;
   renewals: number;
   paymentMethods: { method: string; amount: number; count: number }[];
   revenueByMonth: { month: string; net: number }[];
@@ -742,6 +800,10 @@ export interface DashboardResponse {
   ops: DashboardOps | null;
   /** Null without reports.view. */
   finance: DashboardFinance | null;
+  /** Null without equipment.report. serviceDue = routine service due within 7 days or overdue. */
+  equipment: { outOfOrder: number; serviceDue: number; openRepairs: number } | null;
+  /** Open tasks assigned to the viewer. */
+  tasks: { open: number; overdue: number; dueToday: number };
 }
 
 // ---------- Staff & invitations ----------
@@ -751,8 +813,27 @@ export interface InvitationDescription {
   email: string;
   role: StaffRole;
   gymName: string;
-  /** True when this email already has a GymDesk account: ask for the password only. */
+  /** True when this email already has a GymPin account: ask for the password only. */
   hasAccount: boolean;
+  /**
+   * New account: after name + password, call POST /invitations/:token/send-code and ask for the
+   * 6-digit code emailed to `email`, then accept with { fullName, password, code }.
+   */
+  needsCode: boolean;
+}
+
+/**
+ * POST /invitations/:token/send-code (new accounts). Errors: 409 NO_CODE_NEEDED (has an account),
+ * 429 CODE_RECENTLY_SENT (retryAfterSeconds) / TOO_MANY_CODES (5 per invitation),
+ * 503 EMAIL_FAILED. Accept errors for the code: 400 CODE_REQUIRED, CODE_WRONG (attemptsLeft),
+ * CODE_EXPIRED (15 min, or 5 wrong tries: send a new one).
+ */
+export interface InvitationCodeSent {
+  /** Masked, e.g. "a***@gmail.com". */
+  sentTo: string;
+  expiresAt: IsoDateTime;
+  /** Wait this long before "Send a new code". */
+  resendAfterSeconds: number;
 }
 
 /** POST /invitations/:token/accept: signs the user in to the gym. */
@@ -776,6 +857,8 @@ export interface StaffMember {
   lastLoginAt: IsoDateTime | null;
   /** The signed-in user. */
   isYou: boolean;
+  /** Receptionist without a branch in a gym with several branches: assign one. */
+  needsBranch: boolean;
 }
 
 export interface PendingInvitation {
@@ -793,14 +876,17 @@ export interface StaffListResponse {
   invitations: PendingInvitation[];
 }
 
-/** POST /staff/invitations. `inviteUrl` is shown once (email is not sent yet). */
+/** POST /staff/invitations: emails the invitation (emailSent); `inviteUrl` is shown once as a fallback. */
 export interface InvitationCreated {
   id: string;
   email: string;
   role: StaffRole;
   branchId: string | null;
   expiresAt: IsoDateTime;
+  /** Shown once; share it another way if the email does not arrive. */
   inviteUrl: string;
+  /** The invitation was emailed. false = not sent (show "Copy the link and send it yourself"). */
+  emailSent: boolean;
 }
 
 /** PATCH /staff/:id */
@@ -1477,6 +1563,18 @@ export interface RetentionReport {
  */
 export interface DoorView {
   member: MemberRef & { phone: string; photoUrl: string | null; archivedAt: IsoDateTime | null };
+  /** Where the check-in counts: the desk's branch, else the staff member's, the member's, or the only one. null = unknown (whole gym). */
+  branch: Ref | null;
+  /** Open or closed right now there (message e.g. "Closed now — opens at 08:00"). */
+  opening: { state: 'OPEN' | 'OUTSIDE_HOURS' | 'CLOSED'; message: string | null };
+  /**
+   * Everything worth knowing, whatever the gym's rules: membership problems (EXPIRED, NO_MEMBERSHIP,
+   * UPCOMING, FROZEN, VISITS_USED_UP, EXPIRING_SOON), OWING, OUTSIDE_HOURS / CLOSED. Empty = all fine.
+   * Use it for chips; `status` is only the reason that decided the result.
+   */
+  issues: DoorStatus[];
+  /** Buttons that help: renew = sell/renew a membership (not covered, used up, ending soon); recordPayment = owes. */
+  actions: { renew: boolean; recordPayment: boolean };
   status: DoorStatus;
   allowed: boolean;
   warning: boolean;
@@ -1692,4 +1790,828 @@ export interface ClassAttendResponse {
 /** GET /members/:id/class-bookings (`?past=true` for earlier ones). */
 export interface MemberClassBooking extends ClassBooking {
   session: { id: string; className: string; startsAt: string; endsAt: string; status: ClassSessionStatus };
+}
+
+// ---------- Spreadsheet import (members.import) ----------
+
+export interface ImportPlanUse {
+  /** As written in the sheet ("(no plan name)" for rows with dates but no plan). */
+  name: string;
+  rows: number;
+  /** EXISTING plan, CREATE a plan with this name, or IMPORTED = the generic "Imported membership". */
+  action: 'EXISTING' | 'CREATE' | 'IMPORTED';
+  planId: string | null;
+  planName: string;
+}
+
+/** GET /imports/:id (also the list items, without `plans`). */
+export interface ImportJobView {
+  id: string;
+  type: string;
+  fileName: string;
+  /** UPLOADED → VALIDATED (after mapping) → IMPORTING → COMPLETED / COMPLETED_WITH_ERRORS; or FAILED / CANCELLED. */
+  status: ImportStatus;
+  /** Column headers in the file. */
+  headers: string[];
+  /** field → header, once chosen. */
+  mapping: Partial<Record<ImportField, string | null>> | null;
+  options: {
+    dateOrder: 'DMY' | 'MDY' | 'YMD';
+    duplicates: 'SKIP' | 'IMPORT';
+    branchId?: string | null;
+    plans: { name: string; action: 'EXISTING' | 'CREATE' | 'IMPORTED'; planId?: string; price?: number; durationValue?: number; durationUnit?: DurationUnit }[];
+  } | null;
+  counts: { total: number; valid: number; invalid: number; duplicate: number; imported: number; skipped: number; failed: number };
+  /** Why the whole import failed (status FAILED). */
+  error: string | null;
+  startedAt: IsoDateTime | null;
+  finishedAt: IsoDateTime | null;
+  createdAt: IsoDateTime;
+}
+
+export interface ImportJobDetail extends ImportJobView {
+  /** Plan names in the sheet and how each will be used (after mapping). */
+  plans: ImportPlanUse[];
+}
+
+/** POST /imports (multipart `file`). Errors: 400 BAD_FILE with fieldErrors.file. */
+export interface ImportUploaded extends ImportJobDetail {
+  /** Our guess of which column is which; edit and send to PUT /imports/:id/mapping. */
+  suggestedMapping: Partial<Record<ImportField, string>>;
+  sample: { rowNumber: number; raw: Record<string, string> }[];
+}
+
+/** What a checked row will create. */
+export interface ImportRowValues {
+  fullName: string;
+  /** E.164, e.g. "+250788123456". */
+  phone: string;
+  email: string | null;
+  gender: Gender | null;
+  dateOfBirth: CalendarDate | null;
+  address: string | null;
+  emergencyContactName: string | null;
+  emergencyContactPhone: string | null;
+  registrationDate: CalendarDate;
+  branchId: string | null;
+  notes: string | null;
+  membership: { planKey: string; planName: string; startDate: CalendarDate; endDate: CalendarDate; price: number } | null;
+  payment: { amount: number; method: PaymentMethod; methodOther: string | null; paidOn: CalendarDate; reference: string | null } | null;
+}
+
+export interface ImportRowView {
+  /** Row in the sheet (header = 1). */
+  rowNumber: number;
+  status: ImportRowStatus;
+  /** header → cell text. */
+  raw: Record<string, string>;
+  /** Fixes typed in review (field → text). */
+  overrides: Record<string, string | null> | null;
+  normalized: ImportRowValues | null;
+  /** field → problem ("_" = the whole row, e.g. why it failed). */
+  errors: Record<string, string> | null;
+  /** "Member M00012 Jane Doe" or "Row 5". */
+  duplicateOf: string | null;
+  memberId: string | null;
+  subscriptionId: string | null;
+  paymentId: string | null;
+}
+
+/** PATCH /imports/:id/rows/:rowNumber */
+export interface ImportRowUpdated {
+  row: ImportRowView;
+  job: ImportJobDetail;
+}
+
+// ---------- Expenses ----------
+
+/** GET /expense-categories (items), POST, PATCH, POST …/starter-set (list). */
+export interface ExpenseCategory {
+  id: string;
+  name: string;
+  isActive: boolean;
+}
+
+/**
+ * An expense. Without expenses.manage you only see your own. `can` says what the viewer may do
+ * now. `paidAt` on a DRAFT is when the recorder said they paid (petty cash); approving then makes it PAID.
+ */
+export interface Expense {
+  id: string;
+  description: string;
+  amount: number;
+  currency: string;
+  /** Day the cost belongs to. */
+  expenseDate: CalendarDate;
+  status: ExpenseStatus;
+  category: Ref | null;
+  branch: Ref | null;
+  vendorName: string | null;
+  paymentMethod: PaymentMethod | null;
+  reference: string | null;
+  notes: string | null;
+  receiptUrl: string | null;
+  paidAt: IsoDateTime | null;
+  recordedBy: string | null;
+  approvedBy: string | null;
+  approvedAt: IsoDateTime | null;
+  paidBy: string | null;
+  voidedAt: IsoDateTime | null;
+  voidedBy: string | null;
+  voidReason: string | null;
+  isMine: boolean;
+  can: { edit: boolean; approve: boolean; pay: boolean; void: boolean };
+  createdAt: IsoDateTime;
+  updatedAt: IsoDateTime;
+}
+
+/** GET /expenses?from&to&status&categoryId&branchId&q (default this month, by expense date). */
+export interface ExpenseList extends Paginated<Expense> {
+  from: CalendarDate;
+  to: CalendarDate;
+  /** Over the dates and filters, by status (ignores the status filter). */
+  totals: { waiting: { count: number; amount: number }; approved: { count: number; amount: number }; paid: { count: number; amount: number }; voided: { count: number; amount: number } };
+}
+
+/**
+ * GET /reports/profit?from&to&groupBy=month|branch|category&branchId (reports.view). Cash basis:
+ * payments when paid, refunds when given back, expenses when paid. month lists every month; for
+ * category, items split expenses only (revenue and profit null) — see totals.
+ */
+export interface ProfitReport {
+  from: CalendarDate;
+  to: CalendarDate;
+  currency: string;
+  groupBy: 'month' | 'branch' | 'category';
+  branchId: string | null;
+  totals: { revenue: number; expenses: number; profit: number };
+  items: { key: string | null; label: string; revenue: number | null; expenses: number; profit: number | null }[];
+}
+
+// ---------- Equipment ----------
+
+/** POST /equipment, PATCH /equipment/:id, POST …/photo; also GET /equipment items. */
+export interface EquipmentItem {
+  id: string;
+  name: string;
+  category: string | null;
+  brand: string | null;
+  model: string | null;
+  serialNumber: string | null;
+  branch: Ref | null;
+  purchaseDate: CalendarDate | null;
+  purchaseCost: number | null;
+  currency: string;
+  warrantyExpiresOn: CalendarDate | null;
+  underWarranty: boolean;
+  serviceIntervalDays: number | null;
+  nextServiceDue: CalendarDate | null;
+  /** OVERDUE, DUE_SOON (within 7 days), OK; null with no schedule or retired. */
+  serviceState: 'OVERDUE' | 'DUE_SOON' | 'OK' | null;
+  /** Negative when overdue. */
+  daysUntilService: number | null;
+  status: EquipmentStatus;
+  /** Open fault reports and planned work. */
+  openIssues: number;
+  notes: string | null;
+  photoUrl: string | null;
+  retiredAt: IsoDateTime | null;
+  createdAt: IsoDateTime;
+  updatedAt: IsoDateTime;
+}
+
+/** GET /equipment?status=in_use|all|ACTIVE|OUT_OF_ORDER|RETIRED&branchId&category&q&serviceDue (equipment.report). */
+export interface EquipmentList {
+  items: EquipmentItem[];
+  /** Whole register, ignoring filters. */
+  counts: { active: number; outOfOrder: number; retired: number; serviceDue: number; openRepairs: number };
+  /** Categories in use. */
+  categories: string[];
+}
+
+/** A fault report, planned service or repair. */
+export interface MaintenanceItem {
+  id: string;
+  equipment: Ref;
+  type: MaintenanceType;
+  status: MaintenanceStatus;
+  description: string;
+  scheduledFor: CalendarDate | null;
+  /** OPEN and planned for an earlier day. */
+  overdue: boolean;
+  reportedBy: string | null;
+  completedOn: CalendarDate | null;
+  completedBy: string | null;
+  cost: number | null;
+  vendorName: string | null;
+  performedBy: string | null;
+  resolution: string | null;
+  /** The expense recorded for its cost. */
+  expenseId: string | null;
+  cancelReason: string | null;
+  createdAt: IsoDateTime;
+}
+
+/** GET /equipment/:id */
+export interface EquipmentDetail extends EquipmentItem {
+  /** Total cost of completed maintenance. */
+  maintenanceCost: number;
+  /** Newest first (up to 200). */
+  maintenance: MaintenanceItem[];
+}
+
+// ---------- Tasks ----------
+
+/** A staff to-do. Without tasks.manage you only see tasks assigned to or created by you. */
+export interface TaskItem {
+  id: string;
+  title: string;
+  description: string | null;
+  status: TaskStatus;
+  priority: TaskPriority;
+  dueDate: CalendarDate | null;
+  /** Open and due before today. */
+  overdue: boolean;
+  dueToday: boolean;
+  repeat: TaskRepeat;
+  /** id is a staff id (GET /staff). */
+  assignedTo: { id: string; name: string } | null;
+  createdBy: string | null;
+  branchId: string | null;
+  member: MemberRef | null;
+  equipment: Ref | null;
+  blockedReason: string | null;
+  completedAt: IsoDateTime | null;
+  completedBy: string | null;
+  completionNote: string | null;
+  cancelReason: string | null;
+  /** The task this one repeats. */
+  previousTaskId: string | null;
+  /** Assigned to the viewer. */
+  isMine: boolean;
+  can: { edit: boolean; changeStatus: boolean; complete: boolean; cancel: boolean };
+  createdAt: IsoDateTime;
+  updatedAt: IsoDateTime;
+}
+
+/** GET /tasks?status=open|all|…&assignedTo=me|unassigned|<staffId>&priority&due=overdue|today|week|none&memberId&equipmentId&branchId&q */
+export interface TaskList extends Paginated<TaskItem> {
+  /** Open tasks the viewer can see, whatever the filters. */
+  counts: { open: number; overdue: number; dueToday: number };
+}
+
+/** POST /tasks/:id/complete. `next` is the new task when it repeats. */
+export interface TaskCompleted {
+  task: TaskItem;
+  next: TaskItem | null;
+}
+
+// ---------- Messaging ----------
+
+/** GET /messaging/status */
+export interface MessagingStatus {
+  /** "twilio", or "log" = not set up, messages only written to the server log. */
+  provider: string;
+  channels: { WHATSAPP: { enabled: boolean; sandbox: boolean }; SMS: { enabled: boolean } };
+  /** Delivery status and STOP replies come back from the provider. */
+  callbacks: boolean;
+  /** Images can be sent on WhatsApp (show "Send QR code on WhatsApp"). Needs PUBLIC_API_URL with Twilio. */
+  images: boolean;
+  dailyLimit: number;
+  sentToday: number;
+}
+
+/** GET / PUT /members/:id/consents — always both channels. */
+export interface MemberConsent {
+  channel: MessageChannel;
+  /** Messages about their own membership (default true; STOP turns it off). */
+  utility: boolean;
+  /** Offers and promotions (default false; opt-in only). */
+  marketing: boolean;
+  /** STAFF, MEMBER_REPLY…; null = never changed. */
+  source: string | null;
+  updatedAt: IsoDateTime | null;
+}
+
+export interface OutboundMessage {
+  id: string;
+  member: MemberRef | null;
+  channel: MessageChannel;
+  purpose: MessagePurpose;
+  to: string;
+  body: string | null;
+  contentSid: string | null;
+  variables: Record<string, string> | null;
+  /** Image sent with it (public for one hour). */
+  mediaUrl: string | null;
+  /** manual, test, qr-code, reminder.… */
+  kind: string;
+  /** SKIPPED = not sent (errorCode says why: NO_CONSENT, CHANNEL_OFF, DAILY_LIMIT…). */
+  status: MessageStatus;
+  provider: string;
+  errorCode: string | null;
+  errorMessage: string | null;
+  sentBy: string | null;
+  sentAt: IsoDateTime | null;
+  deliveredAt: IsoDateTime | null;
+  readAt: IsoDateTime | null;
+  createdAt: IsoDateTime;
+}
+
+/**
+ * POST /members/:id/messages. Errors: 409 NO_CONSENT, CHANNEL_OFF, MEMBER_ARCHIVED; 429
+ * DAILY_LIMIT; 403 for MARKETING without messages.marketing. A provider error is not an HTTP
+ * error: the message comes back FAILED with errorCode / errorMessage.
+ */
+export interface MessageSent extends OutboundMessage {
+  /** Same Idempotency-Key as before: nothing new was sent. */
+  replayed: boolean;
+}
+
+/** GET /messages?from&to&memberId&channel&status&kind (default last 30 days). */
+export interface MessageList extends Paginated<OutboundMessage> {
+  from: CalendarDate;
+  to: CalendarDate;
+  byStatus: Partial<Record<MessageStatus, number>>;
+}
+
+/**
+ * POST /members/:id/qr-code/send. Makes a NEW code (older cards stop working) and sends it as an
+ * image. `qr` is the new code too, so staff can print it if WhatsApp fails (message.status FAILED,
+ * e.g. "not on WhatsApp"). Errors before anything changes: 409 NO_CONSENT, CHANNEL_OFF,
+ * MEMBER_ARCHIVED, MEDIA_NEEDS_PUBLIC_URL; 429 DAILY_LIMIT.
+ */
+export interface MemberQrSent {
+  message: OutboundMessage;
+  qr: MemberQrIssued;
+}
+
+// ---------- Message templates ----------
+
+export interface MessageTemplate {
+  /** Custom templates: their id (for PATCH/DELETE /message-templates/custom/:id); built-ins: null. */
+  id: string | null;
+  key: TemplateKey;
+  name: string;
+  /** Text with {{placeholders}} (see TEMPLATE_PLACEHOLDERS). */
+  body: string;
+  purpose: MessagePurpose;
+  /** Off = not sent (manual sends get 409 TEMPLATE_OFF; reminders skip it). */
+  isActive: boolean;
+  /** Approved WhatsApp template used on WhatsApp instead of the text. */
+  whatsappContentSid: string | null;
+  /** Placeholder for each WhatsApp variable in order ({{1}}, {{2}}…). */
+  whatsappVariables: TemplatePlaceholder[] | null;
+  description: string | null;
+  /** Built-ins: changed by the gym (DELETE /message-templates/:key resets to defaultBody). */
+  isCustomized: boolean;
+  defaultBody: string | null;
+  /** Placeholders used in body. */
+  placeholders: string[];
+}
+
+/** GET /message-templates; also PUT / DELETE /message-templates/:key. */
+export interface MessageTemplateList {
+  /** Always all 8, in a fixed order. */
+  builtins: MessageTemplate[];
+  custom: MessageTemplate[];
+}
+
+/** POST /message-templates/preview */
+export interface TemplatePreview {
+  text: string;
+  /** Known placeholders that are empty for this member (e.g. no plan). */
+  empty: string[];
+  /** Typos: not a placeholder we know. */
+  unknown: string[];
+  length: number;
+}
+
+// ---------- Reminders ----------
+
+/** GET /reminder-rules (items), POST, PATCH /reminder-rules/:id. */
+export interface ReminderRule {
+  id: string;
+  trigger: ReminderTrigger;
+  /** EXPIRING: days before the end (0 = last day); EXPIRED: days after; INACTIVE: days without a visit; BALANCE_DUE: every N days; others 0. */
+  days: number;
+  channel: MessageChannel;
+  /** When WhatsApp is not possible for a member, use SMS. */
+  smsFallback: boolean;
+  /** null = the trigger's built-in message. */
+  templateKey: TemplateKey | null;
+  templateName: string | null;
+  /** Name of the template actually used. */
+  usesTemplate: string;
+  /** Gym-time hour (0–23) from which it goes out. */
+  sendHour: number;
+  isActive: boolean;
+  /** RECEIPT / WELCOME: sent shortly after the event (within 15 minutes), not at the send hour. */
+  immediate: boolean;
+  lastRunOn: CalendarDate | null;
+  /** Sent on lastRunOn. */
+  lastSent: number;
+  createdAt: IsoDateTime;
+  updatedAt: IsoDateTime;
+}
+
+/**
+ * POST /reminders/run. Per rule: candidates found today, sent / failed / skipped (no consent…),
+ * alreadySent (earlier run), retryLater (daily limit or channel off — tried again next run),
+ * waiting (one reminder per member per day). Receipts, welcomes and birthdays are not limited.
+ * With dryRun nothing is sent and `preview` lists up to 50 members with the channel and text.
+ */
+export interface ReminderRunResult {
+  dryRun: boolean;
+  ranAt: IsoDateTime;
+  today: CalendarDate;
+  rules: {
+    ruleId: string;
+    trigger: ReminderTrigger;
+    days: number;
+    /** Why the rule did nothing, e.g. "The template is switched off or missing". */
+    note: string | null;
+    candidates: number;
+    sent: number;
+    failed: number;
+    skipped: number;
+    alreadySent: number;
+    retryLater: number;
+    /** Got another reminder today (max one per member per day: expiring › expired › owing › not visiting); goes out on a later day. */
+    waiting: number;
+    /** channel null = cannot be reached (no consent / channel off). */
+    preview: { member: MemberRef; channel: MessageChannel | null; text: string }[];
+  }[];
+}
+
+// ---------- Member page (pay the gym, then claim) ----------
+
+/** POST /members/:id/page-link: a new personal link (valid 30 days) to copy and share. */
+export interface MemberPageLink {
+  url: string;
+  expiresAt: IsoDateTime;
+}
+
+/** DELETE /members/:id/page-links: how many links were stopped. */
+export interface MemberPageLinksRevoked {
+  ok: boolean;
+  revoked: number;
+}
+
+export interface PortalClaim {
+  id: string;
+  kind: 'RENEW' | 'BALANCE';
+  planName: string | null;
+  amount: number;
+  /** What it cost when they sent it. */
+  expectedAmount: number | null;
+  method: PaymentMethod;
+  /** Transaction ID; null for a plain transfer to a number. */
+  reference: string | null;
+  /** Number the money came from. */
+  payerPhone: string | null;
+  payerName: string | null;
+  paidAt: IsoDateTime;
+  status: 'PENDING' | 'CONFIRMED' | 'REJECTED' | 'CANCELLED';
+  rejectReason: string | null;
+  createdAt: IsoDateTime;
+}
+
+/**
+ * GET /portal/me (header X-Member-Link: <token from /m/<token>>). The member's own page.
+ * Errors: 404 LINK_INVALID / LINK_EXPIRED ("Ask the gym for a new one").
+ */
+export interface PortalMe {
+  gym: { name: string; phone: string; email: string; address: string | null; currency: string };
+  member: { fullName: string; memberNumber: string; phone: string; archived: boolean };
+  membership: { status: MembershipStatus; validUntil: CalendarDate | null; daysLeft: number | null; currentPlan: string | null };
+  /** Latest 5 (not cancelled). */
+  memberships: { planName: string; priceOptionName: string | null; startDate: CalendarDate; endDate: CalendarDate; state: SubscriptionState; price: number; amountPaid: number; balance: number }[];
+  /** Owed on their own memberships. */
+  balance: number;
+  /** Latest 5. */
+  payments: { receiptNumber: string; amount: number; method: PaymentMethod; paidAt: IsoDateTime; paidOn: CalendarDate }[];
+  /** Latest 10 "I paid" claims. */
+  claims: PortalClaim[];
+  /** How to pay the gym (MoMo code, numbers, bank, note); null = the gym does not take payments this way. */
+  payTo: GymPaymentDetails | null;
+  /** "I paid" is possible now (payment details on, not archived, fewer than 3 waiting). */
+  canClaim: boolean;
+  linkExpiresAt: IsoDateTime;
+}
+
+/** GET /portal/plans: plans the gym offers publicly. */
+export interface PortalPlan {
+  id: string;
+  name: string;
+  description: string | null;
+  benefits: string[];
+  options: { id: string; label: string; pricingKind: PricingKind; durationValue: number | null; durationUnit: DurationUnit | null; visitLimit: number | null; price: number; basePrice: number; onSale: boolean; isDefault: boolean }[];
+}
+
+/**
+ * POST /portal/preview {planId | priceOptionId, promotionCode?}: price and dates as the desk would
+ * sell it today (starts after the current membership). 400 PLAN_NOT_AVAILABLE for non-public plans;
+ * PROMOTION_CODE_INVALID for an unknown code (discounts.notApplied says why a code does not apply).
+ */
+export interface PortalPreview {
+  planName: string;
+  option: { id: string; label: string; pricingKind: PricingKind };
+  startDate: CalendarDate;
+  endDate: CalendarDate;
+  listPrice: number;
+  discountAmount: number;
+  /** What to pay. */
+  price: number;
+  discounts: SalePricing;
+}
+
+/**
+ * A claim as staff see it (GET /payment-claims, …/confirm, …/reject). Compare amount with
+ * expectedAmount (`mismatch`) and the reference with the MoMo / bank statement before confirming.
+ */
+export interface PaymentClaim {
+  id: string;
+  member: MemberRef & { phone: string };
+  kind: 'RENEW' | 'BALANCE';
+  planId: string | null;
+  priceOptionId: string | null;
+  planName: string | null;
+  promotionCode: string | null;
+  expectedAmount: number | null;
+  amount: number;
+  mismatch: boolean;
+  method: PaymentMethod;
+  /** Member's transaction ID (null for a transfer to a number); once confirmed without one, the gym's ID typed at confirm. */
+  reference: string | null;
+  /** Number the money came from — match it with the last digits in the gym's "You have received… from NAME (*****915)" message. */
+  payerPhone: string | null;
+  payerName: string | null;
+  paidAt: IsoDateTime;
+  /** Waiting only: other waiting/confirmed claims with the same method and amount within 10 minutes — maybe the same payment. */
+  similarClaimIds: string[];
+  note: string | null;
+  status: 'PENDING' | 'CONFIRMED' | 'REJECTED' | 'CANCELLED';
+  decidedBy: string | null;
+  decidedAt: IsoDateTime | null;
+  rejectReason: string | null;
+  subscriptionId: string | null;
+  paymentId: string | null;
+  createdAt: IsoDateTime;
+}
+
+/** GET /payment-claims?status=PENDING (default)|CONFIRMED|REJECTED|CANCELLED|all&memberId */
+export interface PaymentClaimList extends Paginated<PaymentClaim> {
+  /** Waiting, whatever the filter. */
+  pending: number;
+}
+
+/**
+ * GET /attention: counts for the sidebar badges. A part is null when the caller cannot act on it
+ * (hide that badge). Refetch on the live `change` events: claims → paymentsToConfirm,
+ * refunds → refundRequests, tasks → tasks, invoices / payments → overdueInvoices, equipment → equipmentOutOfOrder.
+ */
+export interface Attention {
+  /** payments.record */
+  paymentsToConfirm: { count: number; amount: number } | null;
+  /** payments.reverse */
+  refundRequests: { count: number; amount: number } | null;
+  /** The caller's own open tasks (all of them with tasks.manage). */
+  tasks: { overdue: number; dueToday: number };
+  /** payments.view; amount = still due. */
+  overdueInvoices: { count: number; amount: number } | null;
+  /** equipment.report */
+  equipmentOutOfOrder: number | null;
+}
+
+// ---------- GymPin plan & billing ----------
+
+/**
+ * On /auth/me. When GymPin is not paid, a platform admin chooses which areas pause (paused):
+ * changes there answer 402 GYM_RESTRICTED (status, area). Seeing data, signing in and paying
+ * GymPin always work. A missing feature answers 402 FEATURE_NOT_IN_PLAN (feature, upgradeTo); a
+ * full limit 402 PLAN_LIMIT (limit, max, used) — extra fields are top-level in the error.
+ */
+export interface GymPlanSummary {
+  /** PREVIEW: show plans as "coming later" (nothing charged). gymPlan is null while OFF. */
+  billing: Exclude<SaasBillingMode, 'OFF'>;
+  /** The gym pays nothing: EARLY_ACCESS (PREVIEW) or FOUNDING_GYM (free forever). Show a "free" note, no billing banners. */
+  freeAccess: SaasFreeAccess | null;
+  /** Lasting discount on its invoices. */
+  discountPercent: number;
+  status: SaasStatus;
+  /** Areas paused now because GymPin is not paid (SAAS_AREA_LABELS); changes there answer 402 GYM_RESTRICTED. */
+  paused: SaasArea[];
+  /** Every area paused: only seeing data and paying GymPin. */
+  readOnly: boolean;
+  plan: { code: string; name: string };
+  features: SaasFeature[];
+  limits: Record<SaasLimit, number | null>;
+  trialEndsAt: CalendarDate | null;
+  /** Including today; null when not trialing. */
+  trialDaysLeft: number | null;
+  /** Open GymPin invoices still to pay. */
+  amountDue: number;
+  dueOn: CalendarDate | null;
+}
+
+/** GET /saas/plans, GET /public/saas-plans (pricing). Prices in RWF before VAT; null limit = unlimited. */
+export interface SaasPlanInfo {
+  id: string;
+  code: string;
+  name: string;
+  description: string | null;
+  monthlyPrice: number;
+  /** Paid once a year. */
+  annualPrice: number;
+  limits: Record<SaasLimit, number | null>;
+  features: SaasFeature[];
+  isPublic: boolean;
+  status: 'ACTIVE' | 'ARCHIVED';
+  sortOrder: number;
+}
+
+export interface SaasPaymentInfo {
+  id: string;
+  amount: number;
+  method: PaymentMethod;
+  reference: string | null;
+  payerPhone: string | null;
+  paidAt: IsoDateTime;
+  note: string | null;
+  /** PENDING = reported by the gym, waiting for GymPin to confirm. */
+  status: 'PENDING' | 'CONFIRMED' | 'REJECTED';
+  rejectReason: string | null;
+  createdAt: IsoDateTime;
+}
+
+export interface SaasInvoiceInfo {
+  id: string;
+  /** e.g. GP-2026-00012 */
+  number: string;
+  /** RENEWAL = next period; UPGRADE = difference for the rest of the period. */
+  kind: 'RENEWAL' | 'UPGRADE' | 'MANUAL';
+  description: string;
+  plan: { code: string; name: string };
+  interval: SaasInterval;
+  periodStart: CalendarDate;
+  periodEnd: CalendarDate;
+  subtotal: number;
+  /** The gym's lasting discount. */
+  discountAmount: number;
+  /** Taken from the gym's GymPin credit. */
+  creditApplied: number;
+  vatRate: number;
+  vatAmount: number;
+  total: number;
+  amountPaid: number;
+  /** Still to pay (0 unless OPEN). */
+  amountDue: number;
+  status: 'OPEN' | 'PAID' | 'VOID';
+  issuedOn: CalendarDate;
+  dueOn: CalendarDate;
+  overdue: boolean;
+  paidAt: IsoDateTime | null;
+  voidReason: string | null;
+  payments: SaasPaymentInfo[];
+}
+
+/** GET /saas/invoices/:id: printable. */
+export interface SaasInvoiceDocument extends SaasInvoiceInfo {
+  billedTo: { name: string; address: string | null; phone: string; email: string };
+  payTo: SaasPayTo;
+}
+
+/** How to pay GymPin (set by platform admins). */
+export interface SaasPayTo {
+  momoPayCode?: string | null;
+  momoPayCodeName?: string | null;
+  momoNumber?: string | null;
+  momoName?: string | null;
+  airtelNumber?: string | null;
+  airtelName?: string | null;
+  bankName?: string | null;
+  bankAccount?: string | null;
+  bankAccountName?: string | null;
+  note?: string | null;
+}
+
+/**
+ * GET /saas (settings.manage): the gym's GymPin plan, usage and invoices. 404 BILLING_OFF while
+ * billing is OFF (hide the page). PREVIEW / founding gym: freeAccess set, nothing to pay; plan
+ * changes and payments answer 409 BILLING_NOT_ACTIVE.
+ */
+export interface SaasOverview {
+  billing: SaasBillingMode;
+  freeAccess: SaasFreeAccess | null;
+  discountPercent: number;
+  status: SaasStatus;
+  /** Areas paused now (not paid). */
+  paused: SaasArea[];
+  readOnly: boolean;
+  /** What pauses if an invoice stays unpaid after the grace days (for the overdue warning). */
+  pausedIfUnpaid: SaasArea[];
+  /** Overdue / unpaid: the subscription ends on this day if still unpaid (data kept); null = no end date. */
+  endsIfUnpaidOn: CalendarDate | null;
+  plan: SaasPlanInfo;
+  interval: SaasInterval;
+  trialEndsAt: CalendarDate | null;
+  trialDaysLeft: number | null;
+  currentPeriodStart: CalendarDate | null;
+  currentPeriodEnd: CalendarDate | null;
+  /** Ends at the end of the period (POST /saas/resume to undo). */
+  cancelAtPeriodEnd: boolean;
+  /** A downgrade / interval change from `from`. */
+  scheduledChange: { plan: { code: string; name: string }; interval: SaasInterval; from: CalendarDate | null } | null;
+  creditBalance: number;
+  usage: Record<SaasLimit, number>;
+  limits: Record<SaasLimit, number | null>;
+  /** Already above a limit (after a downgrade): adding more is blocked. */
+  overLimits: SaasLimit[];
+  /** Latest 12 (not void). */
+  invoices: SaasInvoiceInfo[];
+  amountDue: number;
+  payTo: SaasPayTo;
+  vatRate: number;
+  /** Days after the due date before read-only. */
+  graceDays: number;
+}
+
+/**
+ * POST /saas/change-plan (owner). effective NOW: trial switch or upgrade (an UPGRADE invoice for the
+ * rest of the period); PERIOD_END: downgrade / interval change (scheduledChange). Errors:
+ * 409 OVER_PLAN_LIMITS (over[]), NO_CHANGE; 403 OWNER_ONLY.
+ */
+export interface SaasChangePlanResult extends SaasOverview {
+  effective: 'NOW' | 'PERIOD_END';
+}
+
+/** GET /admin/saas/tenants */
+export interface SaasAdminTenantRow {
+  tenantId: string;
+  gymName: string;
+  gymStatus: TenantStatus;
+  owner: { fullName: string; email: string } | null;
+  status: SaasStatus;
+  plan: { code: string; name: string };
+  interval: SaasInterval;
+  trialEndsAt: CalendarDate | null;
+  currentPeriodEnd: CalendarDate | null;
+  cancelAtPeriodEnd: boolean;
+  members: number;
+  amountDue: number;
+  oldestDueOn: CalendarDate | null;
+  /** Payments the gym reported, waiting for confirmation. */
+  pendingPayments: number;
+  creditBalance: number;
+  /** Founding gym: never charged. */
+  freeForever: boolean;
+  discountPercent: number;
+  dealNote: string | null;
+}
+
+/** GET /admin/saas/tenants/:id (and the answer of every admin action on a gym): all invoices. */
+export interface SaasAdminTenantDetail extends SaasOverview {
+  gym: { id: string; name: string; email: string; phone: string };
+  /**
+   * Most "Remove credit" can take back: unused credit plus credit used on open invoices (those go
+   * back up). Credit used on paid invoices stays. POST /admin/saas/tenants/:id/credit/remove
+   * {amount, reason}; 409 CREDIT_TOO_HIGH (max).
+   */
+  removableCredit: number;
+}
+
+/** GET /admin/saas/payments: reported by gyms, oldest first. */
+export interface SaasPendingPayment extends SaasPaymentInfo {
+  gym: { id: string; name: string };
+  invoice: { id: string; number: string; amountDue: number };
+}
+
+/** GET/PUT /admin/saas/settings */
+export interface SaasSettingsInfo {
+  /** Change with PUT /admin/saas/mode. */
+  mode: SaasBillingMode;
+  trialDays: number;
+  trialPlanCode: string;
+  graceDays: number;
+  /** Days after the due date before an unpaid gym is ended (0 = never). */
+  autoEndAfterDays: number;
+  invoiceDaysBefore: number;
+  vatRate: number;
+  payTo: SaasPayTo;
+  /** Areas paused per status: PAST_DUE (late, within grace), SUSPENDED (after grace), CANCELLED (ended). */
+  restrictions: SaasRestrictions;
+}
+
+/** GET /admin/saas/plans: every plan, with how many gyms use it. */
+export interface SaasAdminPlan extends SaasPlanInfo {
+  gyms: number;
+}
+
+/** PUT /admin/saas/mode */
+export interface SaasModeResult {
+  mode: SaasBillingMode;
+  previous: SaasBillingMode;
+  /** Gyms that started a fresh trial (when turned ON). */
+  gymsStarted: number;
 }
