@@ -37,3 +37,14 @@ contact form — unauthenticated, only exposes gyms that opted in). `src/shared/
 - Sessions are opaque tokens stored hashed (httpOnly SameSite=Lax cookie, revocable); bcrypt
   passwords; rate limits of 300/min per IP and 10/min on login/registration/invitations; mutations
   require an `X-Requested-With` header (CSRF).
+
+## Tests
+
+```bash
+pnpm test
+```
+
+Runs the API end to end against a separate database (`<your database>_test`, created and emptied
+automatically; tests refuse any database whose name does not end in `_test`). No messages or emails
+are sent. Run one file again without resetting: `pnpm test:only .test-dist/test/money.test.js`.
+Add a test with every feature and every bug fix (see `test/harness.ts` for helpers).
