@@ -20,6 +20,8 @@ export type BusEvent = { kind: 'change'; tenantId: string; topics: EventTopic[] 
 export class EventsService implements OnModuleInit, OnModuleDestroy {
   private readonly log = new Logger(EventsService.name);
   private readonly bus = new Subject<BusEvent>();
+  /** Fires when the server shuts down: open streams end so the server can stop (and restart). */
+  readonly closing = new Subject<void>();
   private client: Client | null = null;
   private stopped = false;
   private retryMs = 1000;
@@ -33,6 +35,8 @@ export class EventsService implements OnModuleInit, OnModuleDestroy {
 
   async onModuleDestroy() {
     this.stopped = true;
+    this.closing.next();
+    this.closing.complete();
     this.bus.complete();
     await this.client?.end().catch(() => undefined);
   }

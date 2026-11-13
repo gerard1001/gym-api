@@ -7,6 +7,7 @@ import { EventsModule } from './events/events.module';
 import { MailModule } from './mail/mail.service';
 import { SaasModule } from './saas/saas.module';
 import { SaasGuard } from './saas/saas.guard';
+import { GracefulShutdown } from './common/graceful-shutdown';
 import { FilesModule } from './files/files.module';
 import { AuthGuard } from './common/auth.guard';
 import { CsrfGuard } from './common/csrf.guard';
@@ -164,6 +165,7 @@ import { PublicController } from './public/public.controller';
     { provide: APP_GUARD, useClass: AuthGuard },
     { provide: APP_GUARD, useClass: SaasGuard },
     { provide: APP_FILTER, useClass: AllExceptionsFilter },
+    GracefulShutdown,
   ],
 })
 export class AppModule {}

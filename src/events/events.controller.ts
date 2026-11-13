@@ -1,5 +1,5 @@
 import { Controller, Get, Header, HttpStatus, type MessageEvent, Sse } from '@nestjs/common';
-import { bufferTime, concat, defer, endWith, filter, finalize, from, interval, map, merge, mergeMap, type Observable, of, takeWhile } from 'rxjs';
+import { bufferTime, concat, defer, EMPTY, filter, finalize, from, interval, map, merge, mergeMap, type Observable, of, takeWhile } from 'rxjs';
 import type { EventTopic, LiveEventData, LiveEventName } from '../shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { AppError } from '../common/errors';
@@ -77,15 +77,24 @@ export class EventsController {
       filter((ok) => !ok),
     );
 
-    const live = merge(changed, resync, ping, ended.pipe(map(() => null)));
+    // Server shutting down: end with `resync` so the browser reconnects (to the new server) and refetches.
+    const closing = this.events.closing.pipe(map(() => 'closing' as const));
+    const live = merge(changed, resync, ping, ended.pipe(map(() => null)), closing);
     return defer(() => {
       open.set(sessionId, (open.get(sessionId) ?? 0) + 1);
+      let signedOut = false;
       return concat(
         of(event('ready', [], 5000)),
         live.pipe(
-          takeWhile((e): e is MessageEvent => e !== null),
-          endWith(event('ended')),
+          // Server shutting down: just end; the browser reconnects to the new server.
+          takeWhile((e): e is MessageEvent | null => e !== 'closing'),
+          // Signed out / access removed: say `ended` (the browser stops reconnecting).
+          takeWhile((e): e is MessageEvent => {
+            if (e === null) signedOut = true;
+            return e !== null;
+          }),
         ),
+        defer(() => (signedOut ? of(event('ended')) : EMPTY)),
       );
     }).pipe(
       finalize(() => {
