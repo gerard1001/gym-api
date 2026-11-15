@@ -3076,3 +3076,58 @@ export interface PortalMessage {
   sentAt: IsoDateTime | null;
   createdAt: IsoDateTime;
 }
+
+// ---------- Door offline (staff app) ----------
+
+/**
+ * GET /attendance/door-list: everything the staff app needs to run the door without internet.
+ * Refresh whenever online (e.g. every 15 minutes and on opening the door screen); statuses are
+ * as of `today` and ignore opening hours. App cards (GPA1.<session>.<member id>…): the member id
+ * is the 3rd dot-separated part, base64url of the 16 uuid bytes. Printed cards (GP1-…): look up
+ * sha256 hex of the scanned text in `printedCards`.
+ */
+export interface DoorList {
+  generatedAt: IsoDateTime;
+  today: CalendarDate;
+  policies: { expired: DoorPolicy; owing: DoorPolicy };
+  members: DoorListMember[];
+  printedCards: { codeHash: string; memberId: string }[];
+}
+
+export interface DoorListMember {
+  id: string;
+  memberNumber: string;
+  fullName: string;
+  photoUrl: string | null;
+  branchId: string | null;
+  /** What the door says today under the gym's rules (opening hours not included). */
+  status: DoorStatus;
+  allowed: boolean;
+  warning: boolean;
+  blocked: boolean;
+  message: string;
+  validUntil: CalendarDate | null;
+}
+
+/**
+ * Per scan of POST /attendance/offline-sync. RECORDED = visit saved at scannedAt;
+ * ALREADY_SYNCED = this id was uploaded before (safe to retry); DUPLICATE_VISIT = a visit is
+ * already recorded within 10 minutes (e.g. checked in online too); INVALID_CODE = the code did
+ * not verify for that time (forged, expired screenshot, signed-out phone): nothing recorded;
+ * TOO_OLD = more than 72 hours ago, or in the future; NOT_FOUND / ARCHIVED = no such member.
+ */
+export interface OfflineScanResult {
+  id: string;
+  result: 'RECORDED' | 'ALREADY_SYNCED' | 'DUPLICATE_VISIT' | 'INVALID_CODE' | 'TOO_OLD' | 'NOT_FOUND' | 'ARCHIVED';
+  message: string;
+  attendanceId: string | null;
+  member: { id: string; fullName: string; memberNumber: string } | null;
+}
+
+/** POST /attendance/offline-sync. Remove RECORDED / ALREADY_SYNCED / DUPLICATE_VISIT from the queue; show the others to staff. */
+export interface OfflineSyncResult {
+  recorded: number;
+  /** Scans that were let in but could not be recorded (worth a look). */
+  problems: number;
+  results: OfflineScanResult[];
+}

@@ -1796,6 +1796,25 @@ export const renewalsCalendarQuerySchema = z
  * POST /attendance/manual (attendance.override): a visit that happened but was not recorded
  * (paper log during a blackout, forgot to scan). Up to 60 days back; never counted twice.
  */
+/** One scan made while the door was offline (staff app queue). Send `qr` or `memberId`. */
+export const offlineScanSchema = z
+  .object({
+    /** The app's own id for this scan (uuid): uploading it twice records it once. */
+    id: z.string().uuid(),
+    qr: z.string().trim().min(8).max(200).optional(),
+    /** Picked from the door list by name. */
+    memberId: z.string().uuid().optional(),
+    /** When it was scanned (the phone's time). */
+    scannedAt: z.string().datetime({ offset: true }),
+    branchId: z.string().uuid().optional(),
+    /** What the staff member did at the door. */
+    letIn: z.boolean().default(true),
+  })
+  .refine((x) => !!x.qr !== !!x.memberId, { message: 'Send qr or memberId', path: ['qr'] });
+
+/** POST /attendance/offline-sync */
+export const offlineSyncSchema = z.object({ scans: z.array(offlineScanSchema).min(1).max(500) });
+
 export const addPastVisitSchema = z.object({
   memberId: z.string().uuid(),
   /** When they came (date and time). */

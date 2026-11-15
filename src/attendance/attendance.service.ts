@@ -1,5 +1,5 @@
 import { ForbiddenException, HttpStatus, Injectable } from '@nestjs/common';
-import type { AttendanceRecord, MemberFreeze, Prisma, Subscription } from '@prisma/client';
+import { Prisma, type AttendanceRecord, type MemberFreeze, type Subscription } from '@prisma/client';
 import type { z } from 'zod';
 import {
   addDays,
@@ -10,6 +10,9 @@ import {
   type attendanceListQuerySchema,
   type CalendarDate,
   type checkInSchema,
+  type offlineScanSchema,
+  type offlineSyncSchema,
+  type OfflineScanResult,
   type DoorPolicy,
   type DoorStatus,
 } from '../shared';
@@ -29,6 +32,9 @@ import { fromDbTime } from '../common/db-values';
 
 /** Repeated check-ins within this window count once (a double scan, or scan + manual). */
 const REPEAT_WINDOW_MS = 10 * 60_000;
+/** How late an offline scan can still be uploaded. */
+const OFFLINE_MAX_HOURS = 72;
+const OPEN: OpeningState = { state: 'OPEN', message: null };
 /** How far back a missed visit can be added. */
 const PAST_VISIT_MAX_DAYS = 60;
 
@@ -69,25 +75,28 @@ export class AttendanceService {
   // ---------- Who is at the door ----------
 
   /** Member from a QR code (only live codes; the code's last use is noted). */
-  private async memberIdFromQr(qr: string) {
-    if (isCardCode(qr)) return this.memberIdFromAppCard(qr);
+  /** `at` = when it was scanned (offline uploads); the code must have been valid then. */
+  private async memberIdFromQr(qr: string, at?: Date) {
+    if (isCardCode(qr)) return this.memberIdFromAppCard(qr, at);
     const code = await this.prisma.db.memberQrCode.findUnique({ where: { tokenHash: sha256(qr.trim()) } });
-    if (!code || code.revokedAt) throw new AppError('QR_INVALID', 'This QR code is not valid. Search the member by name instead.', HttpStatus.NOT_FOUND);
-    await this.prisma.db.memberQrCode.update({ where: { id: code.id }, data: { lastUsedAt: new Date() } });
+    const live = code && (at ? code.createdAt <= at && (!code.revokedAt || code.revokedAt > at) : !code.revokedAt);
+    if (!code || !live) throw new AppError('QR_INVALID', 'This QR code is not valid. Search the member by name instead.', HttpStatus.NOT_FOUND);
+    if (!at) await this.prisma.db.memberQrCode.update({ where: { id: code.id }, data: { lastUsedAt: new Date() } });
     return code.memberId;
   }
 
   /** The app's rotating card (GPA1…): signature, time, the device still signed in, this gym. */
-  private async memberIdFromAppCard(qr: string) {
-    const check = verifyCardCode(qr);
+  private async memberIdFromAppCard(qr: string, at?: Date) {
+    const when = at ?? new Date();
+    const check = verifyCardCode(qr, when.getTime());
     if (!check.ok) {
       if (check.reason === 'EXPIRED') {
         throw new AppError('QR_EXPIRED', 'This code has expired (it changes every 30 seconds). Ask the member to show their card again.', HttpStatus.NOT_FOUND);
       }
       throw new AppError('QR_INVALID', 'This QR code is not valid. Search the member by name instead.', HttpStatus.NOT_FOUND);
     }
-    const session = await this.prisma.system.memberSession.findUnique({ where: { id: check.sessionId }, select: { phone: true, revokedAt: true, expiresAt: true } });
-    if (!session || session.revokedAt || session.expiresAt < new Date()) {
+    const session = await this.prisma.system.memberSession.findUnique({ where: { id: check.sessionId }, select: { phone: true, createdAt: true, revokedAt: true, expiresAt: true } });
+    if (!session || session.createdAt > when || (session.revokedAt && session.revokedAt <= when) || session.expiresAt < when) {
       throw new AppError('QR_INVALID', 'This phone was signed out of GymPin. Ask the member to sign in again, or search by name.', HttpStatus.NOT_FOUND);
     }
     const m = await this.prisma.system.member.findUnique({ where: { id: check.memberId }, select: { tenantId: true, phone: true, archivedAt: true, mergedIntoId: true } });
@@ -391,6 +400,144 @@ export class AttendanceService {
       allowed,
       record: await this.present(record),
     };
+  }
+
+  // ---------- Door offline (staff app) ----------
+
+  /** Everything the staff app needs to run the door without internet (see DoorList). */
+  async doorList() {
+    const tenant = currentTenant();
+    const today = gymToday();
+    const policies = await this.policies();
+    const members = await this.prisma.db.member.findMany({
+      where: { archivedAt: null, mergedIntoId: null },
+      select: { id: true, memberNumber: true, fullName: true, photoPath: true, branchId: true, ...MEMBER_FOR_DOOR },
+      orderBy: { fullName: 'asc' },
+    });
+    const balances = await memberBalances(this.prisma.db, tenant.id, members.map((m) => m.id));
+    const codes = await this.prisma.db.memberQrCode.findMany({ where: { revokedAt: null }, select: { tokenHash: true, memberId: true } });
+    const live = new Set(members.map((m) => m.id));
+    return {
+      generatedAt: new Date(),
+      today,
+      policies: { expired: policies.expired, owing: policies.owing },
+      members: members.map((m) => {
+        const door = this.door(m.subscriptions, balances.get(m.id) ?? 0, today, tenant.expiringSoonDays, policies, OPEN);
+        return {
+          id: m.id,
+          memberNumber: m.memberNumber,
+          fullName: m.fullName,
+          photoUrl: m.photoPath ? `/api/files/${m.photoPath}` : null,
+          branchId: m.branchId,
+          status: door.status,
+          allowed: door.allowed,
+          warning: door.warning,
+          blocked: door.blocked,
+          message: door.message,
+          validUntil: summarize(m.subscriptions, today, tenant.expiringSoonDays).validUntil,
+        };
+      }),
+      printedCards: codes.filter((c) => live.has(c.memberId)).map((c) => ({ codeHash: c.tokenHash, memberId: c.memberId })),
+    };
+  }
+
+  /**
+   * Uploads the scans the staff app queued while offline. Each is recorded at the time it was
+   * scanned, with the code checked for that time; the staff member's decision (letIn) stands.
+   * Safe to resend: a scan id is recorded once.
+   */
+  async syncOffline(input: z.infer<typeof offlineSyncSchema>) {
+    const results: OfflineScanResult[] = [];
+    for (const scan of input.scans) results.push(await this.syncScan(scan));
+    const recorded = results.filter((r) => r.result === 'RECORDED').length;
+    const problems = results.filter((r, i) => input.scans[i].letIn && !['RECORDED', 'ALREADY_SYNCED', 'DUPLICATE_VISIT'].includes(r.result)).length;
+    if (recorded || problems) {
+      await this.audit.log({
+        action: 'attendance.offline_synced',
+        entityType: 'Tenant',
+        entityId: currentTenant().id,
+        summary: `Uploaded ${recorded} offline check-in${recorded === 1 ? '' : 's'}${problems ? ` (${problems} let in without a valid code or member)` : ''}`,
+        after: { recorded, problems, invalid: results.filter((r) => r.result !== 'RECORDED' && r.result !== 'ALREADY_SYNCED').map((r) => ({ id: r.id, result: r.result })) },
+      });
+    }
+    if (recorded) await this.events.publish(currentTenant().id, ['attendance']);
+    return { recorded, problems, results };
+  }
+
+  private async syncScan(scan: z.infer<typeof offlineScanSchema>): Promise<OfflineScanResult> {
+    const out = (result: OfflineScanResult['result'], message: string, extra: Partial<OfflineScanResult> = {}): OfflineScanResult => ({
+      id: scan.id,
+      result,
+      message,
+      attendanceId: null,
+      member: null,
+      ...extra,
+    });
+    const ref = (m: { id: string; fullName: string; memberNumber: string }) => ({ id: m.id, fullName: m.fullName, memberNumber: m.memberNumber });
+    const seen = await this.prisma.db.attendanceRecord.findFirst({ where: { offlineId: scan.id }, include: { member: { select: { id: true, fullName: true, memberNumber: true } } } });
+    if (seen) return out('ALREADY_SYNCED', 'Already uploaded', { attendanceId: seen.id, member: ref(seen.member) });
+    const at = new Date(scan.scannedAt);
+    if (at.getTime() > Date.now() + 5 * 60_000) return out('TOO_OLD', 'The scan time is in the future — check the phone’s clock');
+    if (at.getTime() < Date.now() - OFFLINE_MAX_HOURS * 3_600_000) return out('TOO_OLD', `Offline scans are taken up to ${OFFLINE_MAX_HOURS} hours later — add it as a past visit`);
+    let memberId = scan.memberId;
+    if (!memberId) {
+      try {
+        memberId = await this.memberIdFromQr(scan.qr!, at);
+      } catch (e) {
+        if (e instanceof AppError) return out('INVALID_CODE', e.message);
+        throw e;
+      }
+    }
+    const member = await this.prisma.db.member.findUnique({ where: { id: memberId }, include: MEMBER_FOR_DOOR });
+    if (!member || member.mergedIntoId) return out('NOT_FOUND', 'No such member in this gym');
+    if (member.archivedAt) return out('ARCHIVED', 'This member is archived', { member: ref(member) });
+    const twin = await this.prisma.db.attendanceRecord.findFirst({
+      where: { memberId, allowed: true, voidedAt: null, checkedInAt: { gte: new Date(at.getTime() - REPEAT_WINDOW_MS), lte: new Date(at.getTime() + REPEAT_WINDOW_MS) } },
+    });
+    if (twin && scan.letIn) return out('DUPLICATE_VISIT', 'A visit is already recorded around that time', { attendanceId: twin.id, member: ref(member) });
+    if (scan.branchId) await this.branches.assertBranch(scan.branchId);
+    const branchId = await this.resolveBranch(scan.branchId, member.branchId);
+    const tenant = currentTenant();
+    const day = dateInTimezone(at, tenant.timezone);
+    const balance = (await memberBalances(this.prisma.db, tenant.id, [member.id])).get(member.id) ?? 0;
+    const door = this.door(member.subscriptions, balance, day, tenant.expiringSoonDays, await this.policies(), OPEN);
+    const allowed = scan.letIn;
+    try {
+      const row = await this.prisma.db.$transaction(async (tx) => {
+        let sub = allowed ? door.subscription : null;
+        let visitCounted = false;
+        if (sub?.pricingKind === 'VISIT_PACK' && sub.visitLimit != null) {
+          const used = await tx.subscription.updateMany({ where: { id: sub.id, visitsUsed: { lt: sub.visitLimit } }, data: { visitsUsed: { increment: 1 } } });
+          if (used.count) visitCounted = true;
+          else sub = null;
+        }
+        const r = await tx.attendanceRecord.create({
+          data: {
+            tenantId: tenant.id,
+            memberId: member.id,
+            branchId,
+            subscriptionId: sub?.id ?? null,
+            checkedInAt: at,
+            method: scan.qr ? 'QR' : 'MANUAL',
+            allowed,
+            status: door.status,
+            message: `${door.message} (door offline)`,
+            overrideReason: allowed && door.blocked ? 'Let in while the door was offline' : null,
+            visitCounted,
+            recordedById: ctx().userId ?? null,
+            offlineId: scan.id,
+            syncedAt: new Date(),
+          },
+        });
+        if (allowed && (!member.lastVisitAt || member.lastVisitAt < at)) await tx.member.update({ where: { id: member.id }, data: { lastVisitAt: at } });
+        return r;
+      });
+      return out('RECORDED', allowed ? door.message : 'Turned away (recorded)', { attendanceId: row.id, member: ref(member) });
+    } catch (e) {
+      // The same scan uploaded twice at once.
+      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') return out('ALREADY_SYNCED', 'Already uploaded', { member: ref(member) });
+      throw e;
+    }
   }
 
   /** Undo a check-in made by mistake: it stops counting and a visit-pack visit is given back. */

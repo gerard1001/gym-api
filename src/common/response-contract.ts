@@ -308,6 +308,8 @@ export type Contract = [
   Expect<Same<Returns<MemberAuthController['sessions']>, S.MemberDevice[]>>,
   Expect<Same<Returns<MemberAuthController['registerPush']>, S.PushDeviceRegistered>>,
   Expect<Same<Returns<MemberAuthController['cards']>, S.MemberCards>>,
+  Expect<Same<Returns<AttendanceController['doorList']>, S.DoorList>>,
+  Expect<Same<Returns<AttendanceController['offlineSync']>, S.OfflineSyncResult>>,
   Expect<Same<Returns<MemberAuthController['unregisterPush']>, S.OkResponse>>,
   Expect<Same<Returns<AuthController['registerPush']>, S.PushDeviceRegistered>>,
   Expect<Same<Returns<AuthController['unregisterPush']>, S.OkResponse>>,

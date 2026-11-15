@@ -1453,6 +1453,10 @@ model AttendanceRecord {
   voidedAt       DateTime?        @db.Timestamptz(3)
   voidedById     String?          @db.Uuid
   voidReason     String?
+  /// Scanned while the door was offline: the staff app's own id for the scan (no double upload).
+  offlineId      String?          @db.Uuid
+  /// When an offline scan reached the server (checkedInAt is when it was scanned).
+  syncedAt       DateTime?        @db.Timestamptz(3)
   createdAt      DateTime         @default(now()) @db.Timestamptz(3)
 
   tenant       Tenant        @relation(fields: [tenantId], references: [id])
@@ -1460,6 +1464,7 @@ model AttendanceRecord {
   subscription Subscription? @relation(fields: [subscriptionId], references: [id])
   branch       Branch?       @relation(fields: [branchId], references: [id])
 
+  @@unique([tenantId, offlineId])
   @@index([tenantId, checkedInAt])
   @@index([tenantId, memberId, checkedInAt])
   @@index([subscriptionId])

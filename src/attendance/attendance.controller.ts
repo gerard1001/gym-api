@@ -1,6 +1,6 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
 import type { z } from 'zod';
-import { addPastVisitSchema, attendanceListQuerySchema, checkInSchema, doorStatusQuerySchema, reasonSchema } from '../shared';
+import { addPastVisitSchema, attendanceListQuerySchema, checkInSchema, doorStatusQuerySchema, offlineSyncSchema, reasonSchema } from '../shared';
 import { RequirePermissions } from '../common/decorators';
 import { ZodPipe } from '../common/zod.pipe';
 import { AttendanceService } from './attendance.service';
@@ -14,6 +14,21 @@ export class AttendanceController {
     private readonly attendance: AttendanceService,
     private readonly qr: MemberQrService,
   ) {}
+
+  /** For the staff app to run the door offline: members with today's door status, printed-card hashes. */
+  @Get('attendance/door-list')
+  @RequirePermissions('attendance.checkin')
+  doorList() {
+    return this.attendance.doorList();
+  }
+
+  /** Scans queued while the door was offline; recorded at the time they were scanned. */
+  @Post('attendance/offline-sync')
+  @HttpCode(200)
+  @RequirePermissions('attendance.checkin')
+  offlineSync(@Body(new ZodPipe(offlineSyncSchema)) body: z.infer<typeof offlineSyncSchema>) {
+    return this.attendance.syncOffline(body);
+  }
 
   /** What the door would say for a member or a scanned code, without checking in. */
   @Get('attendance/status')
