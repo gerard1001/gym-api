@@ -2337,3 +2337,44 @@ model TenantSlugAlias {
   @@index([tenantId])
   @@map("tenant_slug_aliases")
 }
+
+// ---------- Member login (phone + code) — for the app and the web ----------
+// Keyed by phone, not by gym: one person may be a member at several gyms with the same number.
+
+/// A one-time login code sent to a phone (only its hash is stored).
+model MemberLoginCode {
+  id         String    @id @default(uuid()) @db.Uuid
+  phone      String    @db.VarChar(20)
+  codeHash   String    @db.VarChar(64)
+  /// SMS | WHATSAPP
+  channel    String    @db.VarChar(10)
+  expiresAt  DateTime  @db.Timestamptz(3)
+  attempts   Int       @default(0)
+  consumedAt DateTime? @db.Timestamptz(3)
+  ip         String?   @db.VarChar(64)
+  createdAt  DateTime  @default(now()) @db.Timestamptz(3)
+
+  @@index([phone, createdAt])
+  @@map("member_login_codes")
+}
+
+/// A signed-in device of a member (phone app or browser).
+model MemberSession {
+  id               String    @id @default(uuid()) @db.Uuid
+  tokenHash        String    @unique @db.VarChar(64)
+  phone            String    @db.VarChar(20)
+  /// The membership (gym) shown by default.
+  selectedMemberId String?   @db.Uuid
+  deviceName       String?   @db.VarChar(120)
+  /// ios | android | web
+  platform         String?   @db.VarChar(10)
+  ip               String?   @db.VarChar(64)
+  userAgent        String?   @db.VarChar(300)
+  createdAt        DateTime  @default(now()) @db.Timestamptz(3)
+  lastUsedAt       DateTime  @default(now()) @db.Timestamptz(3)
+  expiresAt        DateTime  @db.Timestamptz(3)
+  revokedAt        DateTime? @db.Timestamptz(3)
+
+  @@index([phone])
+  @@map("member_sessions")
+}

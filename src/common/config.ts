@@ -5,6 +5,9 @@ export const config = {
   webOrigin: process.env.WEB_ORIGIN ?? 'http://localhost:3000',
   cookieSecure: process.env.COOKIE_SECURE === 'true',
   sessionCookie: 'gym_session',
+  /** Member login (phone + code): cookie name for the web, and how long a device stays signed in. */
+  memberSessionCookie: 'gym_member',
+  memberSessionTtlDays: Number(process.env.MEMBER_SESSION_TTL_DAYS ?? 180),
   /**
    * Proxy hops in front of the API whose X-Forwarded-For entries are trusted, so `req.ip` (rate
    * limits, audit, sessions) is the real client. 1 = one load balancer; browser → LB → Next.js →

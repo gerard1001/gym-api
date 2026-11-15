@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Headers, HttpCode, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Headers, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post, Query, Req } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import type { z } from 'zod';
 import {
@@ -23,6 +23,11 @@ import { BillingArea, RequireFeature } from '../saas/saas.guard';
 import { MemberCalendarService } from '../members/member-calendar.service';
 import { PageService } from '../page/page.service';
 import { GymEventsService } from '../gym-events/gym-events.service';
+import { MemberAuthService } from '../member-auth/member-auth.service';
+import { PrismaService } from '../prisma/prisma.service';
+import { SaasService } from '../saas/saas.service';
+import { AppError } from '../common/errors';
+import type { Request } from 'express';
 import { signedMediaUrl } from '../files/signed-media';
 
 /**
@@ -39,72 +44,94 @@ export class PortalController {
     private readonly calendar: MemberCalendarService,
     private readonly page: PageService,
     private readonly gymEvents: GymEventsService,
+    private readonly memberAuth: MemberAuthService,
+    private readonly prisma: PrismaService,
+    private readonly saas: SaasService,
   ) {}
 
-  /** Runs `fn` as the link's member, in their gym. */
-  private async as<T>(token: string | undefined, fn: (memberId: string, expiresAt: Date) => Promise<T>) {
-    const link = await this.links.resolve(token ?? '');
-    const { status: _status, ...tenant } = link.tenant;
-    return runAsTenant(tenant, () => fn(link.memberId, link.expiresAt));
+  /**
+   * Runs `fn` as the member, in their gym: from a personal link (X-Member-Link), or a signed-in
+   * member (app Bearer gpm_… / web cookie; X-Member-Id picks the gym when they have several).
+   */
+  private async as<T>(req: Request, fn: (memberId: string, expiresAt: Date) => Promise<T>) {
+    const linkToken = req.headers['x-member-link'];
+    if (typeof linkToken === 'string' && linkToken) {
+      const link = await this.links.resolve(linkToken);
+      const { status: _status, ...tenant } = link.tenant;
+      return runAsTenant(tenant, () => fn(link.memberId, link.expiresAt));
+    }
+    const session = await this.memberAuth.require(req);
+    const m = await this.memberAuth.memberFor(req, session);
+    const tenant = await this.prisma.system.tenant.findUniqueOrThrow({
+      where: { id: m.gym.id },
+      select: { id: true, name: true, currency: true, timezone: true, renewalMode: true, expiringSoonDays: true },
+    });
+    if (!(await this.saas.hasFeature(tenant.id, 'member_page')))
+      throw new AppError('FEATURE_NOT_IN_PLAN', 'This gym does not offer the member page', HttpStatus.FORBIDDEN);
+    return runAsTenant(tenant, () => fn(m.memberId, session.expiresAt));
   }
 
   @Get('me')
-  me(@Headers('x-member-link') token?: string) {
-    return this.as(token, (memberId, expiresAt) => this.portal.me(memberId, expiresAt));
+  me(@Req() req: Request) {
+    return this.as(req, (memberId, expiresAt) => this.portal.me(memberId, expiresAt));
   }
 
   /** The member's own calendar (covered / frozen days, visits, classes, payments). */
   @Get('calendar')
-  memberCalendar(@Headers('x-member-link') token: string | undefined, @Query(new ZodPipe(memberCalendarQuerySchema)) q: z.infer<typeof memberCalendarQuerySchema>) {
-    return this.as(token, (memberId) => this.calendar.get(memberId, q));
+  memberCalendar(@Req() req: Request, @Query(new ZodPipe(memberCalendarQuerySchema)) q: z.infer<typeof memberCalendarQuerySchema>) {
+    return this.as(req, (memberId) => this.calendar.get(memberId, q));
   }
 
   /** Upcoming events (public and members-only) with the member's own sign-up. */
   @Get('events')
-  events(@Headers('x-member-link') token: string | undefined) {
-    return this.as(token, (memberId) => this.gymEvents.memberEvents(memberId, signedMediaUrl));
+  events(@Req() req: Request) {
+    return this.as(req, (memberId) => this.gymEvents.memberEvents(memberId, signedMediaUrl));
   }
 
   @Post('events/:id/signup')
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
-  eventSignup(@Headers('x-member-link') token: string | undefined, @Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(memberEventSignupSchema)) body: z.infer<typeof memberEventSignupSchema>) {
-    return this.as(token, (memberId) => this.gymEvents.memberSignUp(memberId, id, body));
+  eventSignup(
+    @Req() req: Request,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body(new ZodPipe(memberEventSignupSchema)) body: z.infer<typeof memberEventSignupSchema>,
+  ) {
+    return this.as(req, (memberId) => this.gymEvents.memberSignUp(memberId, id, body));
   }
 
   @Post('events/:id/cancel')
   @HttpCode(200)
-  eventCancel(@Headers('x-member-link') token: string | undefined, @Param('id', ParseUUIDPipe) id: string) {
-    return this.as(token, (memberId) => this.gymEvents.memberCancel(memberId, id));
+  eventCancel(@Req() req: Request, @Param('id', ParseUUIDPipe) id: string) {
+    return this.as(req, (memberId) => this.gymEvents.memberCancel(memberId, id));
   }
 
   /** The gym's posts for its members (public and members-only). */
   @Get('posts')
-  posts(@Headers('x-member-link') token: string | undefined) {
-    return this.as(token, () => this.page.memberPosts());
+  posts(@Req() req: Request) {
+    return this.as(req, () => this.page.memberPosts());
   }
 
   @Get('plans')
-  plans(@Headers('x-member-link') token?: string) {
-    return this.as(token, () => this.portal.plans());
+  plans(@Req() req: Request) {
+    return this.as(req, () => this.portal.plans());
   }
 
   @Post('preview')
   @HttpCode(200)
-  preview(@Headers('x-member-link') token: string | undefined, @Body(new ZodPipe(portalPreviewSchema)) body: z.infer<typeof portalPreviewSchema>) {
-    return this.as(token, (memberId) => this.portal.preview(memberId, body));
+  preview(@Req() req: Request, @Body(new ZodPipe(portalPreviewSchema)) body: z.infer<typeof portalPreviewSchema>) {
+    return this.as(req, (memberId) => this.portal.preview(memberId, body));
   }
 
   /** "I paid" — for the gym to check and confirm. */
   @Post('claims')
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
-  claim(@Headers('x-member-link') token: string | undefined, @Body(new ZodPipe(portalClaimSchema)) body: z.infer<typeof portalClaimSchema>) {
-    return this.as(token, (memberId) => this.portal.claim(memberId, body));
+  claim(@Req() req: Request, @Body(new ZodPipe(portalClaimSchema)) body: z.infer<typeof portalClaimSchema>) {
+    return this.as(req, (memberId) => this.portal.claim(memberId, body));
   }
 
   @Post('claims/:id/cancel')
   @HttpCode(200)
-  cancel(@Headers('x-member-link') token: string | undefined, @Param('id', ParseUUIDPipe) id: string) {
-    return this.as(token, (memberId) => this.portal.cancelClaim(memberId, id));
+  cancel(@Req() req: Request, @Param('id', ParseUUIDPipe) id: string) {
+    return this.as(req, (memberId) => this.portal.cancelClaim(memberId, id));
   }
 }
 

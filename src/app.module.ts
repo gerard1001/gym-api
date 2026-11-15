@@ -54,6 +54,8 @@ import { PageAdminController } from './page/page-admin.controller';
 import { PageService } from './page/page.service';
 import { GymEventsController } from './gym-events/gym-events.controller';
 import { GymEventsService } from './gym-events/gym-events.service';
+import { MemberAuthController } from './member-auth/member-auth.controller';
+import { MemberAuthService } from './member-auth/member-auth.service';
 import { SearchService } from './search/search.service';
 import { CalendarService } from './calendar/calendar.service';
 import { MemberCalendarService } from './members/member-calendar.service';
@@ -125,6 +127,7 @@ import { PublicController } from './public/public.controller';
     PageController,
     PageAdminController,
     GymEventsController,
+    MemberAuthController,
     AttendanceController,
     ClassesController,
     ImportsController,
@@ -188,6 +191,7 @@ import { PublicController } from './public/public.controller';
     SearchService,
     PageService,
     GymEventsService,
+    MemberAuthService,
   ],
 })
 export class AppModule {}

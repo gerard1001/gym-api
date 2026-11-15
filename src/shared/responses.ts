@@ -2953,3 +2953,64 @@ export interface PageSlugCheck {
   /** Why not (format, reserved, taken, already yours). */
   reason: string | null;
 }
+
+// ---------- Member login (app + web) ----------
+
+/** One gym where the signed-in phone is a member. */
+export interface MemberMembership {
+  memberId: string;
+  fullName: string;
+  memberNumber: string;
+  /** logoUrl: PNG; brandColor only when readable with white text. */
+  gym: { id: string; name: string; slug: string; logoUrl: string | null; brandColor: string | null };
+  membership: { status: MembershipStatus; validUntil: CalendarDate | null; daysLeft: number | null; currentPlan: string | null };
+}
+
+/**
+ * POST /member-auth/code {phone, channel SMS|WHATSAPP}: the same answer whether or not the number
+ * is a member anywhere. 429 CODE_RECENTLY_SENT (retryAfterSeconds) / TOO_MANY_CODES (5 per hour).
+ */
+export interface MemberCodeSent {
+  /** "+250 7** *** 456" */
+  sentTo: string;
+  channel: 'SMS' | 'WHATSAPP';
+  expiresAt: IsoDateTime;
+  resendAfterSeconds: number;
+}
+
+/**
+ * POST /member-auth/verify {phone, code, deviceName?, platform?}. Apps send `X-Client: mobile` and
+ * get `token` (send it as `Authorization: Bearer gpm_…`); browsers get an httpOnly cookie.
+ * 400 CODE_WRONG (attemptsLeft) / CODE_EXPIRED; 403 NO_MEMBERSHIP.
+ */
+export interface MemberLogin {
+  token?: string;
+  tokenType?: 'Bearer';
+  sessionId: string;
+  expiresAt: IsoDateTime;
+  selectedMemberId: string | null;
+  memberships: MemberMembership[];
+}
+
+/**
+ * GET /member-auth/me. Every /portal/* endpoint works signed in (no X-Member-Link): send
+ * X-Member-Id to pick the gym when there are several (else the selected one is used);
+ * 401 MEMBER_UNAUTHENTICATED, 403 MEMBER_REQUIRED (memberships listed).
+ */
+export interface MemberMe {
+  phone: string;
+  selectedMemberId: string | null;
+  sessionId: string;
+  expiresAt: IsoDateTime;
+  memberships: MemberMembership[];
+}
+
+/** GET /member-auth/sessions: the member's signed-in devices. */
+export interface MemberDevice {
+  id: string;
+  current: boolean;
+  deviceName: string | null;
+  platform: 'ios' | 'android' | 'web' | null;
+  createdAt: IsoDateTime;
+  lastUsedAt: IsoDateTime;
+}

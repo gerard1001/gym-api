@@ -1975,3 +1975,20 @@ export const pageSlug = z
   .regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, 'Use lowercase letters, numbers and single hyphens (e.g. kacyiru-wellness)');
 /** PUT /page/slug */
 export const pageSlugSchema = z.object({ slug: pageSlug });
+
+// ---------- Member login (app + web) ----------
+/** POST /member-auth/code: send a 6-digit login code (SMS by default). */
+export const memberCodeRequestSchema = z.object({
+  phone: phoneSchema,
+  channel: z.enum(['SMS', 'WHATSAPP']).default('SMS'),
+});
+/** POST /member-auth/verify */
+export const memberVerifySchema = z.object({
+  phone: phoneSchema,
+  code: z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit code'),
+  /** e.g. "Aline's iPhone" (shown in the list of signed-in devices). */
+  deviceName: optionalText(120),
+  platform: z.enum(['ios', 'android', 'web']).optional(),
+});
+/** POST /member-auth/select: which gym (membership) to show by default. */
+export const memberSelectSchema = z.object({ memberId: z.string().uuid() });

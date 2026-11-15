@@ -10934,6 +10934,245 @@
           "response": []
         }
       ]
+    },
+    {
+      "name": "Member login (app)",
+      "item": [
+        {
+          "name": "Send login code",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/member-auth/code",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "member-auth",
+                "code"
+              ]
+            },
+            "description": "Same answer for any number. In dev the code is in the server log.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"phone\": \"0788123456\",\n  \"channel\": \"SMS\"\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Verify code (app)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Client",
+                "value": "mobile"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/member-auth/verify",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "member-auth",
+                "verify"
+              ]
+            },
+            "description": "With X-Client: mobile you get token (gpm_…). Save it as memberToken.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"phone\": \"0788123456\",\n  \"code\": \"123456\",\n  \"deviceName\": \"Aline's phone\",\n  \"platform\": \"android\"\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Me (memberships)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{memberToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/member-auth/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "member-auth",
+                "me"
+              ]
+            },
+            "description": ""
+          },
+          "response": []
+        },
+        {
+          "name": "Choose gym",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{memberToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/member-auth/select",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "member-auth",
+                "select"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"memberId\": \"{{memberId}}\"\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "My devices",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{memberToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/member-auth/sessions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "member-auth",
+                "sessions"
+              ]
+            },
+            "description": ""
+          },
+          "response": []
+        },
+        {
+          "name": "Sign a device out",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{memberToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/member-auth/sessions/{{memberSessionId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "member-auth",
+                "sessions",
+                "{{memberSessionId}}"
+              ]
+            },
+            "description": ""
+          },
+          "response": []
+        },
+        {
+          "name": "Log out",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{memberToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/member-auth/logout",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "member-auth",
+                "logout"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Portal as signed-in member",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/portal/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "portal",
+                "me"
+              ]
+            },
+            "description": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{memberToken}}"
+              },
+              {
+                "key": "X-Member-Id",
+                "value": "{{memberId}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "\"Any /portal/* works with the member token; X-Member-Id picks the gym.\""
+            }
+          },
+          "response": []
+        }
+      ]
     }
   ],
   "auth": {
