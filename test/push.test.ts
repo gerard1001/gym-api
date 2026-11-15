@@ -13,7 +13,7 @@ describe('app notifications (push)', () => {
   let member: { id: string; phone: string };
 
   async function login(p: string): Promise<Api> {
-    await t.prisma.system.memberLoginCode.updateMany({ where: { phone: p }, data: { createdAt: new Date(Date.now() - 3_600_000) } });
+    await t.prisma.system.memberLoginCode.updateMany({ where: { phone: p }, data: { createdAt: new Date(Date.now() - 3_700_000) } });
     expectStatus(await t.api.post('/member-auth/code', { phone: p }), 200);
     const row = await t.prisma.system.memberLoginCode.findFirstOrThrow({ where: { phone: p }, orderBy: { createdAt: 'desc' } });
     await t.prisma.system.memberLoginCode.update({ where: { id: row.id }, data: { codeHash: sha256(`${p}:123456`) } });

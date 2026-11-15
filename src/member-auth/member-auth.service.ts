@@ -1,5 +1,6 @@
 import { HttpStatus, Injectable, Logger } from '@nestjs/common';
 import { PushService } from '../push/push.service';
+import { CARD_FORMAT, CARD_STEP_SECONDS, cardPrefix, cardSecret } from './member-card';
 import type { MemberSession } from '@prisma/client';
 import type { Request, Response } from 'express';
 import { randomInt, timingSafeEqual } from 'node:crypto';
@@ -247,6 +248,23 @@ export class MemberAuthService {
     const { count } = await this.db.memberSession.updateMany({ where: { id: sessionId, phone: s.phone, revokedAt: null }, data: { revokedAt: new Date() } });
     if (!count) throw new AppError('NOT_FOUND', 'Device not found', HttpStatus.NOT_FOUND);
     return { revoked: true as const };
+  }
+
+  /**
+   * The membership cards for this device, one per gym: the app keeps them and makes the
+   * rotating QR code offline (see member-card.ts). Refresh when online to update the status.
+   */
+  async cards(req: Request) {
+    const s = await this.require(req);
+    const memberships = await this.memberships(s.phone);
+    return {
+      serverTime: new Date(),
+      format: CARD_FORMAT,
+      stepSeconds: CARD_STEP_SECONDS,
+      macLength: 16 as const,
+      validUntil: s.expiresAt,
+      cards: memberships.map((m) => ({ ...m, prefix: cardPrefix(s.id, m.memberId), secret: cardSecret(s.id, m.memberId).toString('base64url') })),
+    };
   }
 
   /** This device gets app notifications from the member's gyms. */

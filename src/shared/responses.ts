@@ -3012,6 +3012,26 @@ export interface MemberMe {
   memberships: MemberMembership[];
 }
 
+/**
+ * GET /member-auth/cards: this device's membership cards (one per gym). The app stores them and
+ * shows a QR code that changes every `stepSeconds`, made offline:
+ *   step = floor((Date.now() + (serverTime - time of fetch)) / 1000 / stepSeconds)
+ *   mac  = base64url(HMAC-SHA256(base64url-decode(secret), `${prefix}.${step}`)).slice(0, macLength)
+ *   QR   = `${prefix}.${step}.${mac}`
+ * The door scans it into POST /attendance/check-in {qr}. 404 QR_EXPIRED = older than ~1 minute
+ * (a screenshot); QR_INVALID = signed out, another gym, or not a GymPin code. Refetch when
+ * online to update the status shown on the card; the secret only changes with a new sign-in.
+ */
+export interface MemberCards {
+  serverTime: IsoDateTime;
+  format: string;
+  stepSeconds: number;
+  macLength: 16;
+  /** Cards stop working when this device signs out or the sign-in ends. */
+  validUntil: IsoDateTime;
+  cards: (MemberMembership & { prefix: string; secret: string })[];
+}
+
 /** GET /member-auth/sessions: the member's signed-in devices. */
 export interface MemberDevice {
   id: string;

@@ -19,7 +19,7 @@ describe('member login (phone + code) for the app and the web', () => {
     await t.prisma.system.memberLoginCode.update({ where: { id: row.id }, data: { codeHash: sha256(`${p}:123456`) } });
   }
   async function login(p = e164): Promise<Api> {
-    await t.prisma.system.memberLoginCode.updateMany({ where: { phone: p }, data: { createdAt: new Date(Date.now() - 3_600_000) } });
+    await t.prisma.system.memberLoginCode.updateMany({ where: { phone: p }, data: { createdAt: new Date(Date.now() - 3_700_000) } });
     await codeFor(p);
     const r = expectStatus(await t.api.post('/member-auth/verify', { phone: p, code: '123456', deviceName: 'Test phone', platform: 'android' }), 200);
     assert.match(r.token, /^gpm_/);
@@ -105,7 +105,7 @@ describe('member login (phone + code) for the app and the web', () => {
   });
 
   it('browsers get a cookie, not a token', async () => {
-    await t.prisma.system.memberLoginCode.updateMany({ where: { phone: e164 }, data: { createdAt: new Date(Date.now() - 3_600_000) } });
+    await t.prisma.system.memberLoginCode.updateMany({ where: { phone: e164 }, data: { createdAt: new Date(Date.now() - 3_700_000) } });
     await codeFor(e164);
     const res = await fetch(`${t.api.base}/member-auth/verify`, {
       method: 'POST',

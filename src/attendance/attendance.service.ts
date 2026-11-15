@@ -20,6 +20,7 @@ import { ctx, currentTenant, gymToday, hasPermission } from '../common/request-c
 import { fromDbDate, toDbDate } from '../common/db-dates';
 import { zonedDayStart } from '../common/tz';
 import { sha256 } from '../common/crypto';
+import { isCardCode, verifyCardCode } from '../member-auth/member-card';
 import { EventsService } from '../events/events.service';
 import { BranchesService } from '../branches/branches.service';
 import { ACTIVE_FREEZES, freezeOn, memberBalances, summarize } from '../members/membership.util';
@@ -69,10 +70,31 @@ export class AttendanceService {
 
   /** Member from a QR code (only live codes; the code's last use is noted). */
   private async memberIdFromQr(qr: string) {
+    if (isCardCode(qr)) return this.memberIdFromAppCard(qr);
     const code = await this.prisma.db.memberQrCode.findUnique({ where: { tokenHash: sha256(qr.trim()) } });
     if (!code || code.revokedAt) throw new AppError('QR_INVALID', 'This QR code is not valid. Search the member by name instead.', HttpStatus.NOT_FOUND);
     await this.prisma.db.memberQrCode.update({ where: { id: code.id }, data: { lastUsedAt: new Date() } });
     return code.memberId;
+  }
+
+  /** The app's rotating card (GPA1…): signature, time, the device still signed in, this gym. */
+  private async memberIdFromAppCard(qr: string) {
+    const check = verifyCardCode(qr);
+    if (!check.ok) {
+      if (check.reason === 'EXPIRED') {
+        throw new AppError('QR_EXPIRED', 'This code has expired (it changes every 30 seconds). Ask the member to show their card again.', HttpStatus.NOT_FOUND);
+      }
+      throw new AppError('QR_INVALID', 'This QR code is not valid. Search the member by name instead.', HttpStatus.NOT_FOUND);
+    }
+    const session = await this.prisma.system.memberSession.findUnique({ where: { id: check.sessionId }, select: { phone: true, revokedAt: true, expiresAt: true } });
+    if (!session || session.revokedAt || session.expiresAt < new Date()) {
+      throw new AppError('QR_INVALID', 'This phone was signed out of GymPin. Ask the member to sign in again, or search by name.', HttpStatus.NOT_FOUND);
+    }
+    const m = await this.prisma.system.member.findUnique({ where: { id: check.memberId }, select: { tenantId: true, phone: true, archivedAt: true, mergedIntoId: true } });
+    if (!m || m.tenantId !== currentTenant().id) throw new AppError('QR_INVALID', 'This card is for another gym.', HttpStatus.NOT_FOUND);
+    // The number changed on the member's record since this phone signed in.
+    if (m.phone !== session.phone || m.mergedIntoId) throw new AppError('QR_INVALID', 'This card is out of date. Ask the member to sign in again, or search by name.', HttpStatus.NOT_FOUND);
+    return check.memberId;
   }
 
   private async loadMember(memberId: string) {

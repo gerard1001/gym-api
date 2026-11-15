@@ -53,6 +53,21 @@ export const config = {
   },
   /** Signs short-lived image links (members-only post photos). Set in production; random per start otherwise. */
   mediaSigningSecret: process.env.MEDIA_SIGNING_SECRET || require('node:crypto').randomBytes(32).toString('hex'),
+  /**
+   * Derives each app's membership-card secret (rotating QR codes). Must stay the same across
+   * restarts (cards in the app keep working); required in production. Changing it signs every
+   * app card out until the app refreshes its card.
+   */
+  memberCardSecret:
+    process.env.MEMBER_CARD_SECRET ||
+    (process.env.NODE_ENV === 'production'
+      ? (() => {
+          throw new Error('MEMBER_CARD_SECRET is required in production');
+        })()
+      : require('node:crypto')
+          .createHash('sha256')
+          .update(`gympin-dev-card:${process.env.DATABASE_URL ?? ''}`)
+          .digest('hex')),
   /** Background reminder runs (every 15 minutes). false = only "run now" from the API. */
   remindersEnabled: process.env.REMINDERS_ENABLED !== 'false',
 };

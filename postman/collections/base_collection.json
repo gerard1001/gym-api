@@ -11259,6 +11259,30 @@
             "description": "What the gym sent (app, WhatsApp, SMS), 90 days."
           },
           "response": []
+        },
+        {
+          "name": "My membership cards (offline QR)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{memberToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/member-auth/cards",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "member-auth",
+                "cards"
+              ]
+            },
+            "description": "One card per gym: prefix + secret. The app makes a QR that changes every 30 s, offline (see MemberCards in src/shared/responses.ts). Scan it into POST /attendance/check-in {qr}."
+          },
+          "response": []
         }
       ]
     },

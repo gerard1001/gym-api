@@ -35,6 +35,12 @@ export class MemberAuthController {
     return this.auth.me(req);
   }
 
+  /** Membership cards (all gyms) for the offline rotating QR code. */
+  @Get('cards')
+  cards(@Req() req: Request) {
+    return this.auth.cards(req);
+  }
+
   /** The app's Expo push token: this device gets notifications from the member's gyms. */
   @Post('push-device')
   @HttpCode(200)
