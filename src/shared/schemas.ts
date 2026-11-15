@@ -1964,3 +1964,14 @@ export const staffEventSignupSchema = z
   .refine((v) => v.memberId || (v.name && v.phone), { path: ['memberId'], message: 'Choose a member, or enter a name and phone' });
 /** POST /public/events/cancel: a visitor cancels with the link from their email. */
 export const cancelEventSignupSchema = z.object({ token: z.string().trim().min(20).max(100) });
+
+/** The gym page address (gympin.app/gyms/<slug>): 3–40 lowercase letters, digits and single hyphens. */
+export const pageSlug = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .min(3, 'At least 3 characters')
+  .max(40, 'At most 40 characters')
+  .regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, 'Use lowercase letters, numbers and single hyphens (e.g. kacyiru-wellness)');
+/** PUT /page/slug */
+export const pageSlugSchema = z.object({ slug: pageSlug });

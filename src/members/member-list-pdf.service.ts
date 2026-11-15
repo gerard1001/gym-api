@@ -6,6 +6,9 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { currentTenant, gymToday, hasPermission } from '../common/request-context';
 import { memberBalances, presentSubscription, SUBS_FOR_SUMMARY, summarize } from './membership.util';
+import sharp from 'sharp';
+import { StorageService } from '../files/storage.service';
+import { readableAccent } from '../mail/brand';
 
 type Query = z.infer<typeof memberPrintQuerySchema>;
 
@@ -49,7 +52,22 @@ export class MemberListPdfService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    private readonly storage: StorageService,
   ) {}
+
+  /** The gym's logo as PNG (pdfkit cannot read WebP) with its width/height ratio; null without one. */
+  private async logo(logoPath: string | null) {
+    if (!logoPath) return null;
+    const [tenantId, name] = logoPath.split('/');
+    const buf = await this.storage.read(tenantId, name);
+    if (!buf) return null;
+    try {
+      const png = await sharp(buf).resize({ height: 120, fit: 'inside', withoutEnlargement: true }).png().toBuffer({ resolveWithObject: true });
+      return { png: png.data, ratio: png.info.width / png.info.height };
+    } catch {
+      return null;
+    }
+  }
 
   private async rows(q: Query): Promise<{ rows: Row[]; multiBranch: boolean; withPhones: boolean }> {
     const tenant = currentTenant();
@@ -174,7 +192,10 @@ export class MemberListPdfService {
     doc.registerFont('Semi', fontFile(600));
     doc.registerFont('Bold', fontFile(700));
     const INK = '#072327';
-    const ACCENT = '#fd6b22';
+    const brand = await this.prisma.system.tenant.findUniqueOrThrow({ where: { id: tenant.id }, select: { logoPath: true, brandColor: true } });
+    // The gym's colour when it reads well on white paper, else GymPin's tangerine.
+    const ACCENT = readableAccent(brand.brandColor) ?? '#fd6b22';
+    const logo = await this.logo(brand.logoPath);
     const MUTED = '#6b7280';
     const LINE = '#e5e7eb';
     const OWES = '#a01c1c';
@@ -191,8 +212,12 @@ export class MemberListPdfService {
       doc.text(text, x, y, { width: w, height: FONT + 3, align, ellipsis: true, lineGap: 0 });
 
     const header = () => {
+      // Logo (if any) to the left of the gym name.
+      const LOGO_H = 19;
+      const logoW = logo ? Math.min(80, LOGO_H * logo.ratio) : 0;
+      if (logo) doc.image(logo.png, left, MARGIN - 1, { height: LOGO_H, width: logoW });
       doc.font('Bold').fontSize(15).fillColor(INK);
-      line(tenant.name, left, MARGIN, usable);
+      line(tenant.name, left + (logo ? logoW + 8 : 0), MARGIN, usable - (logo ? logoW + 8 : 0));
       const ruleY = MARGIN + 21;
       doc
         .moveTo(left, ruleY)

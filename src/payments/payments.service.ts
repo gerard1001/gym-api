@@ -179,6 +179,7 @@ export class PaymentsService {
         phone: tenant.phone,
         email: tenant.email,
         logoUrl: tenant.logoPath ? `/api/files/${tenant.logoPath}` : null,
+        brandColor: tenant.brandColor,
       },
       receiptNumber: p.receiptNumber,
       status: p.status,

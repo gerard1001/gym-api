@@ -441,6 +441,7 @@ model Tenant {
   galleryImages         GymImage[]
   posts                 GymPost[]
   events                GymEvent[]
+  slugAliases           TenantSlugAlias[]
   eventSignups          EventSignup[]
   postReports           GymPostReport[]
   saasSubscription      TenantSaasSubscription?
@@ -2323,4 +2324,16 @@ model EventSignup {
 
   @@index([eventId, status, createdAt])
   @@map("event_signups")
+}
+
+/// A gym's earlier page address: it keeps working (the page answers with the current slug).
+model TenantSlugAlias {
+  slug      String   @id @db.VarChar(80)
+  tenantId  String   @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@map("tenant_slug_aliases")
 }

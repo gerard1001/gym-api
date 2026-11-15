@@ -277,6 +277,8 @@ export type Contract = [
   Expect<Same<Returns<CalendarController['now']>, S.AttendanceNow>>,
   Expect<Same<Returns<SearchController['find']>, S.GlobalSearch>>,
   Expect<Same<Returns<PageController['get']>, S.GymPageEditor>>,
+  Expect<Same<Returns<PageController['checkSlug']>, S.PageSlugCheck>>,
+  Expect<Same<Returns<PageController['setSlug']>, S.GymPageEditor>>,
   Expect<Same<Returns<PageController['update']>, S.GymPageEditor>>,
   Expect<Same<Returns<PageController['addImage']>, S.GymPageEditor>>,
   Expect<Same<Returns<PageController['updateTrainer']>, S.GymPageEditor>>,

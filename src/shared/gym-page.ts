@@ -63,3 +63,10 @@ export const EVENT_STATUSES = ['DRAFT', 'PUBLISHED', 'CANCELLED'] as const;
 export type EventStatus = (typeof EVENT_STATUSES)[number];
 export const EVENT_SIGNUP_STATUSES = ['CONFIRMED', 'WAITLISTED', 'CANCELLED', 'ATTENDED', 'NO_SHOW'] as const;
 export type EventSignupStatus = (typeof EVENT_SIGNUP_STATUSES)[number];
+
+/** Page addresses gyms cannot take (they would look official or clash with app routes). */
+export const RESERVED_SLUGS = [
+  'admin', 'api', 'app', 'auth', 'billing', 'blog', 'dashboard', 'docs', 'events', 'gym', 'gyms', 'gympin', 'help', 'login',
+  'logout', 'm', 'map', 'member', 'members', 'new', 'official', 'pricing', 'public', 'register', 'search', 'settings', 'signup',
+  'staff', 'support', 'terms', 'privacy', 'www',
+] as const;

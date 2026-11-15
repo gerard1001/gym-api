@@ -11,6 +11,7 @@ import { newToken, sha256 } from '../common/crypto';
 import { StorageService } from '../files/storage.service';
 import { MailService } from '../mail/mail.service';
 import * as emails from '../mail/emails';
+import { gymBrand } from '../mail/brand';
 
 type Tx = Prisma.TransactionClient;
 type Person = { name: string; phone: string; email?: string | null; guests: number; note?: string | null; memberId?: string | null };
@@ -182,10 +183,12 @@ export class GymEventsService {
     });
     const cancelUrl = result.token ? `${config.webOrigin}/events/cancel?token=${result.token}` : null;
     if (result.row.email) {
+      const brand = await gymBrand(this.db, tenantId);
       await this.mail.send({
         to: { email: result.row.email, name: result.row.name },
         category: 'event-signup',
         ...emails.eventSignup({
+          brand,
           name: result.row.name,
           gymName: tenant.name,
           title: result.e.title,
@@ -231,6 +234,7 @@ export class GymEventsService {
   }
 
   private async tellPromoted(tenant: { name: string; timezone: string }, e: GymEvent, promoted: EventSignup[]) {
+    const brand = promoted.some((s) => s.email) ? await gymBrand(this.db, e.tenantId) : undefined;
     for (const s of promoted) {
       if (!s.email) continue;
       // A fresh cancel link (the old one still works: it is the same sign-up).
@@ -240,6 +244,7 @@ export class GymEventsService {
         to: { email: s.email, name: s.name },
         category: 'event-promoted',
         ...emails.eventPromoted({
+          brand,
           name: s.name,
           gymName: tenant.name,
           title: e.title,
@@ -431,12 +436,13 @@ export class GymEventsService {
       reason,
     });
     if (e.status === 'PUBLISHED') {
+      const brand = await gymBrand(this.db, e.tenantId);
       for (const s of affected) {
         if (!s.email) continue;
         await this.mail.send({
           to: { email: s.email, name: s.name },
           category: 'event-cancelled',
-          ...emails.eventCancelled({ name: s.name, gymName: tenant.name, title: e.title, when: this.when(e, tenant.timezone), reason }),
+          ...emails.eventCancelled({ brand, name: s.name, gymName: tenant.name, title: e.title, when: this.when(e, tenant.timezone), reason }),
         });
       }
     }

@@ -7,6 +7,8 @@ import {
   type galleryOrderSchema,
   type GymAmenity,
   type gymPageSchema,
+  pageSlug,
+  RESERVED_SLUGS,
   type gymPostListQuerySchema,
   type gymPostSchema,
   type PostVisibility,
@@ -21,8 +23,11 @@ import { ctx, currentTenant } from '../common/request-context';
 import { zonedDayStart } from '../common/tz';
 import { StorageService } from '../files/storage.service';
 import { signedMediaUrl } from '../files/signed-media';
+import QRCode from 'qrcode';
 
 const MAX_GALLERY = 24;
+/** Earlier addresses kept working (oldest dropped beyond this). */
+const MAX_ALIASES = 10;
 const MAX_POST_IMAGES = 4;
 
 export type PostStatus = 'DRAFT' | 'SCHEDULED' | 'PUBLISHED' | 'EXPIRED' | 'HIDDEN';
@@ -78,6 +83,8 @@ export class PageService {
       isListed: t.isListed,
       /** Where visitors see it (when listed). */
       publicUrl: `${config.webOrigin}/gyms/${t.slug}`,
+      /** Earlier addresses that still lead to the page. */
+      oldAddresses: (await this.prisma.system.tenantSlugAlias.findMany({ where: { tenantId: t.id }, orderBy: { createdAt: 'desc' }, select: { slug: true } })).map((a) => a.slug),
       logoUrl: this.staffUrl(t.logoPath),
       coverUrl: this.staffUrl(t.coverImagePath),
       amenities: t.amenities as GymAmenity[],
@@ -120,6 +127,54 @@ export class PageService {
       summary: `Updated the gym page (${Object.keys(data).join(', ')})`,
     });
     return this.get();
+  }
+
+  // ---------- Page address ----------
+
+  /** Is this address free for the current gym? */
+  async checkSlug(raw: string) {
+    const parsed = pageSlug.safeParse(raw);
+    if (!parsed.success) return { slug: raw, available: false, reason: parsed.error.issues[0].message };
+    const slug = parsed.data;
+    const tenantId = currentTenant().id;
+    if ((RESERVED_SLUGS as readonly string[]).includes(slug)) return { slug, available: false, reason: 'This address is reserved' };
+    const [owner, alias] = await Promise.all([
+      this.prisma.system.tenant.findUnique({ where: { slug }, select: { id: true } }),
+      this.prisma.system.tenantSlugAlias.findUnique({ where: { slug }, select: { tenantId: true } }),
+    ]);
+    if (owner?.id === tenantId) return { slug, available: false, reason: 'This is already your address' };
+    if (owner || (alias && alias.tenantId !== tenantId)) return { slug, available: false, reason: 'Another gym uses this address' };
+    return { slug, available: true, reason: null };
+  }
+
+  /** Changes the page address; the old one keeps working (it points to the new one). */
+  async setSlug(raw: string) {
+    const check = await this.checkSlug(raw);
+    if (!check.available) throw new AppError('SLUG_TAKEN', check.reason ?? 'Not available', HttpStatus.CONFLICT, { fieldErrors: { slug: check.reason } });
+    const tenantId = currentTenant().id;
+    const t = await this.prisma.system.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { slug: true } });
+    try {
+      await this.prisma.system.$transaction(async (tx) => {
+        // Taking back one of our own old addresses: it is no longer an alias.
+        await tx.tenantSlugAlias.deleteMany({ where: { slug: check.slug, tenantId } });
+        await tx.tenantSlugAlias.upsert({ where: { slug: t.slug }, create: { slug: t.slug, tenantId }, update: {} });
+        await tx.tenant.update({ where: { id: tenantId }, data: { slug: check.slug } });
+        const aliases = await tx.tenantSlugAlias.findMany({ where: { tenantId }, orderBy: { createdAt: 'desc' }, select: { slug: true } });
+        if (aliases.length > MAX_ALIASES) await tx.tenantSlugAlias.deleteMany({ where: { slug: { in: aliases.slice(MAX_ALIASES).map((a) => a.slug) } } });
+      });
+    } catch (e) {
+      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') throw new AppError('SLUG_TAKEN', 'Another gym just took this address', HttpStatus.CONFLICT, { fieldErrors: { slug: 'Taken' } });
+      throw e;
+    }
+    await this.audit.log({ action: 'page.address_changed', entityType: 'Tenant', entityId: tenantId, summary: `Changed the page address from ${t.slug} to ${check.slug} (the old one still works)` });
+    return this.get();
+  }
+
+  /** A QR code (PNG) that opens the public page — for posters and the front desk. */
+  async qr() {
+    const t = await this.prisma.system.tenant.findUniqueOrThrow({ where: { id: currentTenant().id }, select: { slug: true } });
+    const png = await QRCode.toBuffer(`${config.webOrigin}/gyms/${t.slug}`, { type: 'png', width: 1024, margin: 2, errorCorrectionLevel: 'M' });
+    return { png, filename: `${t.slug}-qr.png` };
   }
 
   // ---------- Gallery ----------

@@ -730,7 +730,7 @@ export interface InvoicePaid {
 
 /** GET /invoices/:id/document: ready-to-print invoice; `*Label` fields are formatted money ("RWF 30,000"). */
 export interface InvoiceDocument {
-  gym: { name: string; address: string | null; phone: string; email: string; logoUrl: string | null };
+  gym: { name: string; address: string | null; phone: string; email: string; logoUrl: string | null; brandColor: string | null };
   /** Null while DRAFT (print as "Draft"). */
   invoiceNumber: string | null;
   state: InvoiceState;
@@ -1448,7 +1448,8 @@ export interface PaymentCreated extends PaymentDetail {
 
 /** GET /payments/:id/receipt: ready-to-print text; labels are already formatted in the gym's currency. */
 export interface PaymentReceipt {
-  gym: { name: string; address: string | null; phone: string; email: string; logoUrl: string | null };
+  /** brandColor: the gym's accent for the printed receipt (null = default). */
+  gym: { name: string; address: string | null; phone: string; email: string; logoUrl: string | null; brandColor: string | null };
   receiptNumber: string;
   status: PaymentRecordStatus;
   paidAt: IsoDateTime;
@@ -2816,6 +2817,8 @@ export interface GymPageEditor {
   slug: string;
   isListed: boolean;
   publicUrl: string;
+  /** Earlier addresses that still lead to the page (newest first). */
+  oldAddresses: string[];
   logoUrl: string | null;
   coverUrl: string | null;
   amenities: GymAmenity[];
@@ -2941,4 +2944,12 @@ export interface EventSignupInfo {
 export interface GymEventDetail extends GymEventInfo {
   /** Oldest first (= waitlist order). */
   signupList: EventSignupInfo[];
+}
+
+/** GET /page/slug/check?slug=… */
+export interface PageSlugCheck {
+  slug: string;
+  available: boolean;
+  /** Why not (format, reserved, taken, already yours). */
+  reason: string | null;
 }

@@ -1,4 +1,5 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Put, Query, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Put, Query, Res, StreamableFile, UploadedFile, UseInterceptors } from '@nestjs/common';
+import type { Response } from 'express';
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { z } from 'zod';
 import {
@@ -7,6 +8,7 @@ import {
   gymPageSchema,
   gymPostListQuerySchema,
   gymPostSchema,
+  pageSlugSchema,
   staffPageProfileSchema,
   updateGymPostSchema,
 } from '../shared';
@@ -31,6 +33,27 @@ export class PageController {
   @Patch()
   update(@Body(new ZodPipe(gymPageSchema)) body: z.infer<typeof gymPageSchema>) {
     return this.page.update(body);
+  }
+
+  /** Is this page address free? (?slug=) */
+  @Get('slug/check')
+  checkSlug(@Query('slug') slug = '') {
+    return this.page.checkSlug(String(slug).slice(0, 80));
+  }
+
+  /** Change the page address; the old one keeps working. */
+  @Put('slug')
+  setSlug(@Body(new ZodPipe(pageSlugSchema)) body: z.infer<typeof pageSlugSchema>) {
+    return this.page.setSlug(body.slug);
+  }
+
+  /** QR code (PNG, 1024 px) opening the public page. */
+  @Get('qr.png')
+  async qr(@Res({ passthrough: true }) res: Response) {
+    const { png, filename } = await this.page.qr();
+    res.setHeader('Content-Type', 'image/png');
+    res.setHeader('Content-Disposition', `inline; filename="${filename}"`);
+    return new StreamableFile(png);
   }
 
   /** multipart: file (+ optional caption field). Up to 24 photos. */

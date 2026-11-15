@@ -13,6 +13,7 @@ import { ZodPipe } from '../common/zod.pipe';
 import { PrismaService } from '../prisma/prisma.service';
 import { FILE_NAME_RE, StorageService } from '../files/storage.service';
 import { verifyMediaSignature } from '../files/signed-media';
+import sharp from 'sharp';
 import { liveWhere, PageService, type SocialLinks } from '../page/page.service';
 import { GymEventsService } from '../gym-events/gym-events.service';
 
@@ -69,9 +70,17 @@ export class PublicController {
     return rows.map((e) => this.events.presentPublic(e, seats.get(e.id)!, (path) => this.imageUrl(t.slug, path)));
   }
 
-  /** A listed gym by slug, or 404. */
+  /** The gym's current address for `slug`: itself, or the new one when `slug` is an earlier address. */
+  private async canonicalSlug(slug: string): Promise<string | null> {
+    if (!SLUG_RE.test(slug)) return null;
+    const alias = await this.prisma.system.tenantSlugAlias.findUnique({ where: { slug }, select: { tenant: { select: { slug: true } } } });
+    return alias?.tenant.slug ?? slug;
+  }
+
+  /** A listed gym by slug (or an earlier address of it), or 404. */
   private async listedGym(slug: string) {
-    const t = SLUG_RE.test(slug) ? await this.prisma.system.tenant.findFirst({ where: { ...listed, slug } }) : null;
+    const canonical = await this.canonicalSlug(slug);
+    const t = canonical ? await this.prisma.system.tenant.findFirst({ where: { ...listed, slug: canonical } }) : null;
     if (!t) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Gym not found' });
     return t;
   }
@@ -181,9 +190,11 @@ export class PublicController {
 
   @Get('gyms/:slug')
   async gym(@Param('slug') slug: string) {
-    const t = SLUG_RE.test(slug)
+    // An earlier address answers with the gym (its current `slug` tells the page to switch URL).
+    const canonical = await this.canonicalSlug(slug);
+    const t = canonical
       ? await this.prisma.system.tenant.findFirst({
-          where: { ...listed, slug },
+          where: { ...listed, slug: canonical },
           include: {
             branches: {
               where: { status: 'ACTIVE' },
@@ -276,8 +287,7 @@ export class PublicController {
   /** Public promotions running today at a listed gym (name, offer, code, end date). */
   @Get('gyms/:slug/promotions')
   async promotions(@Param('slug') slug: string) {
-    const t = SLUG_RE.test(slug) ? await this.prisma.system.tenant.findFirst({ where: { ...listed, slug } }) : null;
-    if (!t) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Gym not found' });
+    const t = await this.listedGym(slug);
     const today = todayInTimezone(t.timezone);
     const rows = await this.prisma.system.promotion.findMany({
       where: { tenantId: t.id, isPublic: true, status: 'ACTIVE', discount: { status: 'ACTIVE' } },
@@ -299,8 +309,9 @@ export class PublicController {
 
   @Get('gyms/:slug/logo')
   async logo(@Param('slug') slug: string, @Res() res: Response) {
-    if (!SLUG_RE.test(slug)) throw new NotFoundException();
-    const t = await this.prisma.system.tenant.findFirst({ where: { ...listed, slug }, select: { logoPath: true } });
+    const canonical = await this.canonicalSlug(slug);
+    if (!canonical) throw new NotFoundException();
+    const t = await this.prisma.system.tenant.findFirst({ where: { ...listed, slug: canonical }, select: { logoPath: true } });
     if (!t?.logoPath) throw new NotFoundException();
     const [tenantId, name] = t.logoPath.split('/');
     const buf = await this.storage.read(tenantId, name);
@@ -402,6 +413,24 @@ export class PublicController {
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   cancelSignup(@Body(new ZodPipe(cancelEventSignupSchema)) body: z.infer<typeof cancelEventSignupSchema>) {
     return this.events.cancelByToken(body.token);
+  }
+
+  /**
+   * A gym's logo as PNG for emails (email apps such as Outlook cannot show WebP). Keyed by the
+   * gym's id (not guessable), so it also works for gyms not listed in the directory.
+   */
+  @Get('brand/:tenantId/logo.png')
+  async brandLogo(@Param('tenantId', ParseUUIDPipe) tenantId: string, @Res() res: Response) {
+    const t = await this.prisma.system.tenant.findFirst({ where: { id: tenantId, status: 'ACTIVE' }, select: { logoPath: true } });
+    if (!t?.logoPath) throw new NotFoundException();
+    const [owner, name] = t.logoPath.split('/');
+    const buf = await this.storage.read(owner, name);
+    if (!buf) throw new NotFoundException();
+    const png = await sharp(buf).resize({ width: 256, height: 256, fit: 'inside', withoutEnlargement: true }).png().toBuffer();
+    res.setHeader('Content-Type', 'image/png');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.send(png);
   }
 
   /** A short-lived signed image link (members-only post photos on the member page). */

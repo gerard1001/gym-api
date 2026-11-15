@@ -20,6 +20,7 @@ import { BranchesService } from '../branches/branches.service';
 import { MailService } from '../mail/mail.service';
 import { inviteCode, staffInvitation, staffJoined } from '../mail/emails';
 import { maskEmail } from '../mail/mail.service';
+import { gymBrand } from '../mail/brand';
 import { randomInt, timingSafeEqual } from 'node:crypto';
 import { Logger } from '@nestjs/common';
 import { fromDbDate, toDbDate } from '../common/db-dates';
@@ -145,7 +146,7 @@ export class StaffService {
     const mail = await this.mail.send({
       to: { email: invitation.email },
       category: 'staff-invitation',
-      ...staffInvitation({ gymName: tenant.name, inviterName: ctx().userName ?? null, role: invitation.role, branchName: branch?.name ?? null, url: inviteUrl, expiresAt: invitation.expiresAt, hasAccount: !!user }),
+      ...staffInvitation({ brand: await gymBrand(this.prisma.system, tenant.id), gymName: tenant.name, inviterName: ctx().userName ?? null, role: invitation.role, branchName: branch?.name ?? null, url: inviteUrl, expiresAt: invitation.expiresAt, hasAccount: !!user }),
     });
     return {
       id: invitation.id,

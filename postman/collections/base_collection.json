@@ -9842,6 +9842,127 @@
           "response": []
         },
         {
+          "name": "Check page address",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/page/slug/check?slug=kacyiru-wellness",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "page",
+                "slug",
+                "check"
+              ],
+              "query": [
+                {
+                  "key": "slug",
+                  "value": "kacyiru-wellness"
+                }
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "\"Is this address free? (format, reserved, taken, already yours)\""
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Change page address",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/page/slug",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "page",
+                "slug"
+              ]
+            },
+            "description": "The old address keeps working (the public page answers with the new slug).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"slug\": \"kacyiru-wellness\"\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Page QR code (PNG)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/page/qr.png",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "page",
+                "qr.png"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "\"1024 px PNG opening the public page, for posters.\""
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Gym logo for emails (PNG)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/public/brand/{{tenantId}}/logo.png",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "public",
+                "brand",
+                "{{tenantId}}",
+                "logo.png"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "\"Public; PNG for email apps; works for unlisted gyms.\""
+            }
+          },
+          "response": []
+        },
+        {
           "name": "Update page",
           "request": {
             "method": "PATCH",

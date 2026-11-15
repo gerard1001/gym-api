@@ -1,3 +1,4 @@
+import type { GymBrand } from './brand';
 /**
  * The emails GymPin sends. Plain, branded, readable without images; every one has a text version.
  */
@@ -6,6 +7,8 @@ const BRAND = '#F08A4B';
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
 interface Layout {
+  /** Sent on behalf of a gym: its logo, name and colour instead of GymPin's. */
+  brand?: GymBrand;
   preheader: string;
   heading: string;
   /** Paragraphs (plain text, escaped here). */
@@ -16,6 +19,13 @@ interface Layout {
 }
 
 function render(l: Layout) {
+  const ACCENT = l.brand?.color ?? BRAND;
+  const header = l.brand
+    ? l.brand.logoUrl
+      ? `<img src="${esc(l.brand.logoUrl)}" alt="${esc(l.brand.name)}" height="48" style="display:block;height:48px;max-width:220px;border:0;outline:none"><div style="margin-top:8px;font-size:15px;font-weight:600;color:#111827">${esc(l.brand.name)}</div>`
+      : `<span style="color:${ACCENT}">${esc(l.brand.name)}</span>`
+    : 'GymPin';
+  const footer = l.brand ? `Sent by ${esc(l.brand.name)} with GymPin` : 'GymPin · gym management for Rwanda';
   const p = (t: string) => `<p style="margin:0 0 16px;font-size:16px;line-height:24px;color:#1f2937">${esc(t)}</p>`;
   const small = (t: string) => `<p style="margin:0 0 8px;font-size:13px;line-height:20px;color:#6b7280">${esc(t)}</p>`;
   const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(l.heading)}</title></head>
@@ -23,16 +33,16 @@ function render(l: Layout) {
 <span style="display:none;max-height:0;overflow:hidden;opacity:0">${esc(l.preheader)}</span>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f3f4f6;padding:24px 12px"><tr><td align="center">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#ffffff;border-radius:16px;padding:32px 28px">
-<tr><td style="padding-bottom:24px;font-size:20px;font-weight:700;color:${BRAND}">GymPin</td></tr>
+<tr><td style="padding-bottom:24px;font-size:20px;font-weight:700;color:${BRAND}">${header}</td></tr>
 <tr><td><h1 style="margin:0 0 16px;font-size:22px;line-height:30px;color:#111827">${esc(l.heading)}</h1>
 ${l.lines.map(p).join('\n')}
-${l.button ? `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:8px 0 24px"><tr><td style="background:${BRAND};border-radius:10px"><a href="${esc(l.button.url)}" style="display:inline-block;padding:12px 22px;font-size:16px;font-weight:600;color:#ffffff;text-decoration:none">${esc(l.button.label)}</a></td></tr></table>
-${small('If the button does not work, copy this link into your browser:')}<p style="margin:0 0 16px;font-size:13px;line-height:20px;word-break:break-all"><a href="${esc(l.button.url)}" style="color:${BRAND}">${esc(l.button.url)}</a></p>` : ''}
+${l.button ? `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:8px 0 24px"><tr><td style="background:${ACCENT};border-radius:10px"><a href="${esc(l.button.url)}" style="display:inline-block;padding:12px 22px;font-size:16px;font-weight:600;color:#ffffff;text-decoration:none">${esc(l.button.label)}</a></td></tr></table>
+${small('If the button does not work, copy this link into your browser:')}<p style="margin:0 0 16px;font-size:13px;line-height:20px;word-break:break-all"><a href="${esc(l.button.url)}" style="color:${ACCENT}">${esc(l.button.url)}</a></p>` : ''}
 ${(l.after ?? []).map(small).join('\n')}
 </td></tr></table>
-<p style="margin:16px 0 0;font-size:12px;color:#9ca3af">GymPin · gym management for Rwanda</p>
+<p style="margin:16px 0 0;font-size:12px;color:#9ca3af">${footer}</p>
 </td></tr></table></body></html>`;
-  const text = [l.heading, '', ...l.lines.flatMap((x) => [x, '']), ...(l.button ? [`${l.button.label}: ${l.button.url}`, ''] : []), ...(l.after ?? []), '', '— GymPin'].join('\n');
+  const text = [l.heading, '', ...l.lines.flatMap((x) => [x, '']), ...(l.button ? [`${l.button.label}: ${l.button.url}`, ''] : []), ...(l.after ?? []), '', `— ${l.brand?.name ?? 'GymPin'}`].join('\n');
   return { html, text };
 }
 
@@ -81,12 +91,13 @@ export function passwordChanged(name: string | null, how: 'changed' | 'reset') {
 
 const ROLE_LABEL: Record<string, string> = { OWNER: 'owner', ADMIN: 'admin', RECEPTIONIST: 'receptionist', TRAINER: 'trainer' };
 
-export function staffInvitation(p: { gymName: string; inviterName: string | null; role: string; branchName: string | null; url: string; expiresAt: Date; hasAccount: boolean }) {
+export function staffInvitation(p: { brand?: GymBrand; gymName: string; inviterName: string | null; role: string; branchName: string | null; url: string; expiresAt: Date; hasAccount: boolean }) {
   const role = ROLE_LABEL[p.role] ?? p.role.toLowerCase();
   const where = p.branchName ? `${p.gymName} (${p.branchName})` : p.gymName;
   return {
     subject: `${p.inviterName ?? p.gymName} invited you to ${p.gymName} on GymPin`,
     ...render({
+      brand: p.brand,
       preheader: `Join ${p.gymName} as ${role}.`,
       heading: `Join ${p.gymName} on GymPin`,
       lines: [
@@ -256,11 +267,12 @@ export function saasEnded(p: { name: string | null; gymName: string; billingUrl:
 }
 
 // ---------- Events ----------
-export function eventSignup(p: { name: string; gymName: string; title: string; when: string; where: string | null; waitlisted: boolean; guests: number; cancelUrl: string | null }) {
+export function eventSignup(p: { brand?: GymBrand; name: string; gymName: string; title: string; when: string; where: string | null; waitlisted: boolean; guests: number; cancelUrl: string | null }) {
   const who = p.guests ? ` (you + ${p.guests} guest${p.guests === 1 ? '' : 's'})` : '';
   return {
     subject: p.waitlisted ? `You're on the waitlist: ${p.title}` : `You're in: ${p.title}`,
     ...render({
+      brand: p.brand,
       preheader: `${p.gymName} · ${p.when}`,
       heading: p.waitlisted ? `On the waitlist for ${p.title}` : `See you at ${p.title}!`,
       lines: [
@@ -277,10 +289,11 @@ export function eventSignup(p: { name: string; gymName: string; title: string; w
   };
 }
 
-export function eventPromoted(p: { name: string; gymName: string; title: string; when: string; where: string | null; cancelUrl: string | null }) {
+export function eventPromoted(p: { brand?: GymBrand; name: string; gymName: string; title: string; when: string; where: string | null; cancelUrl: string | null }) {
   return {
     subject: `A place opened up: ${p.title}`,
     ...render({
+      brand: p.brand,
       preheader: `You're in! ${p.when}`,
       heading: `Good news, ${first(p.name)} — you're in!`,
       lines: [`A place opened up for ${p.title}, and it's yours.`, `When: ${p.when}`, ...(p.where ? [`Where: ${p.where}`] : []), `Organised by ${p.gymName}.`],
@@ -289,10 +302,11 @@ export function eventPromoted(p: { name: string; gymName: string; title: string;
   };
 }
 
-export function eventCancelled(p: { name: string; gymName: string; title: string; when: string; reason: string }) {
+export function eventCancelled(p: { brand?: GymBrand; name: string; gymName: string; title: string; when: string; reason: string }) {
   return {
     subject: `Cancelled: ${p.title}`,
     ...render({
+      brand: p.brand,
       preheader: p.reason,
       heading: `${p.title} is cancelled`,
       lines: [`Hi ${first(p.name)}, ${p.gymName} had to cancel ${p.title} (${p.when}).`, `Reason: ${p.reason}`, 'We are sorry for the change of plans.'],
