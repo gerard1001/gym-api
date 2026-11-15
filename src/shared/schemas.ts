@@ -6,6 +6,8 @@ import {
   CLASS_STATUSES,
   REMINDER_TRIGGERS,
   MESSAGE_CHANNELS,
+  OUTBOUND_CHANNELS,
+  PUSH_PLATFORMS,
   MESSAGE_PURPOSES,
   MESSAGE_STATUSES,
   TASK_PRIORITIES,
@@ -187,6 +189,8 @@ export const updateTenantSchema = z
     checkInOutsideHours: z.enum(DOOR_POLICIES),
     /** Minutes before opening that already count as open (0–180). */
     checkInGraceMinutes: z.number().int().min(0).max(180),
+    /** Members with the GymPin app get automatic messages as app notifications (free); WhatsApp/SMS when that fails. */
+    pushFirst: z.boolean(),
     /** How members pay the gym directly; shown on the member page. null removes it. */
     paymentDetails: gymPaymentDetailsSchema.nullable(),
   })
@@ -1160,7 +1164,7 @@ export const messageListQuerySchema = z.object({
   from: calendarDate.optional(),
   to: calendarDate.optional(),
   memberId: z.string().uuid().optional(),
-  channel: z.enum(MESSAGE_CHANNELS).optional(),
+  channel: z.enum(OUTBOUND_CHANNELS).optional(),
   status: z.enum(MESSAGE_STATUSES).optional(),
   kind: z.string().trim().max(80).optional(),
   page: z.coerce.number().int().min(1).default(1),
@@ -1992,3 +1996,13 @@ export const memberVerifySchema = z.object({
 });
 /** POST /member-auth/select: which gym (membership) to show by default. */
 export const memberSelectSchema = z.object({ memberId: z.string().uuid() });
+
+/** POST /member-auth/push-device and /auth/push-device: the app's Expo push token. */
+export const pushDeviceSchema = z.object({
+  token: z
+    .string()
+    .trim()
+    .max(200)
+    .regex(/^Expo(nent)?PushToken\[[^\]]{10,}\]$/, 'Not an Expo push token'),
+  platform: z.enum(PUSH_PLATFORMS),
+});

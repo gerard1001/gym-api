@@ -18,6 +18,14 @@ export const config = {
    * Twilio (one platform account for now). Without ACCOUNT_SID + AUTH_TOKEN messages are only
    * written to the server log. WHATSAPP_FROM like "whatsapp:+14155238886" (sandbox) or "+1415…".
    */
+  /**
+   * App notifications through Expo's push service. "expo" (default) or "log" (server log only;
+   * tests). EXPO_ACCESS_TOKEN is only needed when "enhanced push security" is on in Expo.
+   */
+  push: {
+    provider: (process.env.PUSH_PROVIDER ?? (process.env.NODE_ENV === 'test' ? 'log' : 'expo')) === 'log' ? ('log' as const) : ('expo' as const),
+    expoAccessToken: process.env.EXPO_ACCESS_TOKEN ?? '',
+  },
   twilio: {
     accountSid: process.env.TWILIO_ACCOUNT_SID ?? '',
     authToken: process.env.TWILIO_AUTH_TOKEN ?? '',

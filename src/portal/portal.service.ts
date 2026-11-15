@@ -4,6 +4,8 @@ import type { z } from 'zod';
 import {
   createSubscriptionSchema,
   dateInTimezone,
+  formatMoney,
+  PAYMENT_METHOD_LABELS,
   type GymPaymentDetails,
   type portalClaimSchema,
   type portalPreviewSchema,
@@ -17,6 +19,7 @@ import { presentPricing } from '../discounts/pricing';
 import { SubscriptionsService } from '../subscriptions/subscriptions.service';
 import { signedMediaUrl } from '../files/signed-media';
 import { SaasService } from '../saas/saas.service';
+import { PushService } from '../push/push.service';
 
 /** At most this many claims waiting at once per member. */
 const MAX_PENDING = 3;
@@ -34,6 +37,7 @@ export class PortalService {
     private readonly audit: AuditService,
     private readonly subscriptions: SubscriptionsService,
     private readonly saas: SaasService,
+    private readonly push: PushService,
   ) {}
 
   private async paymentDetails() {
@@ -248,6 +252,13 @@ export class PortalService {
         );
         return row;
       });
+      // Staff who can confirm it get a notification in the GymPin app (never fails the claim).
+      const t = currentTenant();
+      void this.push.notifyStaff(t.id, 'payments.record', {
+        title: `${m.fullName} says they paid`,
+        body: `${formatMoney(input.amount, t.currency)} by ${PAYMENT_METHOD_LABELS[input.method]}. Check and confirm.`,
+        data: { kind: 'claim.new', tenantId: t.id, memberId, claimId: c.id },
+      });
       return this.presentClaim(c, await this.planNames([c.planId]));
     } catch (e) {
       if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
@@ -264,5 +275,16 @@ export class PortalService {
     if (c.status !== 'PENDING') throw new AppError('CLAIM_DECIDED', 'The gym already handled this payment', HttpStatus.CONFLICT);
     const u = await this.prisma.db.paymentClaim.update({ where: { id: claimId }, data: { status: 'CANCELLED' } });
     return this.presentClaim(u, await this.planNames([u.planId]));
+  }
+
+  /** What the gym sent this member (app, WhatsApp, SMS) in the last 90 days, newest first. */
+  async messages(memberId: string) {
+    const rows = await this.prisma.db.outboundMessage.findMany({
+      where: { memberId, status: { notIn: ['SKIPPED', 'FAILED', 'QUEUED'] }, createdAt: { gte: new Date(Date.now() - 90 * 86_400_000) } },
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+      select: { id: true, channel: true, kind: true, body: true, sentAt: true, createdAt: true },
+    });
+    return rows;
   }
 }

@@ -11171,6 +11171,155 @@
             }
           },
           "response": []
+        },
+        {
+          "name": "Register push device",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{memberToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/member-auth/push-device",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "member-auth",
+                "push-device"
+              ]
+            },
+            "description": "The app's Expo push token. Automatic messages then come as app notifications.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"token\": \"ExponentPushToken[xxxxxxxxxxxxxxxxxxxxxx]\",\n  \"platform\": \"android\"\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Stop push on this device",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{memberToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/member-auth/push-device",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "member-auth",
+                "push-device"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "My messages (inbox)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{memberToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/portal/messages",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "portal",
+                "messages"
+              ]
+            },
+            "description": "What the gym sent (app, WhatsApp, SMS), 90 days."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Staff app notifications",
+      "item": [
+        {
+          "name": "Register staff push device",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/push-device",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "push-device"
+              ]
+            },
+            "description": "Staff with payments.record get 'says they paid'.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"token\": \"ExponentPushToken[xxxxxxxxxxxxxxxxxxxxxx]\",\n  \"platform\": \"android\"\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Stop staff push",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/push-device",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "push-device"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            }
+          },
+          "response": []
         }
       ]
     }

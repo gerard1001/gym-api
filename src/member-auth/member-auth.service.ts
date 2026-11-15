@@ -1,8 +1,10 @@
 import { HttpStatus, Injectable, Logger } from '@nestjs/common';
+import { PushService } from '../push/push.service';
 import type { MemberSession } from '@prisma/client';
 import type { Request, Response } from 'express';
 import { randomInt, timingSafeEqual } from 'node:crypto';
-import { formatPhone, todayInTimezone } from '../shared';
+import type { z } from 'zod';
+import { formatPhone, todayInTimezone, type pushDeviceSchema } from '../shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { AppError } from '../common/errors';
 import { config } from '../common/config';
@@ -38,7 +40,10 @@ export class MemberAuthService {
   private readonly log = new Logger('MemberAuth');
   private readonly provider = makeProvider();
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly push: PushService,
+  ) {}
 
   private get db() {
     return this.prisma.system;
@@ -242,6 +247,17 @@ export class MemberAuthService {
     const { count } = await this.db.memberSession.updateMany({ where: { id: sessionId, phone: s.phone, revokedAt: null }, data: { revokedAt: new Date() } });
     if (!count) throw new AppError('NOT_FOUND', 'Device not found', HttpStatus.NOT_FOUND);
     return { revoked: true as const };
+  }
+
+  /** This device gets app notifications from the member's gyms. */
+  async registerPush(req: Request, input: z.infer<typeof pushDeviceSchema>) {
+    const s = await this.require(req);
+    return this.push.register({ memberSessionId: s.id }, input);
+  }
+
+  async unregisterPush(req: Request, token?: string) {
+    const s = await this.require(req);
+    return this.push.unregister({ memberSessionId: s.id }, token);
   }
 
   async logout(req: Request, res: Response) {

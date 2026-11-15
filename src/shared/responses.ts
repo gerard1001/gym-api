@@ -10,6 +10,7 @@ import type { CalendarDate } from './dates';
 import type {
   ReminderTrigger,
   MessageChannel,
+  OutboundChannel,
   MessagePurpose,
   MessageStatus,
   TaskPriority,
@@ -199,6 +200,8 @@ export interface TenantSettings {
   checkInOutsideHours: DoorPolicy;
   /** Minutes before opening that already count as open. Default 15. */
   checkInGraceMinutes: number;
+  /** Automatic messages go as app notifications to members with the GymPin app. Default true. */
+  pushFirst: boolean;
   /** How members pay the gym directly (member page); null = not set. */
   paymentDetails: GymPaymentDetails | null;
   logoUrl: string | null;
@@ -2144,7 +2147,10 @@ export interface MessagingStatus {
   /** Images can be sent on WhatsApp (show "Send QR code on WhatsApp"). Needs PUBLIC_API_URL with Twilio. */
   images: boolean;
   dailyLimit: number;
+  /** WhatsApp + SMS sent today (app notifications are free and not counted). */
   sentToday: number;
+  /** App notifications: "expo", or "log" (only written to the server log). */
+  push: { provider: 'expo' | 'log'; pushFirst: boolean; membersWithApp: number };
 }
 
 /** GET / PUT /members/:id/consents — always both channels. */
@@ -2162,7 +2168,8 @@ export interface MemberConsent {
 export interface OutboundMessage {
   id: string;
   member: MemberRef | null;
-  channel: MessageChannel;
+  /** PUSH = GymPin app notification (`to` is the member's phone). */
+  channel: OutboundChannel;
   purpose: MessagePurpose;
   to: string;
   body: string | null;
@@ -3013,4 +3020,39 @@ export interface MemberDevice {
   platform: 'ios' | 'android' | 'web' | null;
   createdAt: IsoDateTime;
   lastUsedAt: IsoDateTime;
+}
+
+// ---------- Push notifications ----------
+
+/**
+ * POST /member-auth/push-device or /auth/push-device {token, platform}: this signed-in device
+ * gets app notifications. Registering the same token again moves it to the current session.
+ * DELETE (same paths) stops them for this session. Signing out stops them too.
+ */
+export interface PushDeviceRegistered {
+  id: string;
+  platform: 'ios' | 'android';
+  createdAt: IsoDateTime;
+}
+
+/**
+ * The `data` an app notification carries, so the app opens the right gym and screen.
+ * Members: kind reminder.* / claim.* / manual; staff: claim.new.
+ */
+export interface PushData {
+  kind: string;
+  tenantId: string;
+  memberId?: string;
+  messageId?: string;
+  claimId?: string;
+}
+
+/** GET /portal/messages: what the gym sent this member (app, WhatsApp, SMS), newest first, 90 days. */
+export interface PortalMessage {
+  id: string;
+  channel: OutboundChannel;
+  kind: string;
+  body: string | null;
+  sentAt: IsoDateTime | null;
+  createdAt: IsoDateTime;
 }

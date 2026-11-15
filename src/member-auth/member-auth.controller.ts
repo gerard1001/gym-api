@@ -2,7 +2,7 @@ import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Post, Re
 import { Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
 import type { z } from 'zod';
-import { memberCodeRequestSchema, memberSelectSchema, memberVerifySchema } from '../shared';
+import { memberCodeRequestSchema, memberSelectSchema, memberVerifySchema, pushDeviceSchema } from '../shared';
 import { Public } from '../common/decorators';
 import { ZodPipe } from '../common/zod.pipe';
 import { MemberAuthService } from './member-auth.service';
@@ -33,6 +33,20 @@ export class MemberAuthController {
   @Get('me')
   me(@Req() req: Request) {
     return this.auth.me(req);
+  }
+
+  /** The app's Expo push token: this device gets notifications from the member's gyms. */
+  @Post('push-device')
+  @HttpCode(200)
+  registerPush(@Body(new ZodPipe(pushDeviceSchema)) body: z.infer<typeof pushDeviceSchema>, @Req() req: Request) {
+    return this.auth.registerPush(req, body);
+  }
+
+  /** No more notifications on this device (optional body {token}; else all of this session's). */
+  @Delete('push-device')
+  @HttpCode(200)
+  unregisterPush(@Req() req: Request, @Body('token') token?: string) {
+    return this.auth.unregisterPush(req, typeof token === 'string' ? token : undefined);
   }
 
   /** Which gym to show by default (members of several gyms). */

@@ -76,6 +76,12 @@ export class PortalController {
     return this.as(req, (memberId, expiresAt) => this.portal.me(memberId, expiresAt));
   }
 
+  /** What the gym sent the member (app notifications, WhatsApp, SMS), newest first, 90 days. */
+  @Get('messages')
+  messages(@Req() req: Request) {
+    return this.as(req, (memberId) => this.portal.messages(memberId));
+  }
+
   /** The member's own calendar (covered / frozen days, visits, classes, payments). */
   @Get('calendar')
   memberCalendar(@Req() req: Request, @Query(new ZodPipe(memberCalendarQuerySchema)) q: z.infer<typeof memberCalendarQuerySchema>) {

@@ -20,6 +20,7 @@ import { makeProvider, mapTwilioStatus, twilioErrorText, type MessageProvider } 
 import { newToken } from '../common/crypto';
 import { TemplatesService } from './templates.service';
 import { SaasService } from '../saas/saas.service';
+import { PushService } from '../push/push.service';
 
 const CHANNELS: MessageChannel[] = ['WHATSAPP', 'SMS'];
 /** Later statuses never go back to earlier ones (callbacks can arrive out of order). */
@@ -58,14 +59,28 @@ export class MessagingService {
     private readonly audit: AuditService,
     private readonly templates: TemplatesService,
     private readonly saas: SaasService,
+    private readonly push: PushService,
   ) {}
+
+  /** WhatsApp + SMS sent today in the gym (app notifications are free and not counted). */
+  private sentToday() {
+    return this.prisma.db.outboundMessage.count({
+      where: { createdAt: { gte: zonedDayStart(gymToday(), currentTenant().timezone) }, status: { not: 'SKIPPED' }, channel: { not: 'PUSH' } },
+    });
+  }
+
+  /** The gym sends automatic messages as app notifications when the member has the app. */
+  private async pushReady(phone: string) {
+    const t = await this.prisma.system.tenant.findUnique({ where: { id: currentTenant().id }, select: { pushFirst: true } });
+    return !!t?.pushFirst && (await this.push.memberHasApp(phone));
+  }
 
   // ---------- Setup ----------
 
   async status() {
     const channels = this.provider.channels();
-    const start = zonedDayStart(gymToday(), currentTenant().timezone);
-    const sentToday = await this.prisma.db.outboundMessage.count({ where: { createdAt: { gte: start }, status: { not: 'SKIPPED' } } });
+    const sentToday = await this.sentToday();
+    const t = await this.prisma.system.tenant.findUniqueOrThrow({ where: { id: currentTenant().id }, select: { pushFirst: true } });
     return {
       /** twilio, or log (messages only written to the server log). */
       provider: this.provider.name,
@@ -79,6 +94,7 @@ export class MessagingService {
       images: channels.includes('WHATSAPP') && this.canSendMedia,
       dailyLimit: config.messagesPerGymPerDay,
       sentToday,
+      push: { provider: this.push.provider.name, pushFirst: t.pushFirst, membersWithApp: await this.push.membersWithApp(currentTenant().id) },
     };
   }
 
@@ -159,7 +175,16 @@ export class MessagingService {
    * throw for manual sends; automated sends (skipQuietly) record them as SKIPPED.
    */
   private async deliver(
-    row: { memberId: string | null; channel: MessageChannel; purpose: MessagePurpose; to: string; body?: string | null; contentSid?: string | null; variables?: Record<string, string> | null; mediaUrl?: string | null },
+    row: {
+      memberId: string | null;
+      channel: MessageChannel | 'PUSH';
+      purpose: MessagePurpose;
+      to: string;
+      body?: string | null;
+      contentSid?: string | null;
+      variables?: Record<string, string> | null;
+      mediaUrl?: string | null;
+    },
     opts: SendOptions,
     blocker: { code: string; message: string; status: number } | null,
   ) {
@@ -169,13 +194,20 @@ export class MessagingService {
       const seen = await this.prisma.db.outboundMessage.findUnique({ where: { tenantId_idempotencyKey: { tenantId: tenant.id, idempotencyKey: opts.idempotencyKey } } });
       if (seen) return { message: seen, replayed: true };
     }
-    // Checks every send must pass, in order.
-    if (!blocker && !this.provider.channels().includes(row.channel)) blocker = { code: 'CHANNEL_OFF', message: `${row.channel === 'WHATSAPP' ? 'WhatsApp' : 'SMS'} is not set up`, status: HttpStatus.CONFLICT };
-    if (!blocker) {
-      const sentToday = await this.prisma.db.outboundMessage.count({ where: { createdAt: { gte: zonedDayStart(gymToday(), tenant.timezone) }, status: { not: 'SKIPPED' } } });
-      if (sentToday >= config.messagesPerGymPerDay) blocker = { code: 'DAILY_LIMIT', message: `The daily limit of ${config.messagesPerGymPerDay} messages is reached`, status: HttpStatus.TOO_MANY_REQUESTS };
+    const isPush = row.channel === 'PUSH';
+    // Checks every send must pass, in order (app notifications are free: no limits).
+    if (!blocker && !isPush && !this.provider.channels().includes(row.channel as MessageChannel))
+      blocker = { code: 'CHANNEL_OFF', message: `${row.channel === 'WHATSAPP' ? 'WhatsApp' : 'SMS'} is not set up`, status: HttpStatus.CONFLICT };
+    if (!blocker && !isPush) {
+      const sentToday = await this.sentToday();
+      if (sentToday >= config.messagesPerGymPerDay)
+        blocker = {
+          code: 'DAILY_LIMIT',
+          message: `The daily limit of ${config.messagesPerGymPerDay} messages is reached`,
+          status: HttpStatus.TOO_MANY_REQUESTS,
+        };
     }
-    if (!blocker) {
+    if (!blocker && !isPush) {
       // The GymPin plan's monthly allowance.
       try {
         await this.saas.assertCanAdd('messages');
@@ -195,7 +227,7 @@ export class MessagingService {
       variables: row.variables ?? Prisma.DbNull,
       mediaUrl: row.mediaUrl ?? null,
       kind,
-      provider: this.provider.name,
+      provider: isPush ? this.push.provider.name : this.provider.name,
       idempotencyKey: opts.idempotencyKey ?? null,
       sentById: ctx().userId ?? null,
     };
@@ -218,7 +250,28 @@ export class MessagingService {
       }
       throw e;
     }
-    const result = await this.provider.send({ channel: row.channel, to: row.to, body: row.body, contentSid: row.contentSid, variables: row.variables, mediaUrl: row.mediaUrl }, this.callbackUrl());
+    if (isPush) {
+      const r = await this.push.sendToPhone(row.to, {
+        title: tenant.name,
+        body: row.body ?? '',
+        data: { kind, tenantId: tenant.id, ...(row.memberId ? { memberId: row.memberId } : {}), messageId: created.id },
+      });
+      const updated = await this.prisma.db.outboundMessage.update({
+        where: { id: created.id },
+        data: r.sent
+          ? { status: 'SENT', sentAt: new Date() }
+          : {
+              status: 'FAILED',
+              errorCode: r.error === 'NO_APP' ? 'NO_APP' : 'PUSH_FAILED',
+              errorMessage: r.error === 'NO_APP' ? 'The member is not signed in to the GymPin app' : (r.error ?? 'Not delivered'),
+            },
+      });
+      return { message: updated, replayed: false };
+    }
+    const result = await this.provider.send(
+      { channel: row.channel as MessageChannel, to: row.to, body: row.body, contentSid: row.contentSid, variables: row.variables, mediaUrl: row.mediaUrl },
+      this.callbackUrl(),
+    );
     const updated = await this.prisma.db.outboundMessage.update({
       where: { id: created.id },
       data: result.ok
@@ -260,10 +313,13 @@ export class MessagingService {
   async assertCanMessage(memberId: string, channel: MessageChannel, purpose: MessagePurpose) {
     const m = await this.member(memberId);
     if (m.archivedAt) throw new AppError('MEMBER_ARCHIVED', 'Restore this member before messaging them', HttpStatus.CONFLICT);
-    if (!(await this.allowed(memberId, channel, purpose))) throw new AppError('NO_CONSENT', `${m.fullName} opted out of ${channel} messages`, HttpStatus.CONFLICT);
-    if (!this.provider.channels().includes(channel)) throw new AppError('CHANNEL_OFF', `${channel === 'WHATSAPP' ? 'WhatsApp' : 'SMS'} is not set up`, HttpStatus.CONFLICT);
-    const sentToday = await this.prisma.db.outboundMessage.count({ where: { createdAt: { gte: zonedDayStart(gymToday(), currentTenant().timezone) }, status: { not: 'SKIPPED' } } });
-    if (sentToday >= config.messagesPerGymPerDay) throw new AppError('DAILY_LIMIT', `The daily limit of ${config.messagesPerGymPerDay} messages is reached`, HttpStatus.TOO_MANY_REQUESTS);
+    if (!(await this.allowed(memberId, channel, purpose)))
+      throw new AppError('NO_CONSENT', `${m.fullName} opted out of ${channel} messages`, HttpStatus.CONFLICT);
+    if (!this.provider.channels().includes(channel))
+      throw new AppError('CHANNEL_OFF', `${channel === 'WHATSAPP' ? 'WhatsApp' : 'SMS'} is not set up`, HttpStatus.CONFLICT);
+    const sentToday = await this.sentToday();
+    if (sentToday >= config.messagesPerGymPerDay)
+      throw new AppError('DAILY_LIMIT', `The daily limit of ${config.messagesPerGymPerDay} messages is reached`, HttpStatus.TOO_MANY_REQUESTS);
     return m;
   }
 
@@ -285,7 +341,10 @@ export class MessagingService {
    * accepts it, else SMS when fallback is on; null when neither works (recorded as a skip by the caller).
    */
   async pickChannel(memberId: string, purpose: MessagePurpose, preferred: MessageChannel, smsFallback: boolean): Promise<MessageChannel | null> {
-    const ok = async (ch: MessageChannel) => this.provider.channels().includes(ch) && (await this.allowed(memberId, ch, purpose));
+    // With the app, the message goes as a notification even when WhatsApp / SMS isn't set up.
+    const m = await this.member(memberId);
+    const app = await this.pushReady(m.phone);
+    const ok = async (ch: MessageChannel) => (app || this.provider.channels().includes(ch)) && (await this.allowed(memberId, ch, purpose));
     if (await ok(preferred)) return preferred;
     if (preferred === 'WHATSAPP' && smsFallback && (await ok('SMS'))) return 'SMS';
     return null;
@@ -309,6 +368,17 @@ export class MessagingService {
       : !ok
         ? { code: 'NO_CONSENT', message: `${m.fullName} does not accept ${msg.purpose === 'MARKETING' ? 'offers' : 'messages'} on ${msg.channel}`, status: HttpStatus.CONFLICT }
         : null;
+    // Members with the app get a notification (free); WhatsApp / SMS only when that fails.
+    // The member's consent for the channel still applies (STOP on WhatsApp stops these too).
+    if (!blocker && msg.body && (await this.pushReady(m.phone))) {
+      const pushed = await this.deliver({ memberId, to: m.phone, purpose: msg.purpose, channel: 'PUSH', body: msg.body }, { skipQuietly: true, ...opts }, null);
+      if (pushed.replayed || pushed.message.status !== 'FAILED') return pushed;
+      return this.deliver(
+        { memberId, to: m.phone, ...msg },
+        { skipQuietly: true, ...opts, idempotencyKey: opts.idempotencyKey ? `${opts.idempotencyKey}:fallback` : null },
+        null,
+      );
+    }
     return this.deliver({ memberId, to: m.phone, ...msg }, { skipQuietly: true, ...opts }, blocker);
   }
 

@@ -17,6 +17,7 @@ import {
   changePasswordSchema,
   forgotPasswordSchema,
   loginSchema,
+  pushDeviceSchema,
   registerGymSchema,
   resetPasswordSchema,
   switchTenantSchema,
@@ -31,6 +32,7 @@ import { notFound } from "../common/errors";
 import { AuditService } from "../audit/audit.service";
 import { AuthService } from "./auth.service";
 import { SessionService } from "./session.service";
+import { PushService } from "../push/push.service";
 
 const STRICT = { default: { limit: 10, ttl: 60_000 } };
 
@@ -46,6 +48,7 @@ export class AuthController {
     private readonly auth: AuthService,
     private readonly sessions: SessionService,
     private readonly audit: AuditService,
+    private readonly push: PushService,
   ) {}
 
   @Post("register-gym")
@@ -217,6 +220,29 @@ export class AuthController {
     const current = id === c.sessionId;
     if (current) this.sessions.clearCookie(res);
     return { ok: true, current };
+  }
+
+  // ---------- App notifications (staff app) ----------
+
+  /** The app's Expo push token: this signed-in device gets staff notifications (e.g. "says they paid"). */
+  @Post("push-device")
+  @NoTenant()
+  @HttpCode(200)
+  registerPush(
+    @Body(new ZodPipe(pushDeviceSchema)) body: z.infer<typeof pushDeviceSchema>,
+  ) {
+    return this.push.register({ sessionId: ctx().sessionId! }, body);
+  }
+
+  /** No more notifications on this device (optional body {token}). */
+  @Delete("push-device")
+  @NoTenant()
+  @HttpCode(200)
+  unregisterPush(@Body("token") token?: string) {
+    return this.push.unregister(
+      { sessionId: ctx().sessionId! },
+      typeof token === "string" ? token : undefined,
+    );
   }
 
   @Post("switch-tenant")

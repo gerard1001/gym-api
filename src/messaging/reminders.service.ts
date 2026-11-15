@@ -24,6 +24,7 @@ import { fromDbDate, toDbDate } from '../common/db-dates';
 import { zonedDayStart } from '../common/tz';
 import { memberBalances, SUBS_FOR_SUMMARY, summarize } from '../members/membership.util';
 import { MessagingService, RetryLater } from './messaging.service';
+import { ruleChannel } from './providers';
 import { TemplatesService } from './templates.service';
 import { CLAIM_PAYMENT_NOTE } from '../portal/claim-note';
 import { SaasService } from '../saas/saas.service';
@@ -141,7 +142,7 @@ export class RemindersService implements OnModuleInit, OnModuleDestroy {
       id: r.id,
       trigger: r.trigger,
       days: r.days,
-      channel: r.channel,
+      channel: ruleChannel(r.channel),
       smsFallback: r.smsFallback,
       templateKey: r.templateKey as TemplateKey | null,
       templateName: r.templateName,
@@ -194,7 +195,8 @@ export class RemindersService implements OnModuleInit, OnModuleDestroy {
     if ((r.trigger === 'BALANCE_DUE' || r.trigger === 'INACTIVE') && days < 1) {
       throw new AppError('VALIDATION_FAILED', 'At least 1 day', 400, { fieldErrors: { days: 'At least 1 day' } });
     }
-    if (days !== r.days || (input.channel && input.channel !== r.channel)) await this.assertUnique(r.trigger, days, input.channel ?? r.channel, id);
+    if (days !== r.days || (input.channel && input.channel !== r.channel))
+      await this.assertUnique(r.trigger, days, input.channel ?? ruleChannel(r.channel), id);
     const u = await this.prisma.db.reminderRule.update({ where: { id }, data: { ...input, days } });
     await this.audit.log({ action: 'reminder.rule_updated', entityType: 'ReminderRule', entityId: id, summary: `Changed reminder ${u.trigger}`, after: input });
     return this.present(u);
@@ -365,21 +367,25 @@ export class RemindersService implements OnModuleInit, OnModuleDestroy {
           r.waiting++;
           continue;
         }
-        const channel = await this.messaging.pickChannel(c.memberId, template.purpose, rule.channel, rule.smsFallback);
+        const channel = await this.messaging.pickChannel(c.memberId, template.purpose, ruleChannel(rule.channel), rule.smsFallback);
         if (opts.dryRun) {
           if (nudge && channel) nudgedToday.add(c.memberId);
           if (r.preview.length < PREVIEW_LIMIT) {
             const values = await this.templates.valuesFor(c.memberId, c.extra, { forBody: template.body });
-            r.preview.push({ member: { id: c.memberId, fullName: c.fullName, memberNumber: c.memberNumber }, channel, text: this.templates.render(template, values, channel ?? rule.channel).body });
+            r.preview.push({
+              member: { id: c.memberId, fullName: c.fullName, memberNumber: c.memberNumber },
+              channel,
+              text: this.templates.render(template, values, channel ?? ruleChannel(rule.channel)).body,
+            });
           }
           continue;
         }
         try {
           const values = await this.templates.valuesFor(c.memberId, c.extra, { forBody: template.body, send: true });
-          const content = this.templates.render(template, values, channel ?? rule.channel);
+          const content = this.templates.render(template, values, channel ?? ruleChannel(rule.channel));
           const { message } = await this.messaging.sendToMemberInternal(
             c.memberId,
-            { channel: channel ?? rule.channel, purpose: template.purpose, ...content },
+            { channel: channel ?? ruleChannel(rule.channel), purpose: template.purpose, ...content },
             { kind: `reminder.${rule.trigger.toLowerCase()}`, idempotencyKey: idem, retryLater: true },
           );
           if (message.status === 'SKIPPED') r.skipped++;
