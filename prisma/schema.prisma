@@ -471,7 +471,7 @@ model User {
   emailVerifiedAt DateTime?  @db.Timestamptz(3)
   phoneVerifiedAt DateTime?  @db.Timestamptz(3)
   lastLoginAt     DateTime?  @db.Timestamptz(3)
-  /// Staff language for emails (en | rw | fr | sw); null = English.
+  /// Staff language for emails, app notifications and PDFs (en | rw | fr | sw); null = the gym's default language (English outside a gym).
   language        String?    @db.VarChar(5)
   createdAt       DateTime   @default(now()) @db.Timestamptz(3)
   updatedAt       DateTime   @updatedAt @db.Timestamptz(3)
@@ -2327,6 +2327,8 @@ model EventSignup {
   /// Extra people they bring.
   guests      Int       @default(0)
   note        String?   @db.VarChar(500)
+  /// Language of their emails (en | rw | fr | sw): the page's language when they signed up; null = the member's, else the gym's default.
+  language    String?   @db.VarChar(5)
   /// CONFIRMED | WAITLISTED | CANCELLED | ATTENDED | NO_SHOW
   status      String    @db.VarChar(12)
   /// PUBLIC | MEMBER | STAFF

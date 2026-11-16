@@ -402,7 +402,7 @@ export class PublicController {
       if (!e) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Event not found' });
       return { status: 'CONFIRMED' as const, cancelUrl: null, event: this.events.presentPublic(e, await seats(), (path) => this.imageUrl(t.slug, path)) };
     }
-    const r = await this.events.signUp(t.id, id, { name: body.name, phone: body.phone, email: body.email, guests: body.guests, note: body.note }, 'PUBLIC', { visibility: ['PUBLIC'], ip: req.ip ?? null });
+    const r = await this.events.signUp(t.id, id, { name: body.name, phone: body.phone, email: body.email, guests: body.guests, note: body.note, language: body.language }, 'PUBLIC', { visibility: ['PUBLIC'], ip: req.ip ?? null });
     const e = await this.prisma.system.gymEvent.findUniqueOrThrow({ where: { id }, include: { branch: { select: { name: true } } } });
     return { status: r.signup.status as 'CONFIRMED' | 'WAITLISTED', cancelUrl: r.cancelUrl, event: this.events.presentPublic(e, await seats(), (path) => this.imageUrl(t.slug, path)) };
   }

@@ -1,7 +1,7 @@
 import { HttpStatus, Injectable, Logger } from '@nestjs/common';
 import { Prisma, type EventSignup, type GymEvent } from '@prisma/client';
 import type { z } from 'zod';
-import type { EventSignupStatus, EventStatus, gymEventSchema, PostVisibility, staffEventSignupSchema, updateGymEventSchema } from '../shared';
+import { dateTimeIn, isLanguage, type EventSignupStatus, type EventStatus, type gymEventSchema, type Language, type PostVisibility, type staffEventSignupSchema, type updateGymEventSchema } from '../shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { AppError, notFound } from '../common/errors';
@@ -12,9 +12,10 @@ import { StorageService } from '../files/storage.service';
 import { MailService } from '../mail/mail.service';
 import * as emails from '../mail/emails';
 import { gymBrand } from '../mail/brand';
+import { tenantLanguage } from '../mail/language';
 
 type Tx = Prisma.TransactionClient;
-type Person = { name: string; phone: string; email?: string | null; guests: number; note?: string | null; memberId?: string | null };
+type Person = { name: string; phone: string; email?: string | null; guests: number; note?: string | null; memberId?: string | null; language?: Language | null };
 type Seats = { people: number; waitlisted: number };
 
 const LIVE: EventSignupStatus[] = ['CONFIRMED', 'ATTENDED'];
@@ -40,17 +41,19 @@ export class GymEventsService {
     return this.prisma.system;
   }
 
-  /** "Sat 15 Nov 2026, 07:00" in gym time. */
-  when(e: Pick<GymEvent, 'startsAt'>, timezone: string) {
-    return new Intl.DateTimeFormat('en-GB', {
-      weekday: 'short',
-      day: 'numeric',
-      month: 'short',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-      timeZone: timezone,
-    }).format(e.startsAt);
+  /** "Sat, 15 Nov 2026, 07:00" in gym time, in the reader's language. */
+  when(e: Pick<GymEvent, 'startsAt'>, timezone: string, language: Language = 'en') {
+    return dateTimeIn(e.startsAt, timezone, language);
+  }
+
+  /** The language of a sign-up's emails: theirs (page language), else the member's, else the gym's. */
+  private async mailLanguage(s: Pick<EventSignup, 'tenantId' | 'language' | 'memberId'>): Promise<Language> {
+    if (isLanguage(s.language)) return s.language;
+    if (s.memberId) {
+      const m = await this.db.member.findUnique({ where: { id: s.memberId }, select: { language: true } });
+      if (isLanguage(m?.language)) return m.language;
+    }
+    return tenantLanguage(this.db, s.tenantId);
   }
 
   private deadline(e: Pick<GymEvent, 'signupDeadline' | 'startsAt'>) {
@@ -173,6 +176,7 @@ export class GymEventsService {
           email: p.email ?? null,
           guests: p.guests,
           note: p.note ?? null,
+          language: p.language ?? null,
           status,
           source,
           cancelHash: token ? sha256(token) : null,
@@ -184,15 +188,17 @@ export class GymEventsService {
     const cancelUrl = result.token ? `${config.webOrigin}/events/cancel?token=${result.token}` : null;
     if (result.row.email) {
       const brand = await gymBrand(this.db, tenantId);
+      const language = await this.mailLanguage(result.row);
       await this.mail.send({
         to: { email: result.row.email, name: result.row.name },
         category: 'event-signup',
         ...emails.eventSignup({
+          language,
           brand,
           name: result.row.name,
           gymName: tenant.name,
           title: result.e.title,
-          when: this.when(result.e, tenant.timezone),
+          when: this.when(result.e, tenant.timezone, language),
           where: result.e.location,
           waitlisted: result.row.status === 'WAITLISTED',
           guests: result.row.guests,
@@ -240,15 +246,17 @@ export class GymEventsService {
       // A fresh cancel link (the old one still works: it is the same sign-up).
       const token = s.source === 'PUBLIC' ? newToken() : null;
       if (token) await this.db.eventSignup.update({ where: { id: s.id }, data: { cancelHash: sha256(token) } });
+      const language = await this.mailLanguage(s);
       await this.mail.send({
         to: { email: s.email, name: s.name },
         category: 'event-promoted',
         ...emails.eventPromoted({
+          language,
           brand,
           name: s.name,
           gymName: tenant.name,
           title: e.title,
-          when: this.when(e, tenant.timezone),
+          when: this.when(e, tenant.timezone, language),
           where: e.location,
           cancelUrl: token ? `${config.webOrigin}/events/cancel?token=${token}` : null,
         }),
@@ -439,10 +447,11 @@ export class GymEventsService {
       const brand = await gymBrand(this.db, e.tenantId);
       for (const s of affected) {
         if (!s.email) continue;
+        const language = await this.mailLanguage(s);
         await this.mail.send({
           to: { email: s.email, name: s.name },
           category: 'event-cancelled',
-          ...emails.eventCancelled({ brand, name: s.name, gymName: tenant.name, title: e.title, when: this.when(e, tenant.timezone), reason }),
+          ...emails.eventCancelled({ language, brand, name: s.name, gymName: tenant.name, title: e.title, when: this.when(e, tenant.timezone, language), reason }),
         });
       }
     }

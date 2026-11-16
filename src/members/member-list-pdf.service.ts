@@ -1,24 +1,20 @@
 import { Injectable } from '@nestjs/common';
 import PDFDocument from 'pdfkit';
 import type { z } from 'zod';
-import { dateInTimezone, formatMoney, formatPhone, MEMBERSHIP_STATUS_LABELS, type MembershipStatus, type memberPrintQuerySchema } from '../shared';
+import { dateTimeIn, formatMoney, formatPhone, longDateIn, type Language, type MembershipStatus, type memberPrintQuerySchema } from '../shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
-import { currentTenant, gymToday, hasPermission } from '../common/request-context';
+import { currentTenant, currentUserId, gymToday, hasPermission } from '../common/request-context';
 import { memberBalances, presentSubscription, SUBS_FOR_SUMMARY, summarize } from './membership.util';
 import sharp from 'sharp';
 import { StorageService } from '../files/storage.service';
 import { readableAccent } from '../mail/brand';
+import { staffLanguage } from '../mail/language';
+import { MEMBER_LIST_TEXT } from './member-list-text';
 
 type Query = z.infer<typeof memberPrintQuerySchema>;
 
 const COVERED: MembershipStatus[] = ['ACTIVE', 'EXPIRING_SOON', 'SUSPENDED', 'UPCOMING'];
-const WHICH_LABEL: Record<Query['which'], string> = {
-  covered: 'Members covered today (active, expiring soon, frozen, starting soon)',
-  expiring: 'Members whose membership ends soon',
-  expired: 'Members whose membership has ended',
-  all: 'All members',
-};
 
 interface Row {
   number: string;
@@ -40,8 +36,6 @@ interface Col {
   align?: 'left' | 'right' | 'center';
 }
 
-/** "13 Nov 2026" */
-const longDate = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 
 /**
  * A printable member list (PDF): who is covered until when, who owes, visits left — for the desk
@@ -124,22 +118,26 @@ export class MemberListPdfService {
     const tenant = currentTenant();
     const tz = tenant.timezone;
     const { rows, multiBranch, withPhones } = await this.rows(q);
+    // The list's language: asked for, else the staff member's own, else the gym's.
+    const language: Language = q.language ?? (await staffLanguage(this.prisma.system, await this.prisma.system.user.findUniqueOrThrow({ where: { id: currentUserId() }, select: { id: true, language: true } }), tenant.id));
+    const T = MEMBER_LIST_TEXT[language];
+    const longDate = (d: string) => longDateIn(d, language);
     const branchName = q.branchId ? ((await this.prisma.db.branch.findUnique({ where: { id: q.branchId }, select: { name: true } }))?.name ?? '') : '';
 
     // ---- Layout: columns sized to fit inside the margins (landscape when portrait is too narrow).
     const MIN_NAME = 112;
     const TICK_PITCH = 17;
     const cols: Col[] = [
-      { key: 'number', title: 'No.', width: 46 },
-      { key: 'name', title: 'Name', width: 0 },
-      ...(withPhones ? [{ key: 'phone' as const, title: 'Phone', width: 84 }] : []),
-      { key: 'plan', title: 'Plan', width: 84 },
-      { key: 'until', title: 'Valid until', width: 100 },
-      { key: 'status', title: 'Status', width: 92 },
-      { key: 'owes', title: 'Owes', width: 66, align: 'right' },
-      { key: 'visitsLeft', title: 'Visits', width: 38, align: 'center' },
-      ...(multiBranch ? [{ key: 'branch' as const, title: 'Branch', width: 76 }] : []),
-      ...(q.ticks ? [{ key: 'ticks' as const, title: 'Check-ins', width: q.ticks * TICK_PITCH + 10 }] : []),
+      { key: 'number', title: T.cols.number, width: 46 },
+      { key: 'name', title: T.cols.name, width: 0 },
+      ...(withPhones ? [{ key: 'phone' as const, title: T.cols.phone, width: 84 }] : []),
+      { key: 'plan', title: T.cols.plan, width: 84 },
+      { key: 'until', title: T.cols.until, width: 100 },
+      { key: 'status', title: T.cols.status, width: 92 },
+      { key: 'owes', title: T.cols.owes, width: 66, align: 'right' },
+      { key: 'visitsLeft', title: T.cols.visits, width: 38, align: 'center' },
+      ...(multiBranch ? [{ key: 'branch' as const, title: T.cols.branch, width: 76 }] : []),
+      ...(q.ticks ? [{ key: 'ticks' as const, title: T.cols.ticks, width: q.ticks * TICK_PITCH + 10 }] : []),
     ];
     const MARGIN = 32;
     const width = (landscape: boolean) => (landscape ? 841.89 : 595.28) - 2 * MARGIN;
@@ -185,7 +183,7 @@ export class MemberListPdfService {
       layout: landscape ? 'landscape' : 'portrait',
       margin: MARGIN,
       bufferPages: true,
-      info: { Title: `${tenant.name} — member list`, Author: 'GymPin' },
+      info: { Title: T.title(tenant.name), Author: 'GymPin' },
     });
     const fontFile = (w: number) => require.resolve(`@fontsource/nunito-sans/files/nunito-sans-latin-${w}-normal.woff`);
     doc.registerFont('Body', fontFile(400));
@@ -206,7 +204,7 @@ export class MemberListPdfService {
     const ROW = Math.max(15, (q.ticks ? 22 : 19) * k);
     const FONT = 8.5 * k;
     const bottom = () => doc.page.height - MARGIN - 20;
-    const generated = `${longDate(dateInTimezone(new Date(), tz))}, ${new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: tz })}`;
+    const generated = dateTimeIn(new Date(), tz, language);
     /** One line of text in a box: cut with "…" when too long, never wrapping over the next row. */
     const line = (text: string, x: number, y: number, w: number, align: 'left' | 'right' | 'center' = 'left') =>
       doc.text(text, x, y, { width: w, height: FONT + 3, align, ellipsis: true, lineGap: 0 });
@@ -233,7 +231,7 @@ export class MemberListPdfService {
         .stroke();
       doc.font('Body').fontSize(8.5).fillColor(MUTED);
       line(
-        `${WHICH_LABEL[q.which]}${branchName ? ` · ${branchName}` : ''} · ${rows.length} member${rows.length === 1 ? '' : 's'} · printed ${generated}`,
+        `${T.which[q.which]}${branchName ? ` · ${branchName}` : ''} · ${T.members(rows.length)} · ${T.printed(generated)}`,
         left,
         ruleY + 6,
         usable,
@@ -307,7 +305,7 @@ export class MemberListPdfService {
     };
     const pill = (status: MembershipStatus, x: number, y: number, maxW: number) => {
       const p = PILL[status];
-      const label = MEMBERSHIP_STATUS_LABELS[status];
+      const label = T.status[status];
       doc.font('Semi').fontSize(7.5 * k);
       const w = Math.min(maxW, (6 + 7 + 4 + 7) * k + doc.widthOfString(label));
       const h = 13 * k;
@@ -381,7 +379,7 @@ export class MemberListPdfService {
             if (r.daysLeft != null && r.daysLeft >= 0) {
               const dx = doc.widthOfString(date) + 3;
               doc.fillColor(MUTED);
-              line(`(${r.daysLeft}d)`, x + 4 + dx, ty, Math.max(0, w - dx));
+              line(T.daysLeft(r.daysLeft), x + 4 + dx, ty, Math.max(0, w - dx));
             }
             break;
           }
@@ -418,7 +416,7 @@ export class MemberListPdfService {
     }
     if (!rows.length) {
       doc.font('Body').fontSize(10).fillColor(MUTED);
-      line('No members match.', left, doc.y + 8, usable);
+      line(T.none, left, doc.y + 8, usable);
     }
 
     // Footer on every page: page x of y, and a privacy reminder.
@@ -429,8 +427,8 @@ export class MemberListPdfService {
       doc.page.margins.bottom = 0;
       const fy = doc.page.height - MARGIN + 4;
       doc.font('Body').fontSize(7).fillColor(MUTED);
-      line('Contains members’ personal data — keep it safe and destroy old copies.', left, fy, usable / 2);
-      line(`Page ${i + 1} of ${range.count} · GymPin`, left + usable / 2, fy, usable / 2, 'right');
+      line(T.privacy, left, fy, usable / 2);
+      line(T.page(i + 1, range.count), left + usable / 2, fy, usable / 2, 'right');
       doc.page.margins.bottom = MARGIN;
     }
     doc.end();

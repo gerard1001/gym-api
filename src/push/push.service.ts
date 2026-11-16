@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import type { z } from 'zod';
-import { effectivePermissions, type Permission, type PushData, type pushDeviceSchema } from '../shared';
+import { effectivePermissions, isLanguage, type Language, type Permission, type PushData, type pushDeviceSchema } from '../shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { makePushProvider, type PushMessage, type PushProvider } from './push.provider';
 
@@ -73,20 +73,33 @@ export class PushService {
     return this.deliver(devices, content);
   }
 
-  /** To the staff of a gym who have this permission, on their signed-in devices. Never throws. */
-  async notifyStaff(tenantId: string, permission: Permission, content: PushContent) {
+  /**
+   * To the staff of a gym who have this permission, on their signed-in devices, each in their
+   * language (their own, else the gym's). Never throws.
+   */
+  async notifyStaff(tenantId: string, permission: Permission, content: (language: Language) => PushContent) {
     try {
       const staff = await this.db.staffMembership.findMany({
         where: { tenantId, status: 'ACTIVE' },
-        select: { userId: true, role: true, grants: true, revokes: true },
+        select: { userId: true, role: true, grants: true, revokes: true, tenant: { select: { defaultLanguage: true } } },
       });
-      const userIds = staff.filter((s) => effectivePermissions(s.role, s.grants, s.revokes).includes(permission)).map((s) => s.userId);
-      if (!userIds.length) return { devices: 0, sent: 0, error: null };
+      const allowed = staff.filter((s) => effectivePermissions(s.role, s.grants, s.revokes).includes(permission));
+      if (!allowed.length) return { devices: 0, sent: 0, error: null };
+      const gym: Language = isLanguage(allowed[0].tenant.defaultLanguage) ? allowed[0].tenant.defaultLanguage : 'en';
       const devices = await this.db.pushDevice.findMany({
-        where: { disabledAt: null, session: { userId: { in: userIds }, revokedAt: null, expiresAt: { gt: new Date() }, user: { status: 'ACTIVE' } } },
-        select: { id: true, token: true },
+        where: { disabledAt: null, session: { userId: { in: allowed.map((s) => s.userId) }, revokedAt: null, expiresAt: { gt: new Date() }, user: { status: 'ACTIVE' } } },
+        select: { id: true, token: true, session: { select: { user: { select: { language: true } } } } },
       });
-      return await this.deliver(devices, content);
+      const byLanguage = new Map<Language, { id: string; token: string }[]>();
+      for (const d of devices) {
+        const own = d.session?.user.language;
+        const l = isLanguage(own) ? own : gym;
+        byLanguage.set(l, [...(byLanguage.get(l) ?? []), { id: d.id, token: d.token }]);
+      }
+      if (!byLanguage.size) return this.deliver([], content(gym));
+      const results = await Promise.all([...byLanguage].map(([l, ds]) => this.deliver(ds, content(l))));
+      const sent = results.reduce((n, r) => n + r.sent, 0);
+      return { devices: devices.length, sent, error: sent ? null : (results.find((r) => r.error)?.error ?? null) };
     } catch (e) {
       this.log.warn(`Staff notification failed: ${e instanceof Error ? e.message : String(e)}`);
       return { devices: 0, sent: 0, error: 'failed' };

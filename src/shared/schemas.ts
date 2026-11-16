@@ -124,6 +124,8 @@ export const registerGymSchema = z.object({
   ownerName: trimmed(120).min(2, 'Your name is required'),
   ownerEmail: email,
   password,
+  /** The sign-up page's language: the gym's default language and (new account) the owner's. */
+  language: z.enum(LANGUAGES).optional(),
 });
 export type RegisterGymInput = z.input<typeof registerGymSchema>;
 
@@ -1451,7 +1453,8 @@ export const changePasswordSchema = z.object({
   newPassword: password,
 });
 
-export const forgotPasswordSchema = z.object({ email });
+/** language: the page's, for the email when the account has none of its own. */
+export const forgotPasswordSchema = z.object({ email, language: z.enum(LANGUAGES).optional() });
 
 export const resetPasswordSchema = z.object({
   token: z.string().trim().min(10).max(200),
@@ -1857,6 +1860,8 @@ export const memberPrintQuerySchema = z.object({
   ticks: z.coerce.number().int().min(0).max(7).default(0),
   /** A4 portrait when the columns fit, else landscape (auto); or force one (a wide list then gets smaller text). */
   orientation: z.enum(['auto', 'portrait', 'landscape']).default('auto'),
+  /** Language of the list; default: the staff member's own, else the gym's. */
+  language: z.enum(LANGUAGES).optional(),
 });
 
 /** GET /search?q: the top-bar search (at least 2 characters). */
@@ -1984,6 +1989,8 @@ export const eventSignupSchema = z.object({
   email: optionalEmail,
   guests: z.number().int().min(0).max(10).default(0),
   note: optionalText(500),
+  /** The page's language, for their emails. */
+  language: z.enum(LANGUAGES).optional(),
   /** Leave empty: a hidden field that only spam bots fill in. */
   website: z.string().max(200).optional(),
 });

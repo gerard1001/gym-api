@@ -29,6 +29,17 @@ export function longDateIn(d: string | null | undefined, language: Language): st
  * The built-in member messages in the other languages (English is DEFAULT_TEMPLATES).
  * Kinyarwanda and Swahili were drafted for review by native speakers before launch.
  */
+/** "Sat, 5 Dec 2026, 17:30" in a timezone and language (rw: "Kuwa gatandatu, 5 Ukuboza 2026, 17:30"). */
+export function dateTimeIn(at: Date, timeZone: string, language: Language): string {
+  if (language === 'rw') {
+    // ICU's short Kinyarwanda format is hard to read; build it from the long names.
+    const part = (o: Intl.DateTimeFormatOptions, locale = 'rw') => new Intl.DateTimeFormat(locale, { ...o, timeZone }).format(at);
+    const time = part({ hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }, 'en-GB');
+    return `${part({ weekday: 'long' })}, ${part({ day: 'numeric' }, 'en-GB')} ${part({ month: 'long' })} ${part({ year: 'numeric' }, 'en-GB')}, ${time}`;
+  }
+  return new Intl.DateTimeFormat(language === 'en' ? 'en-GB' : language, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone }).format(at);
+}
+
 export const TEMPLATE_TRANSLATIONS: Record<Exclude<Language, 'en'>, Record<BuiltinTemplateKey, string>> = {
   rw: {
     EXPIRING_SOON:

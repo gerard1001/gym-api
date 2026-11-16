@@ -222,7 +222,8 @@
                 "gymEmail": "gym@example.com",
                 "ownerName": "Test Owner",
                 "ownerEmail": "{{email}}",
-                "password": "{{password}}"
+                "password": "{{password}}",
+                "language": "en"
               },
               "options": {
                 "raw": {
@@ -485,7 +486,8 @@
             "body": {
               "mode": "raw",
               "raw": {
-                "email": "{{email}}"
+                "email": "{{email}}",
+                "language": "en"
               },
               "options": {
                 "raw": {
@@ -10810,7 +10812,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"Aline Uwase\",\n  \"phone\": \"0788123456\",\n  \"email\": \"aline@example.com\",\n  \"guests\": 1,\n  \"note\": \"First time\"\n}"
+              "raw": "{\n  \"name\": \"Aline Uwase\",\n  \"phone\": \"0788123456\",\n  \"email\": \"aline@example.com\",\n  \"guests\": 1,\n  \"note\": \"First time\",\n  \"language\": \"en\"\n}"
             },
             "description": "CONFIRMED or WAITLISTED; cancelUrl returned and emailed."
           },
@@ -11458,7 +11460,7 @@
           "response": []
         },
         {
-          "name": "My language (staff emails)",
+          "name": "My language (staff emails, app notifications, PDFs)",
           "request": {
             "method": "PATCH",
             "header": [
@@ -11620,8 +11622,39 @@
             }
           },
           "response": []
+        },
+        {
+          "name": "Member list PDF in French",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/members/print.pdf?which=covered&language=fr",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "members",
+                "print.pdf"
+              ],
+              "query": [
+                {
+                  "key": "which",
+                  "value": "covered"
+                },
+                {
+                  "key": "language",
+                  "value": "fr",
+                  "description": "en | rw | fr | sw; default: my language, else the gym’s"
+                }
+              ]
+            },
+            "description": "The list in another language. Without ?language it uses the signed-in staff member’s language, else the gym’s default."
+          },
+          "response": []
         }
-      ]
+      ],
+      "description": "Emails follow the same rule: staff get them in their own language (PATCH /auth/me), else the gym’s default. Register gym, Forgot password and Public: sign up accept the page’s `language`."
     }
   ],
   "auth": {

@@ -5,7 +5,6 @@ import {
   createSubscriptionSchema,
   dateInTimezone,
   formatMoney,
-  PAYMENT_METHOD_LABELS,
   type GymPaymentDetails,
   type portalClaimSchema,
   type portalPreviewSchema,
@@ -19,6 +18,7 @@ import { presentPricing } from '../discounts/pricing';
 import { SubscriptionsService } from '../subscriptions/subscriptions.service';
 import { signedMediaUrl } from '../files/signed-media';
 import { SaasService } from '../saas/saas.service';
+import { STAFF_PUSH } from '../push/push-text';
 import { PushService } from '../push/push.service';
 
 /** At most this many claims waiting at once per member. */
@@ -254,11 +254,11 @@ export class PortalService {
       });
       // Staff who can confirm it get a notification in the GymPin app (never fails the claim).
       const t = currentTenant();
-      void this.push.notifyStaff(t.id, 'payments.record', {
-        title: `${m.fullName} says they paid`,
-        body: `${formatMoney(input.amount, t.currency)} by ${PAYMENT_METHOD_LABELS[input.method]}. Check and confirm.`,
+      void this.push.notifyStaff(t.id, 'payments.record', (l) => ({
+        title: STAFF_PUSH[l].claimTitle(m.fullName),
+        body: STAFF_PUSH[l].claimBody(formatMoney(input.amount, t.currency), STAFF_PUSH[l].methods[input.method]),
         data: { kind: 'claim.new', tenantId: t.id, memberId, claimId: c.id },
-      });
+      }));
       return this.presentClaim(c, await this.planNames([c.planId]));
     } catch (e) {
       if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {

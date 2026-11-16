@@ -124,7 +124,7 @@ export class AuthController {
     @Body(new ZodPipe(forgotPasswordSchema))
     body: z.infer<typeof forgotPasswordSchema>,
   ) {
-    await this.auth.requestPasswordReset(body.email);
+    await this.auth.requestPasswordReset(body.email, body.language);
     return {
       ok: true,
       message:

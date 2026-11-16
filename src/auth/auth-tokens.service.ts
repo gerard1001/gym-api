@@ -6,6 +6,10 @@ import { config } from '../common/config';
 import { newToken, sha256 } from '../common/crypto';
 import { MailService } from '../mail/mail.service';
 import { passwordReset, verifyEmail } from '../mail/emails';
+import { staffLanguage } from '../mail/language';
+import { isLanguage, type Language } from '../shared';
+
+type DeliverOpts = { isNewGym?: boolean; tenantId?: string; pageLanguage?: Language };
 
 const TTL_MINUTES: Record<AuthTokenPurpose, number> = {
   PASSWORD_RESET: 60,
@@ -33,7 +37,7 @@ export class AuthTokensService {
     private readonly mail: MailService,
   ) {}
 
-  async issue(purpose: AuthTokenPurpose, user: Pick<User, 'id' | 'email' | 'fullName'>, opts: { isNewGym?: boolean } = {}) {
+  async issue(purpose: AuthTokenPurpose, user: Pick<User, 'id' | 'email' | 'fullName' | 'language'>, opts: DeliverOpts = {}) {
     const token = newToken();
     const now = new Date();
     await this.prisma.system.$transaction([
@@ -69,10 +73,12 @@ export class AuthTokensService {
     return row.userId;
   }
 
-  private async deliver(purpose: AuthTokenPurpose, user: Pick<User, 'email' | 'fullName'>, token: string, opts: { isNewGym?: boolean }) {
+  private async deliver(purpose: AuthTokenPurpose, user: Pick<User, 'id' | 'email' | 'fullName' | 'language'>, token: string, opts: DeliverOpts) {
+    // Their own language; else the page they asked from; else their gym's.
+    const language = isLanguage(user.language) ? user.language : (opts.pageLanguage ?? (await staffLanguage(this.prisma.system, user, opts.tenantId)));
     const link = `${config.webOrigin}${LINK_PATH[purpose]}?token=${token}`;
     if (process.env.NODE_ENV !== 'production') this.logger.log(`[dev only] ${purpose} for ${user.email}\n  token: ${token}\n  link:  ${link}`);
-    const email = purpose === 'PASSWORD_RESET' ? passwordReset(user.fullName, link) : purpose === 'EMAIL_VERIFY' ? verifyEmail(user.fullName, link, !!opts.isNewGym) : null;
+    const email = purpose === 'PASSWORD_RESET' ? passwordReset(user.fullName, link, language) : purpose === 'EMAIL_VERIFY' ? verifyEmail(user.fullName, link, !!opts.isNewGym, language) : null;
     if (!email) return;
     await this.mail.send({ to: { email: user.email, name: user.fullName }, category: purpose === 'PASSWORD_RESET' ? 'password-reset' : 'verify-email', ...email });
   }
