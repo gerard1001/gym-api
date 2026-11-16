@@ -94,6 +94,13 @@ describe('app notifications (push)', () => {
     const inbox = expectStatus(await app.get('/portal/messages'), 200);
     assert.equal(inbox[0].channel, 'PUSH');
     assert.equal(expectStatus(await gym.owner.get('/messaging/status'), 200).sentToday, 0);
+    // A WhatsApp Twilio took but never reported back on (no PUBLIC_API_URL) still shows; one not handed over yet doesn't.
+    const base = { tenantId: gym.tenantId, memberId: member.id, channel: 'WHATSAPP' as const, to: member.phone, provider: 'twilio', status: 'QUEUED' as const };
+    const taken = await t.prisma.system.outboundMessage.create({ data: { ...base, body: 'Accepted by Twilio', providerId: `SM${unique()}`, sentAt: new Date() } });
+    const waiting = await t.prisma.system.outboundMessage.create({ data: { ...base, body: 'Not sent yet' } });
+    const ids = (expectStatus(await app.get('/portal/messages'), 200) as { id: string }[]).map((m) => m.id);
+    assert.ok(ids.includes(taken.id));
+    assert.ok(!ids.includes(waiting.id));
     expectStatus(await app.post('/member-auth/logout', {}), 200);
   });
 

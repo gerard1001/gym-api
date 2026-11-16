@@ -280,7 +280,9 @@ export class PortalService {
   /** What the gym sent this member (app, WhatsApp, SMS) in the last 90 days, newest first. */
   async messages(memberId: string) {
     const rows = await this.prisma.db.outboundMessage.findMany({
-      where: { memberId, status: { notIn: ['SKIPPED', 'FAILED', 'QUEUED'] }, createdAt: { gte: new Date(Date.now() - 90 * 86_400_000) } },
+      // Handed to the provider (sentAt) counts: without delivery callbacks (no PUBLIC_API_URL) a
+      // WhatsApp/SMS stays QUEUED even after Twilio took it.
+      where: { memberId, status: { notIn: ['SKIPPED', 'FAILED'] }, sentAt: { not: null }, createdAt: { gte: new Date(Date.now() - 90 * 86_400_000) } },
       orderBy: { createdAt: 'desc' },
       take: 100,
       select: { id: true, channel: true, kind: true, body: true, sentAt: true, createdAt: true },
