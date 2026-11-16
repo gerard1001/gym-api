@@ -2,7 +2,11 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import type { MessageTemplate } from '@prisma/client';
 import type { z } from 'zod';
 import {
+  builtinBody,
   DEFAULT_TEMPLATES,
+  isLanguage,
+  longDateIn,
+  type Language,
   formatMoney,
   renderTemplate,
   templatePlaceholders,
@@ -41,13 +45,16 @@ export type EffectiveTemplate = {
   isActive: boolean;
   whatsappContentSid: string | null;
   whatsappVariables: TemplatePlaceholder[] | null;
+  /** The language of this text. */
+  language: Language;
 };
 
-/** "30 Nov 2026" */
-function longDate(d: CalendarDate | null | undefined): string {
-  if (!d) return '';
-  return new Date(`${d}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+/** "30 Nov 2026", "30 Ugushyingo 2026"… */
+function longDate(d: CalendarDate | null | undefined, language: Language = 'en'): string {
+  return longDateIn(d, language);
 }
+
+const lang = (v: string | null | undefined, fallback: Language = 'en'): Language => (isLanguage(v) ? v : fallback);
 
 /** Gym-editable message texts with {{placeholders}}, and filling them in for a member. */
 @Injectable()
@@ -58,13 +65,14 @@ export class TemplatesService {
     private readonly links: MemberLinksService,
   ) {}
 
-  private effective(key: TemplateKey, row: MessageTemplate | undefined): EffectiveTemplate {
+  private effective(key: TemplateKey, row: MessageTemplate | undefined, language: Language = 'en'): EffectiveTemplate {
     const def = key === 'CUSTOM' ? null : DEFAULT_TEMPLATES[key];
     return {
       id: key === 'CUSTOM' ? (row?.id ?? null) : null,
       key,
       name: row?.name ?? def!.name,
-      body: row?.body ?? def!.body,
+      body: row?.body ?? (key === 'CUSTOM' ? '' : builtinBody(key, language, def!.body)),
+      language: row ? lang(row.language) : language,
       purpose: row?.purpose ?? def!.purpose,
       isActive: row?.isActive ?? true,
       whatsappContentSid: row?.whatsappContentSid ?? null,
@@ -79,32 +87,58 @@ export class TemplatesService {
       description: def?.description ?? null,
       /** Built-ins: the gym changed it (reset brings back defaultBody). */
       isCustomized: customized,
-      defaultBody: def?.body ?? null,
+      defaultBody: t.key === 'CUSTOM' ? null : builtinBody(t.key, t.language, def!.body),
       placeholders: templatePlaceholders(t.body),
     };
   }
 
-  async list() {
-    const rows = await this.prisma.db.messageTemplate.findMany({ orderBy: { name: 'asc' } });
-    const builtins = BUILTIN.map((k) => {
-      const row = rows.find((r) => r.key === k);
-      return this.present(this.effective(k, row), !!row);
-    });
-    const custom = rows.filter((r) => r.key === 'CUSTOM').map((r) => this.present(this.effective('CUSTOM', r), true));
-    return { builtins, custom };
+  /** The gym's default language. */
+  async gymLanguage(): Promise<Language> {
+    const t = await this.prisma.system.tenant.findUniqueOrThrow({ where: { id: currentTenant().id }, select: { defaultLanguage: true } });
+    return lang(t.defaultLanguage);
   }
 
-  /** The template to send, or null when switched off. Throws for an unknown custom template. */
-  async resolve(key: TemplateKey, name?: string): Promise<EffectiveTemplate | null> {
+  /** The language a member's messages go out in: theirs, else the gym's. */
+  async languageFor(memberId: string): Promise<Language> {
+    const m = await this.prisma.db.member.findUnique({ where: { id: memberId }, select: { language: true } });
+    return m?.language && isLanguage(m.language) ? m.language : this.gymLanguage();
+  }
+
+  /**
+   * Built-ins in one language (default: the gym's); a built-in is off when switched off in any
+   * language. Custom templates: one entry per name and language.
+   */
+  async list(language?: Language) {
+    const l = language ?? (await this.gymLanguage());
+    const rows = await this.prisma.db.messageTemplate.findMany({ orderBy: [{ name: 'asc' }, { language: 'asc' }] });
+    const builtins = BUILTIN.map((k) => {
+      const mine = rows.filter((r) => r.key === k);
+      const row = mine.find((r) => r.language === l);
+      const t = this.effective(k, row, l);
+      return this.present({ ...t, isActive: mine.every((r) => r.isActive) }, !!row);
+    });
+    const custom = rows.filter((r) => r.key === 'CUSTOM').map((r) => this.present(this.effective('CUSTOM', r), true));
+    return { language: l, builtins, custom };
+  }
+
+  /**
+   * The template to send in a language, or null when switched off. Built-ins: the gym's text
+   * for that language, else GymPin's text in it. Custom: that language's text, else the gym's
+   * default language, else any. Throws for an unknown custom template.
+   */
+  async resolve(key: TemplateKey, name?: string, language?: Language): Promise<EffectiveTemplate | null> {
+    const l = language ?? (await this.gymLanguage());
     if (key === 'CUSTOM') {
-      const row = await this.prisma.db.messageTemplate.findFirst({ where: { key: 'CUSTOM', name: { equals: name ?? '', mode: 'insensitive' } } });
-      if (!row) throw new AppError('TEMPLATE_NOT_FOUND', `No template called "${name}"`, HttpStatus.BAD_REQUEST, { fieldErrors: { templateName: 'Unknown template' } });
+      const rows = await this.prisma.db.messageTemplate.findMany({ where: { key: 'CUSTOM', name: { equals: name ?? '', mode: 'insensitive' } } });
+      if (!rows.length) throw new AppError('TEMPLATE_NOT_FOUND', `No template called "${name}"`, HttpStatus.BAD_REQUEST, { fieldErrors: { templateName: 'Unknown template' } });
+      const gym = await this.gymLanguage();
+      const row = rows.find((r) => r.language === l) ?? rows.find((r) => r.language === gym) ?? rows.find((r) => r.language === 'en') ?? rows[0];
       const t = this.effective('CUSTOM', row);
       return t.isActive ? t : null;
     }
-    const row = await this.prisma.db.messageTemplate.findFirst({ where: { key } });
-    const t = this.effective(key, row ?? undefined);
-    return t.isActive ? t : null;
+    const rows = await this.prisma.db.messageTemplate.findMany({ where: { key } });
+    if (rows.some((r) => !r.isActive)) return null;
+    return this.effective(key, rows.find((r) => r.language === l), l);
   }
 
   // ---------- Editing ----------
@@ -112,7 +146,10 @@ export class TemplatesService {
   async updateBuiltin(key: TemplateKey, input: z.infer<typeof updateBuiltinTemplateSchema>) {
     if (key === 'CUSTOM') throw new AppError('VALIDATION_FAILED', 'Use /message-templates/custom/:id for your own templates', 400);
     const def = DEFAULT_TEMPLATES[key];
-    const existing = await this.prisma.db.messageTemplate.findFirst({ where: { key } });
+    const l = input.language;
+    // On / off is for the message in every language.
+    if (input.isActive !== undefined) await this.prisma.db.messageTemplate.updateMany({ where: { key }, data: { isActive: input.isActive } });
+    const existing = await this.prisma.db.messageTemplate.findFirst({ where: { key, language: l } });
     const data = {
       ...(input.body !== undefined ? { body: input.body } : {}),
       ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
@@ -121,30 +158,46 @@ export class TemplatesService {
       updatedById: ctx().userId ?? null,
     };
     if (existing) await this.prisma.db.messageTemplate.update({ where: { id: existing.id }, data });
-    else await this.prisma.db.messageTemplate.create({ data: { tenantId: currentTenant().id, key, name: def.name, body: def.body, purpose: def.purpose, ...data } });
-    await this.audit.log({ action: 'template.updated', entityType: 'MessageTemplate', summary: `Changed the "${def.name}" message`, after: input });
-    return this.list();
+    else {
+      // A new language row keeps the message's on/off state.
+      const off = await this.prisma.db.messageTemplate.findFirst({ where: { key, isActive: false } });
+      await this.prisma.db.messageTemplate.create({
+        data: { tenantId: currentTenant().id, key, name: def.name, body: builtinBody(key, l, def.body), purpose: def.purpose, language: l, ...(off ? { isActive: false } : {}), ...data },
+      });
+    }
+    await this.audit.log({ action: 'template.updated', entityType: 'MessageTemplate', summary: `Changed the "${def.name}" message (${l})`, after: input });
+    return this.list(l);
   }
 
   /** Back to the default text (and no WhatsApp template). */
-  async resetBuiltin(key: TemplateKey) {
+  /** One language back to GymPin's text (`language`), or every language (switched back on too). */
+  async resetBuiltin(key: TemplateKey, language?: Language) {
     if (key === 'CUSTOM') throw new AppError('VALIDATION_FAILED', 'Delete your own templates with /message-templates/custom/:id', 400);
-    const { count } = await this.prisma.db.messageTemplate.deleteMany({ where: { key } });
-    if (count) await this.audit.log({ action: 'template.reset', entityType: 'MessageTemplate', summary: `Reset the "${DEFAULT_TEMPLATES[key].name}" message to the default` });
-    return this.list();
+    const { count } = await this.prisma.db.messageTemplate.deleteMany({ where: { key, ...(language ? { language } : {}) } });
+    if (count) {
+      await this.audit.log({
+        action: 'template.reset',
+        entityType: 'MessageTemplate',
+        summary: `Reset the "${DEFAULT_TEMPLATES[key].name}" message to the default${language ? ` (${language})` : ''}`,
+      });
+    }
+    return this.list(language);
   }
 
-  private async assertName(name: string, exceptId?: string) {
-    const clash = await this.prisma.db.messageTemplate.findFirst({ where: { key: 'CUSTOM', name: { equals: name, mode: 'insensitive' }, ...(exceptId ? { id: { not: exceptId } } : {}) } });
+  private async assertName(name: string, language: Language, exceptId?: string) {
+    const clash = await this.prisma.db.messageTemplate.findFirst({
+      where: { key: 'CUSTOM', language, name: { equals: name, mode: 'insensitive' }, ...(exceptId ? { id: { not: exceptId } } : {}) },
+    });
     if (clash) throw new AppError('DUPLICATE_TEMPLATE', `A template called "${clash.name}" already exists`, HttpStatus.CONFLICT, { fieldErrors: { name: 'Name already used' } });
   }
 
   async createCustom(input: z.infer<typeof customTemplateSchema>) {
-    await this.assertName(input.name);
+    await this.assertName(input.name, input.language);
     const row = await this.prisma.db.messageTemplate.create({
       data: {
         tenantId: currentTenant().id,
         key: 'CUSTOM',
+        language: input.language,
         name: input.name,
         body: input.body,
         purpose: input.purpose,
@@ -160,7 +213,8 @@ export class TemplatesService {
   async updateCustom(id: string, input: z.infer<typeof updateCustomTemplateSchema>) {
     const row = await this.prisma.db.messageTemplate.findUnique({ where: { id } });
     if (!row || row.key !== 'CUSTOM') throw notFound('Template');
-    if (input.name && input.name.toLowerCase() !== row.name.toLowerCase()) await this.assertName(input.name, id);
+    const l = input.language ?? lang(row.language);
+    if ((input.name && input.name.toLowerCase() !== row.name.toLowerCase()) || l !== row.language) await this.assertName(input.name ?? row.name, l, id);
     const u = await this.prisma.db.messageTemplate.update({
       where: { id },
       data: { ...input, whatsappVariables: input.whatsappVariables === undefined ? undefined : (input.whatsappVariables ?? []), updatedById: ctx().userId ?? null },
@@ -188,7 +242,7 @@ export class TemplatesService {
   async valuesFor(
     memberId: string,
     extra: Partial<Record<TemplatePlaceholder, string>> = {},
-    opts: { forBody?: string; send?: boolean } = {},
+    opts: { forBody?: string; send?: boolean; language?: Language } = {},
   ): Promise<Partial<Record<TemplatePlaceholder, string>>> {
     const wantsLink = !!opts.forBody && templatePlaceholders(opts.forBody).includes('memberPageLink');
     const memberPageLink = wantsLink ? (opts.send ? (await this.links.create(memberId)).url : `${config.webOrigin}/m/…`) : undefined;
@@ -202,6 +256,7 @@ export class TemplatesService {
     ]);
     const s = summarize(m.subscriptions, today, tenant.expiringSoonDays);
     const balance = balances.get(m.id) ?? 0;
+    const language = opts.language ?? (isLanguage(m.language) ? m.language : await this.gymLanguage());
     return {
       firstName: m.fullName.split(/\s+/)[0],
       fullName: m.fullName,
@@ -209,7 +264,7 @@ export class TemplatesService {
       gymName: gym.name,
       gymPhone: gym.phone,
       planName: s.currentPlan ?? '',
-      validUntil: longDate(s.validUntil),
+      validUntil: longDate(s.validUntil, language),
       daysLeft: s.daysLeft != null ? String(Math.max(0, s.daysLeft)) : '',
       balance: formatMoney(Math.max(0, balance), tenant.currency),
       daysSinceVisit: m.lastVisitAt ? String(Math.floor((Date.now() - m.lastVisitAt.getTime()) / 86_400_000)) : '',
@@ -234,12 +289,16 @@ export class TemplatesService {
   /** Text (or a saved template) filled in for a member, or with sample values when no member is given. */
   async preview(input: z.infer<typeof templatePreviewSchema>) {
     let body = input.body;
+    const language = input.language ?? (input.memberId ? await this.languageFor(input.memberId) : await this.gymLanguage());
     if (!body && input.templateKey) {
-      const t = input.templateKey === 'CUSTOM' ? await this.resolve('CUSTOM', input.templateName) : this.effective(input.templateKey, (await this.prisma.db.messageTemplate.findFirst({ where: { key: input.templateKey } })) ?? undefined);
+      const t =
+        input.templateKey === 'CUSTOM'
+          ? await this.resolve('CUSTOM', input.templateName, language)
+          : this.effective(input.templateKey, (await this.prisma.db.messageTemplate.findFirst({ where: { key: input.templateKey, language } })) ?? undefined, language);
       body = t?.body;
     }
     if (!body) throw new AppError('VALIDATION_FAILED', 'Send a text or choose a template', 400, { fieldErrors: { body: 'Required' } });
-    const values = input.memberId ? await this.valuesFor(input.memberId, {}, { forBody: body }) : await this.sampleValues();
+    const values = input.memberId ? await this.valuesFor(input.memberId, {}, { forBody: body, language }) : await this.sampleValues(language);
     const used = templatePlaceholders(body);
     return {
       text: renderTemplate(body, values),
@@ -251,7 +310,7 @@ export class TemplatesService {
     };
   }
 
-  private async sampleValues(): Promise<Partial<Record<TemplatePlaceholder, string>>> {
+  private async sampleValues(language: Language): Promise<Partial<Record<TemplatePlaceholder, string>>> {
     const tenant = currentTenant();
     const gym = await this.prisma.system.tenant.findUniqueOrThrow({ where: { id: tenant.id }, select: { name: true, phone: true } });
     return {
@@ -261,7 +320,7 @@ export class TemplatesService {
       gymName: gym.name,
       gymPhone: gym.phone,
       planName: 'Monthly',
-      validUntil: longDate(gymToday()),
+      validUntil: longDate(gymToday(), language),
       daysLeft: '3',
       balance: formatMoney(10000, tenant.currency),
       amount: formatMoney(30000, tenant.currency),

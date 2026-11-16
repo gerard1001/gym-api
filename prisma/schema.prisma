@@ -388,6 +388,8 @@ model Tenant {
   checkInGraceMinutes Int        @default(15)
   /// Members with the GymPin app get automatic messages as app notifications (free) instead of WhatsApp/SMS.
   pushFirst           Boolean    @default(true)
+  /// en | rw | fr | sw: members without their own language get messages in this one.
+  defaultLanguage     String     @default("en") @db.VarChar(5)
   /// How members can pay the gym directly (MoMo code / numbers, bank, note) — shown on the member page.
   paymentDetails      Json?
   createdAt           DateTime   @default(now()) @db.Timestamptz(3)
@@ -469,6 +471,8 @@ model User {
   emailVerifiedAt DateTime?  @db.Timestamptz(3)
   phoneVerifiedAt DateTime?  @db.Timestamptz(3)
   lastLoginAt     DateTime?  @db.Timestamptz(3)
+  /// Staff language for emails (en | rw | fr | sw); null = English.
+  language        String?    @db.VarChar(5)
   createdAt       DateTime   @default(now()) @db.Timestamptz(3)
   updatedAt       DateTime   @updatedAt @db.Timestamptz(3)
 
@@ -583,6 +587,8 @@ model Member {
   lastVisitAt           DateTime?          @db.Timestamptz(3)
   mergedIntoId          String?            @db.Uuid
   createdById           String?            @db.Uuid
+  /// en | rw | fr | sw; null = the gym's default language.
+  language              String?            @db.VarChar(5)
   createdAt             DateTime           @default(now()) @db.Timestamptz(3)
   updatedAt             DateTime           @updatedAt @db.Timestamptz(3)
 
@@ -1937,13 +1943,15 @@ model MessageTemplate {
   whatsappContentSid String?        @db.VarChar(64)
   /// Placeholder per WhatsApp variable, in order: ["firstName", "validUntil"] → {"1": …, "2": …}.
   whatsappVariables  Json?
+  /// en | rw | fr | sw: the same message can have one text per language.
+  language           String         @default("en") @db.VarChar(5)
   updatedById        String?        @db.Uuid
   createdAt          DateTime       @default(now()) @db.Timestamptz(3)
   updatedAt          DateTime       @updatedAt @db.Timestamptz(3)
 
   tenant Tenant @relation(fields: [tenantId], references: [id])
 
-  @@unique([tenantId, key, name])
+  @@unique([tenantId, key, name, language])
   @@index([tenantId, key])
   @@map("message_templates")
 }

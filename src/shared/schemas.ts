@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { SAAS_AREAS, SAAS_BILLING_MODES, SAAS_FEATURES, SAAS_INTERVALS, SAAS_PAYMENT_METHODS, SAAS_STATUSES } from './saas';
 import { GYM_AMENITIES, POST_VISIBILITIES } from './gym-page';
+import { LANGUAGES } from './languages';
 import { ASSIGNABLE_ROLES, PERMISSIONS } from './permissions';
 import {
   CLASS_STATUSES,
@@ -191,6 +192,8 @@ export const updateTenantSchema = z
     checkInGraceMinutes: z.number().int().min(0).max(180),
     /** Members with the GymPin app get automatic messages as app notifications (free); WhatsApp/SMS when that fails. */
     pushFirst: z.boolean(),
+    /** Members without their own language get messages in this one. */
+    defaultLanguage: z.enum(LANGUAGES),
     /** How members pay the gym directly; shown on the member page. null removes it. */
     paymentDetails: gymPaymentDetailsSchema.nullable(),
   })
@@ -292,6 +295,8 @@ const memberFields = {
   notes: optionalText(2000),
   /** Home branch. Omit on create to use the creator's branch (or the gym's only branch). */
   branchId: z.string().uuid().nullable().optional(),
+  /** Language for their messages; null = the gym's default. */
+  language: z.enum(LANGUAGES).nullable().optional(),
 };
 
 export const createMemberSchema = z.object({
@@ -1082,13 +1087,19 @@ const whatsappTemplate = {
 };
 
 /** PUT /message-templates/:key — edit a built-in message. */
-export const updateBuiltinTemplateSchema = z.object({ body: templateBody.optional(), isActive: z.boolean().optional(), ...whatsappTemplate });
+/** PUT /message-templates/:key — the text for one language; isActive switches the message on/off in every language. */
+export const updateBuiltinTemplateSchema = z.object({ language: z.enum(LANGUAGES).default('en'), body: templateBody.optional(), isActive: z.boolean().optional(), ...whatsappTemplate });
+
+/** ?language= on GET /message-templates and DELETE /message-templates/:key. */
+export const templateLanguageQuerySchema = z.object({ language: z.enum(LANGUAGES).optional() });
 
 /** POST /message-templates — a gym's own template. */
 export const customTemplateSchema = z.object({
   name: trimmed(120).min(2, 'Name the template'),
   body: templateBody,
   purpose: z.enum(MESSAGE_PURPOSES).default('UTILITY'),
+  /** The same name in another language = that language's text of this template. */
+  language: z.enum(LANGUAGES).default('en'),
   ...whatsappTemplate,
 });
 export const updateCustomTemplateSchema = z.object({
@@ -1096,6 +1107,7 @@ export const updateCustomTemplateSchema = z.object({
   body: templateBody,
   purpose: z.enum(MESSAGE_PURPOSES),
   isActive: z.boolean(),
+  language: z.enum(LANGUAGES),
   ...whatsappTemplate,
 }).partial();
 
@@ -1148,6 +1160,8 @@ export const templatePreviewSchema = z.object({
   templateKey: z.enum(TEMPLATE_KEYS).optional(),
   templateName: z.string().trim().max(120).optional(),
   memberId: z.string().uuid().optional(),
+  /** Default: the member's language (with memberId), else the gym's. */
+  language: z.enum(LANGUAGES).optional(),
 });
 
 /** POST /messaging/test (settings.manage): send to any number to check the setup. */
@@ -1427,6 +1441,8 @@ export const updateProfileSchema = z
   .object({
     fullName: trimmed(120).min(2, 'Your name is required'),
     phone: optionalPhone,
+    /** Language of the emails GymPin sends you; null = English. */
+    language: z.enum(LANGUAGES).nullable(),
   })
   .partial();
 
@@ -2012,9 +2028,14 @@ export const memberVerifySchema = z.object({
   /** e.g. "Aline's iPhone" (shown in the list of signed-in devices). */
   deviceName: optionalText(120),
   platform: z.enum(['ios', 'android', 'web']).optional(),
+  /** The app's / page's language: set on the member's gyms that don't have one yet. */
+  language: z.enum(LANGUAGES).optional(),
 });
 /** POST /member-auth/select: which gym (membership) to show by default. */
 export const memberSelectSchema = z.object({ memberId: z.string().uuid() });
+
+/** PATCH /member-auth/me: the member's language, for every gym they belong to. */
+export const memberLanguageSchema = z.object({ language: z.enum(LANGUAGES) });
 
 /** POST /member-auth/push-device and /auth/push-device: the app's Expo push token. */
 export const pushDeviceSchema = z.object({

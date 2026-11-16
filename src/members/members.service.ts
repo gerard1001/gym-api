@@ -6,6 +6,7 @@ import {
   MEMBERSHIP_STATUS_LABELS,
   normalizePhone,
   type createMemberSchema,
+  type Language,
   type MemberListQuery,
   type updateMemberSchema,
 } from '../shared';
@@ -234,6 +235,8 @@ export class MembersService {
       address: m.address,
       emergencyContactName: m.emergencyContactName,
       emergencyContactPhone: m.emergencyContactPhone,
+      /** null = the gym's default language. */
+      language: m.language as Language | null,
       photoUrl: m.photoPath ? `/api/files/${m.photoPath}` : null,
       registrationDate: fromDbDate(m.registrationDate),
       registrationSource: m.registrationSource,
@@ -404,7 +407,7 @@ export class MembersService {
     if (!keep || !dup) throw notFound('Member');
     if (keep.mergedIntoId || dup.mergedIntoId) throw new AppError('MERGED', 'One of these members was already merged');
 
-    const fillable = ['email', 'gender', 'dateOfBirth', 'address', 'emergencyContactName', 'emergencyContactPhone', 'photoPath', 'notes'] as const;
+    const fillable = ['email', 'gender', 'dateOfBirth', 'address', 'emergencyContactName', 'emergencyContactPhone', 'photoPath', 'notes', 'language'] as const;
     const fill: Record<string, unknown> = {};
     for (const f of fillable) if (keep[f] == null && dup[f] != null) fill[f] = dup[f];
     if (!keep.branchId && dup.branchId) fill.branchId = dup.branchId;

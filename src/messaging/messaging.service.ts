@@ -388,9 +388,10 @@ export class MessagingService {
     let purpose = input.purpose;
     let kind = 'manual';
     if (input.templateKey) {
-      const t = await this.templates.resolve(input.templateKey, input.templateName);
+      const language = await this.templates.languageFor(memberId);
+      const t = await this.templates.resolve(input.templateKey, input.templateName, language);
       if (!t) throw new AppError('TEMPLATE_OFF', 'This message is switched off in the templates', HttpStatus.CONFLICT);
-      content = this.templates.render(t, await this.templates.valuesFor(memberId, {}, { forBody: t.body, send: true }), input.channel);
+      content = this.templates.render(t, await this.templates.valuesFor(memberId, {}, { forBody: t.body, send: true, language }), input.channel);
       purpose = t.purpose;
       kind = input.templateKey === 'CUSTOM' ? `template:${t.name}`.slice(0, 80) : `template.${input.templateKey.toLowerCase()}`;
     }

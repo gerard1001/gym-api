@@ -1,5 +1,5 @@
 import { Prisma } from '@prisma/client';
-import type { GymPaymentDetails } from '../shared';
+import type { GymPaymentDetails, Language } from '../shared';
 import { Body, Controller, Delete, Get, HttpCode, Patch, Post, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { z } from 'zod';
@@ -31,6 +31,7 @@ export class TenantController {
     const { memberSeq, receiptSeq, refundSeq, invoiceSeq, logoPath, coverImagePath, latitude, longitude, paymentDetails, amenities, activities, socialLinks, brandColor, ...rest } = t;
     return {
       ...rest,
+      defaultLanguage: rest.defaultLanguage as Language,
       paymentDetails: (paymentDetails as GymPaymentDetails | null) ?? null,
       latitude: decimalToNumber(latitude),
       longitude: decimalToNumber(longitude),

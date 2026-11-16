@@ -5,7 +5,7 @@ import type { MemberSession } from '@prisma/client';
 import type { Request, Response } from 'express';
 import { randomInt, timingSafeEqual } from 'node:crypto';
 import type { z } from 'zod';
-import { formatPhone, todayInTimezone, type pushDeviceSchema } from '../shared';
+import { formatPhone, isLanguage, todayInTimezone, type Language, type pushDeviceSchema } from '../shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { AppError } from '../common/errors';
 import { config } from '../common/config';
@@ -115,7 +115,7 @@ export class MemberAuthService {
   }
 
   /** Checks the code and signs the device in. The token is returned to apps; browsers get a cookie. */
-  async verify(input: { phone: string; code: string; deviceName?: string | null; platform?: 'ios' | 'android' | 'web' }, req: Request, res: Response) {
+  async verify(input: { phone: string; code: string; deviceName?: string | null; platform?: 'ios' | 'android' | 'web'; language?: Language }, req: Request, res: Response) {
     const row = await this.db.memberLoginCode.findFirst({ where: { phone: input.phone, consumedAt: null }, orderBy: { createdAt: 'desc' } });
     const expired = new AppError('CODE_EXPIRED', 'This code has expired — ask for a new one', HttpStatus.BAD_REQUEST, { fieldErrors: { code: 'Expired' } });
     if (!row || row.expiresAt < new Date() || row.attempts >= MAX_ATTEMPTS) throw expired;
@@ -139,6 +139,9 @@ export class MemberAuthService {
     const memberships = await this.memberships(input.phone);
     if (!memberships.length)
       throw new AppError('NO_MEMBERSHIP', 'This number is not a member of any gym on GymPin — ask your gym to add you', HttpStatus.FORBIDDEN);
+
+    // The app's language becomes theirs where no language was chosen yet.
+    if (input.language) await this.db.member.updateMany({ where: { phone: input.phone, language: null, archivedAt: null, mergedIntoId: null }, data: { language: input.language } });
 
     const token = `${TOKEN_PREFIX}${newToken()}`;
     const expiresAt = new Date(Date.now() + config.memberSessionTtlDays * 86_400_000);
@@ -206,11 +209,25 @@ export class MemberAuthService {
     return m;
   }
 
+  /** The member's language: the one set on their gyms (most recent change wins), else null. */
+  private async languageOf(phone: string): Promise<Language | null> {
+    const m = await this.db.member.findFirst({ where: { phone, archivedAt: null, mergedIntoId: null, language: { not: null } }, orderBy: { updatedAt: 'desc' }, select: { language: true } });
+    return isLanguage(m?.language) ? m.language : null;
+  }
+
+  /** The member chose a language in the app / on the page: their messages from every gym use it. */
+  async setLanguage(req: Request, language: Language) {
+    const s = await this.require(req);
+    await this.db.member.updateMany({ where: { phone: s.phone, archivedAt: null, mergedIntoId: null }, data: { language } });
+    return this.me(req);
+  }
+
   async me(req: Request) {
     const s = await this.require(req);
     const memberships = await this.memberships(s.phone);
     return {
       phone: s.phone,
+      language: await this.languageOf(s.phone),
       selectedMemberId: memberships.some((m) => m.memberId === s.selectedMemberId) ? s.selectedMemberId : (memberships[0]?.memberId ?? null),
       sessionId: s.id,
       expiresAt: s.expiresAt,

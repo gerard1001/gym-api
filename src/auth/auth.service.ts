@@ -7,6 +7,7 @@ import {
   type changePasswordSchema,
   type loginSchema,
   type registerGymSchema,
+  type Language,
   type updateProfileSchema,
 } from '../shared';
 import { PrismaService } from '../prisma/prisma.service';
@@ -156,6 +157,7 @@ export class AuthService {
         emailVerifiedAt: user.emailVerifiedAt,
         phoneVerifiedAt: user.phoneVerifiedAt,
         isPlatformAdmin: user.isPlatformAdmin,
+        language: user.language as Language | null,
       },
       tenant: tenant && {
         id: tenant.id,

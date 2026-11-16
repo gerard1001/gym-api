@@ -7,6 +7,7 @@
  * (src/common/response-contract.ts), so a change on either side fails the backend typecheck.
  */
 import type { CalendarDate } from './dates';
+import type { Language } from './languages';
 import type {
   ReminderTrigger,
   MessageChannel,
@@ -127,6 +128,8 @@ export interface MeResponse {
     emailVerifiedAt: IsoDateTime | null;
     phoneVerifiedAt: IsoDateTime | null;
     isPlatformAdmin: boolean;
+    /** Language of GymPin's emails to them; null = English. */
+    language: Language | null;
   };
   /** The gym this session works in; null when signed in without one. */
   tenant: {
@@ -202,6 +205,8 @@ export interface TenantSettings {
   checkInGraceMinutes: number;
   /** Automatic messages go as app notifications to members with the GymPin app. Default true. */
   pushFirst: boolean;
+  /** Members without their own language get messages in this one. Default en. */
+  defaultLanguage: Language;
   /** How members pay the gym directly (member page); null = not set. */
   paymentDetails: GymPaymentDetails | null;
   logoUrl: string | null;
@@ -516,6 +521,8 @@ export interface MemberDetail {
   address: string | null;
   emergencyContactName: string | null;
   emergencyContactPhone: string | null;
+  /** Language of their messages; null = the gym's default. */
+  language: Language | null;
   photoUrl: string | null;
   registrationDate: CalendarDate;
   registrationSource: RegistrationSource;
@@ -2235,6 +2242,8 @@ export interface MessageTemplate {
   whatsappContentSid: string | null;
   /** Placeholder for each WhatsApp variable in order ({{1}}, {{2}}…). */
   whatsappVariables: TemplatePlaceholder[] | null;
+  /** The language of this text (built-ins: the one listed; custom: one entry per name and language). */
+  language: Language;
   description: string | null;
   /** Built-ins: changed by the gym (DELETE /message-templates/:key resets to defaultBody). */
   isCustomized: boolean;
@@ -2245,7 +2254,9 @@ export interface MessageTemplate {
 
 /** GET /message-templates; also PUT / DELETE /message-templates/:key. */
 export interface MessageTemplateList {
-  /** Always all 8, in a fixed order. */
+  /** The language the built-ins are shown in (?language=, default the gym's). */
+  language: Language;
+  /** Always all built-ins, in a fixed order. */
   builtins: MessageTemplate[];
   custom: MessageTemplate[];
 }
@@ -3006,6 +3017,8 @@ export interface MemberLogin {
  */
 export interface MemberMe {
   phone: string;
+  /** The member's language (from their gyms; null = none set, each gym's default applies). */
+  language: Language | null;
   selectedMemberId: string | null;
   sessionId: string;
   expiresAt: IsoDateTime;

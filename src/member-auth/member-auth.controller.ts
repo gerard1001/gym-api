@@ -1,8 +1,8 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Post, Req, Res } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Req, Res } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
 import type { z } from 'zod';
-import { memberCodeRequestSchema, memberSelectSchema, memberVerifySchema, pushDeviceSchema } from '../shared';
+import { memberCodeRequestSchema, memberLanguageSchema, memberSelectSchema, memberVerifySchema, pushDeviceSchema } from '../shared';
 import { Public } from '../common/decorators';
 import { ZodPipe } from '../common/zod.pipe';
 import { MemberAuthService } from './member-auth.service';
@@ -33,6 +33,12 @@ export class MemberAuthController {
   @Get('me')
   me(@Req() req: Request) {
     return this.auth.me(req);
+  }
+
+  /** The member's language (en | rw | fr | sw): messages from every gym they belong to use it. */
+  @Patch('me')
+  setLanguage(@Body(new ZodPipe(memberLanguageSchema)) body: z.infer<typeof memberLanguageSchema>, @Req() req: Request) {
+    return this.auth.setLanguage(req, body.language);
   }
 
   /** Membership cards (all gyms) for the offline rotating QR code. */

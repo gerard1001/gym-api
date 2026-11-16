@@ -11398,6 +11398,230 @@
           "response": []
         }
       ]
+    },
+    {
+      "name": "Languages",
+      "item": [
+        {
+          "name": "Gym default language",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/tenant",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tenant"
+              ]
+            },
+            "description": "en | rw | fr | sw. Members without their own language get messages in this one.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"defaultLanguage\": \"rw\"\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Member language",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/members/{{memberId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "members",
+                "{{memberId}}"
+              ]
+            },
+            "description": "null = the gym's default.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"language\": \"fr\"\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "My language (staff emails)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "me"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"language\": \"rw\"\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Templates in a language",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/message-templates?language=rw",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "message-templates"
+              ],
+              "query": [
+                {
+                  "key": "language",
+                  "value": "rw"
+                }
+              ]
+            },
+            "description": ""
+          },
+          "response": []
+        },
+        {
+          "name": "Edit a message in one language",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/message-templates/EXPIRING_SOON",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "message-templates",
+                "EXPIRING_SOON"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"language\": \"rw\",\n  \"body\": \"Muraho {{firstName}}, ifatabuguzi ryawe rirarangira ku wa {{validUntil}}.\"\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Reset one language",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/message-templates/EXPIRING_SOON?language=rw",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "message-templates",
+                "EXPIRING_SOON"
+              ],
+              "query": [
+                {
+                  "key": "language",
+                  "value": "rw"
+                }
+              ]
+            },
+            "description": ""
+          },
+          "response": []
+        },
+        {
+          "name": "Own template in another language",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/message-templates",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "message-templates"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Promo\",\n  \"language\": \"rw\",\n  \"body\": \"Muraho {{firstName}}, igabanuka rya 20% iki cyumweru!\"\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Member sets their language (app)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{memberToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/member-auth/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "member-auth",
+                "me"
+              ]
+            },
+            "description": "Every gym the member belongs to.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"language\": \"rw\"\n}"
+            }
+          },
+          "response": []
+        }
+      ]
     }
   ],
   "auth": {

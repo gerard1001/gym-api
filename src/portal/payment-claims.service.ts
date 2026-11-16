@@ -127,11 +127,12 @@ export class PaymentClaimsService {
   /** Tell the member (WhatsApp, else SMS); never fails the decision. */
   private async notify(c: PaymentClaim, key: 'CLAIM_CONFIRMED' | 'CLAIM_REJECTED', extra: Partial<Record<TemplatePlaceholder, string>>) {
     try {
-      const t = await this.templates.resolve(key);
+      const language = await this.templates.languageFor(c.memberId);
+      const t = await this.templates.resolve(key, undefined, language);
       if (!t) return;
       const channel = await this.messaging.pickChannel(c.memberId, t.purpose, 'WHATSAPP', true);
       if (!channel) return;
-      const values = await this.templates.valuesFor(c.memberId, extra, { forBody: t.body, send: true });
+      const values = await this.templates.valuesFor(c.memberId, extra, { forBody: t.body, send: true, language });
       await this.messaging.sendToMemberInternal(c.memberId, { channel, purpose: t.purpose, ...this.templates.render(t, values, channel) }, { kind: `claim.${key === 'CLAIM_CONFIRMED' ? 'confirmed' : 'rejected'}`, idempotencyKey: `claim:${c.id}:${key}`, retryLater: true });
     } catch (e) {
       this.log.warn(`Could not tell the member about claim ${c.id}: ${e instanceof Error ? e.message : String(e)}`);
