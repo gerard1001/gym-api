@@ -1195,11 +1195,16 @@ export const CLAIM_METHODS = ['MTN_MOMO', 'AIRTEL_MONEY', 'BANK_TRANSFER'] as co
 export const sendMemberPageLinkSchema = z.object({ channel: z.enum(MESSAGE_CHANNELS).default('WHATSAPP') });
 
 /** POST /portal/preview — what a renewal would cost and when it would run. */
+/** How far ahead a member may start a membership they pay for from the app / member page. */
+export const MEMBER_START_AHEAD_DAYS = 90;
+
 export const portalPreviewSchema = z
   .object({
     planId: z.string().uuid().optional(),
     priceOptionId: z.string().uuid().optional(),
     promotionCode: z.string().trim().max(40).optional(),
+    /** Start on this day (today … +90 days, must not overlap another membership); omit = after the current one. */
+    startDate: calendarDate.optional(),
   })
   .refine((v) => v.planId || v.priceOptionId, { message: 'Choose a plan', path: ['planId'] });
 
@@ -1215,6 +1220,8 @@ export const portalClaimSchema = z
     planId: z.string().uuid().optional(),
     priceOptionId: z.string().uuid().optional(),
     promotionCode: z.string().trim().max(40).optional(),
+    /** RENEW: start on this day (as in the preview); omit = after the current membership. */
+    startDate: calendarDate.optional(),
     amount: z.number().int().min(1, 'Enter the amount you paid'),
     method: z.enum(CLAIM_METHODS),
     /** Transaction ID (TxId / TransactionId) from the payment message, when it has one. */
@@ -1256,6 +1263,8 @@ export const confirmClaimSchema = z.object({
   reference: z.string().trim().max(120).optional().nullable().transform((v) => v || null),
   /** Tell the member by WhatsApp / SMS (default true). */
   notify: z.boolean().default(true),
+  /** RENEW: start the membership on another day than the member chose (e.g. that date is now taken). */
+  startDate: calendarDate.optional(),
 });
 
 /** POST /payment-claims/:id/reject */

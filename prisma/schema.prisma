@@ -2024,6 +2024,8 @@ model PaymentClaim {
   kind           String             @db.VarChar(20)
   planId         String?            @db.Uuid
   priceOptionId  String?            @db.Uuid
+  /// RENEW: the start date the member chose (null = after their current membership).
+  startDate      DateTime?          @db.Date
   /// What it cost when the member claimed (for staff to compare).
   expectedAmount Int?
   /// What the member says they paid.

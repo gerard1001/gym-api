@@ -14,6 +14,7 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { AppError, notFound } from '../common/errors';
+import { fromDbDate } from '../common/db-dates';
 import { ctx, currentTenant, hasPermission } from '../common/request-context';
 import { SubscriptionsService } from '../subscriptions/subscriptions.service';
 import { PaymentsService } from '../payments/payments.service';
@@ -72,6 +73,8 @@ export class PaymentClaimsService {
       planId: c.planId,
       priceOptionId: c.priceOptionId,
       planName: c.planId ? (plans.get(c.planId) ?? null) : null,
+      /** RENEW: the start date the member chose; null = after their current membership. */
+      startDate: fromDbDate(c.startDate),
       promotionCode: c.promotionCode,
       /** What it cost when they claimed; compare with amount. */
       expectedAmount: c.expectedAmount,
@@ -171,11 +174,19 @@ export class PaymentClaimsService {
     }
     const from = claim.payerPhone ? ` · from ${formatPhone(claim.payerPhone)}${claim.payerName ? ` (${claim.payerName})` : ''}` : '';
     let subscriptionId: string | null = null;
+    const start = input.startDate ?? fromDbDate(claim.startDate);
     try {
       if (claim.kind === 'RENEW') {
         const sale = await this.subscriptions.create(
           claim.memberId,
-          createSubscriptionSchema.parse({ planId: claim.planId ?? undefined, priceOptionId: claim.priceOptionId ?? undefined, promotionCode: claim.promotionCode ?? undefined }),
+          createSubscriptionSchema.parse({
+            planId: claim.planId ?? undefined,
+            priceOptionId: claim.priceOptionId ?? undefined,
+            promotionCode: claim.promotionCode ?? undefined,
+            // The day the member chose (or staff's change); a clash fails with OVERLAP and the claim stays waiting.
+            // None chosen: after their current membership, never on top of one.
+            ...(start ? { startMode: 'CUSTOM', startDate: start } : { onOverlap: 'START_AFTER' }),
+          }),
         );
         subscriptionId = sale.id;
       }

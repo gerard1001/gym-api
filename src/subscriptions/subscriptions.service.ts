@@ -244,6 +244,13 @@ export class SubscriptionsService {
       stacked: onOverlap === 'STACK' && hits.length > 0,
       hasUpcoming,
       currentValidUntil: summary.validUntil,
+      /** Memberships not over yet (current and coming), oldest first: dates a new one cannot use. */
+      takenRanges: live
+        .filter((s) => fromDbDate(s.endDate) >= today)
+        .map((s) => ({ id: s.id, planName: s.planName, startDate: fromDbDate(s.startDate), endDate: fromDbDate(s.endDate) }))
+        .sort((a, b) => a.startDate.localeCompare(b.startDate)),
+      /** The day after everything already sold (or today): a start that never overlaps. */
+      firstFreeDate: latestEnd && latestEnd >= today ? addDays(latestEnd, 1) : today,
     };
   }
 

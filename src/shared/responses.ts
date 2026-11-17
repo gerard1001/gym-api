@@ -1384,6 +1384,14 @@ export interface SalePricing {
   notApplied: (PricingLineSource & { reason: DiscountSkipReason; message: string })[];
 }
 
+/** A membership's dates, for showing which days are already covered. */
+export interface TakenRange {
+  id: string;
+  planName: string;
+  startDate: CalendarDate;
+  endDate: CalendarDate;
+}
+
 /** POST /members/:memberId/subscriptions/preview */
 export interface SubscriptionPreview {
   kind: SubscriptionKind;
@@ -1437,6 +1445,13 @@ export interface SubscriptionPreview {
   stacked: boolean;
   hasUpcoming: boolean;
   currentValidUntil: CalendarDate | null;
+  /**
+   * The member's memberships that are not over yet (current and coming), oldest first. A date
+   * picker greys these days out; a start inside a gap is fine as long as the whole new range fits.
+   */
+  takenRanges: TakenRange[];
+  /** The day after everything already sold (or today): a start date that never overlaps. */
+  firstFreeDate: CalendarDate;
   payer: 'MEMBER' | 'ACCOUNT';
   billingAccount: { id: string; name: string; payerType: PayerType } | null;
   memberGroupId: string | null;
@@ -2346,6 +2361,8 @@ export interface PortalClaim {
   id: string;
   kind: 'RENEW' | 'BALANCE';
   planName: string | null;
+  /** RENEW: the start date they chose; null = after their current membership. */
+  startDate: CalendarDate | null;
   amount: number;
   /** What it cost when they sent it. */
   expectedAmount: number | null;
@@ -2395,9 +2412,12 @@ export interface PortalPlan {
 }
 
 /**
- * POST /portal/preview {planId | priceOptionId, promotionCode?}: price and dates as the desk would
- * sell it today (starts after the current membership). 400 PLAN_NOT_AVAILABLE for non-public plans;
- * PROMOTION_CODE_INVALID for an unknown code (discounts.notApplied says why a code does not apply).
+ * POST /portal/preview {planId | priceOptionId, promotionCode?, startDate?}: price and dates.
+ * Without startDate it starts after their current membership. With one (today … latestStartDate)
+ * the whole range must be free, else 409 OVERLAP { overlapsWith, firstFreeDate }; a day before
+ * today or too far ahead is 400 VALIDATION_FAILED (fieldErrors.startDate). Send the same startDate
+ * with POST /portal/claims. 400 PLAN_NOT_AVAILABLE for non-public plans; PROMOTION_CODE_INVALID
+ * for an unknown code (discounts.notApplied says why a code does not apply).
  */
 export interface PortalPreview {
   planName: string;
@@ -2409,6 +2429,12 @@ export interface PortalPreview {
   /** What to pay. */
   price: number;
   discounts: SalePricing;
+  /** Their memberships not over yet (current and coming): grey these days out in the date picker. */
+  takenRanges: TakenRange[];
+  /** The day after everything they have (or today): always free. */
+  firstFreeDate: CalendarDate;
+  /** Last day they may choose as a start (today + 90 days). */
+  latestStartDate: CalendarDate;
 }
 
 /**
@@ -2422,6 +2448,8 @@ export interface PaymentClaim {
   planId: string | null;
   priceOptionId: string | null;
   planName: string | null;
+  /** RENEW: the start date the member chose; null = after their current membership. Confirm can change it (startDate). */
+  startDate: CalendarDate | null;
   promotionCode: string | null;
   expectedAmount: number | null;
   amount: number;

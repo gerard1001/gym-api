@@ -8513,6 +8513,50 @@
           }
         },
         {
+          "name": "Member: preview renewal from a chosen day",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Member-Link",
+                "value": "{{memberLinkToken}}"
+              },
+              {
+                "key": "X-Requested-With",
+                "value": "postman"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/portal/preview",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "portal",
+                "preview"
+              ],
+              "query": []
+            },
+            "description": "startDate: today … latestStartDate (today + 90 days). The whole range must be free: 409 OVERLAP { overlapsWith, firstFreeDate } otherwise. takenRanges lists the days already covered (for the date picker).",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"planId\": \"{{planId}}\",\n  \"startDate\": \"2026-12-20\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
           "name": "Member: I paid (renewal, MoMo Pay with TxId)",
           "request": {
             "method": "POST",
@@ -8548,6 +8592,61 @@
             "body": {
               "mode": "raw",
               "raw": "{\n  \"kind\": \"RENEW\",\n  \"planId\": \"{{planId}}\",\n  \"amount\": 30000,\n  \"method\": \"MTN_MOMO\",\n  \"reference\": \"31895774143\",\n  \"paidAt\": \"2026-11-13T19:32:00+02:00\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) pm.collectionVariables.set('claimId', pm.response.json().id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Member: I paid (renewal from a chosen day)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Member-Link",
+                "value": "{{memberLinkToken}}"
+              },
+              {
+                "key": "X-Requested-With",
+                "value": "postman"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/portal/claims",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "portal",
+                "claims"
+              ],
+              "query": []
+            },
+            "description": "Send the same startDate as in the preview. Staff confirm on that day (or pass another startDate on confirm).",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"kind\": \"RENEW\",\n  \"planId\": \"{{planId}}\",\n  \"amount\": 30000,\n  \"method\": \"MTN_MOMO\",\n  \"reference\": \"31895774199\",\n  \"paidAt\": \"2026-11-13T19:32:00+02:00\",\n  \"startDate\": \"2026-12-20\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -8748,6 +8847,40 @@
             "body": {
               "mode": "raw",
               "raw": "{\n  \"reference\": \"31894822486\",\n  \"notify\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Confirm payment on another start day",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/payment-claims/{{claimId}}/confirm",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "payment-claims",
+                "{{claimId}}",
+                "confirm"
+              ],
+              "query": []
+            },
+            "description": "When the day the member chose is taken now (409 OVERLAP), confirm with another startDate, e.g. firstFreeDate from the staff preview.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"startDate\": \"2027-01-05\",\n  \"notify\": true\n}",
               "options": {
                 "raw": {
                   "language": "json"

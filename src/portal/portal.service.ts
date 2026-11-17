@@ -2,7 +2,9 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { z } from 'zod';
 import {
+  addDays,
   createSubscriptionSchema,
+  MEMBER_START_AHEAD_DAYS,
   dateInTimezone,
   formatMoney,
   type GymPaymentDetails,
@@ -12,6 +14,7 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { AppError, notFound } from '../common/errors';
+import { fromDbDate, toDbDate } from '../common/db-dates';
 import { currentTenant, gymToday } from '../common/request-context';
 import { memberBalances, presentSubscription, SUBS_FOR_SUMMARY, summarize } from '../members/membership.util';
 import { presentPricing } from '../discounts/pricing';
@@ -50,6 +53,8 @@ export class PortalService {
       id: c.id,
       kind: c.kind as 'RENEW' | 'BALANCE',
       planName: c.planId ? (plans.get(c.planId) ?? null) : null,
+      /** The start date they chose; null = after their current membership. */
+      startDate: fromDbDate(c.startDate),
       amount: c.amount,
       expectedAmount: c.expectedAmount,
       method: c.method,
@@ -162,13 +167,35 @@ export class PortalService {
     }
   }
 
-  /** Price and dates of a renewal, as the desk would sell it today (starts after the current one). */
+  /**
+   * Price and dates of a renewal. Without a start date: as the desk would sell it (and never on top
+   * of a membership they have: it moves after it). With one: that day, from today up to 90 days
+   * ahead, and the whole range must be free — a member cannot stack or replace memberships.
+   */
   async preview(memberId: string, input: z.infer<typeof portalPreviewSchema>) {
     await this.assertPublic(input);
+    const today = gymToday();
+    const latest = addDays(today, MEMBER_START_AHEAD_DAYS);
+    const bad = (message: string) => new AppError('VALIDATION_FAILED', message, 400, { fieldErrors: { startDate: message } });
+    if (input.startDate && input.startDate < today) throw bad('Choose today or a later day');
+    if (input.startDate && input.startDate > latest) throw bad(`Choose a day within ${MEMBER_START_AHEAD_DAYS} days`);
     const p = await this.subscriptions.preview(
       memberId,
-      createSubscriptionSchema.parse({ planId: input.planId, priceOptionId: input.priceOptionId, promotionCode: input.promotionCode || undefined }),
+      createSubscriptionSchema.parse({
+        planId: input.planId,
+        priceOptionId: input.priceOptionId,
+        promotionCode: input.promotionCode || undefined,
+        ...(input.startDate ? { startMode: 'CUSTOM', startDate: input.startDate } : { onOverlap: 'START_AFTER' }),
+      }),
     );
+    if (p.overlapsWith.length) {
+      const o = p.overlapsWith[0];
+      throw new AppError('OVERLAP', `These dates overlap your ${o.planName} (${o.startDate} → ${o.endDate}) — choose a start after it`, HttpStatus.CONFLICT, {
+        overlapsWith: p.overlapsWith,
+        firstFreeDate: p.firstFreeDate,
+        fieldErrors: { startDate: 'Overlaps another membership' },
+      });
+    }
     return {
       planName: p.plan.name,
       option: { id: p.option.id, label: p.option.label, pricingKind: p.option.pricingKind },
@@ -178,6 +205,9 @@ export class PortalService {
       discountAmount: p.discountAmount,
       price: p.price,
       discounts: presentPricing(p.pricing),
+      takenRanges: p.takenRanges,
+      firstFreeDate: p.firstFreeDate,
+      latestStartDate: latest,
     };
   }
 
@@ -235,6 +265,7 @@ export class PortalService {
             kind: input.kind,
             planId,
             priceOptionId: input.priceOptionId ?? null,
+            startDate: input.kind === 'RENEW' && input.startDate ? toDbDate(input.startDate) : null,
             promotionCode: input.promotionCode || null,
             expectedAmount,
             amount: input.amount,
