@@ -17,4 +17,5 @@ process.env.MAILJET_API_KEY = '';
 process.env.MAILJET_API_SECRET = '';
 process.env.PUSH_PROVIDER = 'log';
 process.env.UPLOAD_DIR = mkdtempSync(join(tmpdir(), 'gympin-test-uploads-'));
+process.env.STORAGE_DRIVER = 'local'; // never the real bucket
 process.env.WEB_ORIGIN = 'http://localhost:3100';

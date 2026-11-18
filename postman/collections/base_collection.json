@@ -10365,6 +10365,37 @@
           "response": []
         },
         {
+          "name": "Add image inside post text",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/page/posts/{{postId}}/inline-images",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "page",
+                "posts",
+                "{{postId}}",
+                "inline-images"
+              ]
+            },
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": ""
+                }
+              ]
+            },
+            "description": "multipart: file (max 10 MB, up to 20 per post). Returns {name, url}: put <img data-image=\"{name}\" alt=\"…\"> in content and save. Images the saved content no longer uses are deleted. Videos: <div data-youtube-video><iframe src=\"https://www.youtube-nocookie.com/embed/ID\"></iframe></div> (or player.vimeo.com/video/ID)."
+          },
+          "response": []
+        },
+        {
           "name": "Set post cover",
           "request": {
             "method": "POST",

@@ -2,6 +2,22 @@ export const config = {
   port: Number(process.env.PORT ?? 4000),
   sessionTtlDays: Number(process.env.SESSION_TTL_DAYS ?? 14),
   uploadDir: process.env.UPLOAD_DIR ?? './uploads',
+  /**
+   * Where uploaded images live: "local" (UPLOAD_DIR on this machine) or "s3". With S3 the bucket
+   * stays private: the API checks access and serves every file itself, so nothing is reachable by
+   * a bucket URL. Credentials come from AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY (or the server's
+   * IAM role). S3_PREFIX keeps environments apart in one bucket (e.g. "dev/"); S3_ENDPOINT is for
+   * S3-compatible services only.
+   */
+  storage: {
+    driver: (process.env.STORAGE_DRIVER || (process.env.S3_BUCKET ? 's3' : 'local')) === 's3' ? ('s3' as const) : ('local' as const),
+    s3: {
+      bucket: process.env.S3_BUCKET ?? '',
+      region: process.env.S3_REGION || process.env.AWS_REGION || '',
+      prefix: (process.env.S3_PREFIX ?? '').replace(/^\/+/, ''),
+      endpoint: process.env.S3_ENDPOINT || undefined,
+    },
+  },
   webOrigin: process.env.WEB_ORIGIN ?? 'http://localhost:3000',
   cookieSecure: process.env.COOKIE_SECURE === 'true',
   sessionCookie: 'gym_session',
