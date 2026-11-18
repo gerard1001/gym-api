@@ -373,7 +373,7 @@ export class PublicController {
       t.coverImagePath === path ||
       t.logoPath === path ||
       !!(await this.prisma.system.gymImage.findFirst({ where: { tenantId: t.id, path }, select: { id: true } })) ||
-      !!(await this.prisma.system.gymPost.findFirst({ where: { ...liveWhere(t.id, ['PUBLIC']), AND: [{ OR: [{ imagePaths: { has: path } }, { coverPath: path }] }] }, select: { id: true } })) ||
+      !!(await this.prisma.system.gymPost.findFirst({ where: { ...liveWhere(t.id, ['PUBLIC']), AND: [{ OR: [{ imagePaths: { has: path } }, { inlineImagePaths: { has: path } }, { coverPath: path }] }] }, select: { id: true } })) ||
       !!(await this.prisma.system.staffProfile.findFirst({ where: { tenantId: t.id, photoPath: path, showOnPage: true, staffMembership: { status: 'ACTIVE' } }, select: { id: true } })) ||
       !!(await this.prisma.system.gymEvent.findFirst({ where: { tenantId: t.id, coverPath: path, status: { in: ['PUBLISHED', 'CANCELLED'] }, visibility: 'PUBLIC' }, select: { id: true } }));
     if (!published) throw new NotFoundException();

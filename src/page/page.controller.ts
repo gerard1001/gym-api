@@ -127,6 +127,13 @@ export class PageController {
     return this.page.addPostImage(id, file);
   }
 
+  /** multipart: file. A photo for inside the content: put <img data-image="{name}"> in it. */
+  @Post('posts/:id/inline-images')
+  @UseInterceptors(FileInterceptor('file', uploadOptions))
+  addInlineImage(@Param('id', ParseUUIDPipe) id: string, @UploadedFile() file: Express.Multer.File) {
+    return this.page.addInlineImage(id, file);
+  }
+
   /** multipart: file. The article's cover photo (replaces the old one). */
   @Post('posts/:id/cover')
   @UseInterceptors(FileInterceptor('file', uploadOptions))

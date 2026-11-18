@@ -288,6 +288,7 @@ export type Contract = [
   Expect<Same<Returns<PageController['createPost']>, S.GymPostInfo>>,
   Expect<Same<Returns<PageController['addPostImage']>, S.GymPostInfo>>,
   Expect<Same<Returns<PageController['setPostCover']>, S.GymPostInfo>>,
+  Expect<Same<Returns<PageController['addInlineImage']>, S.PostInlineImage>>,
   Expect<Same<Returns<PageController['removePostCover']>, S.GymPostInfo>>,
   Expect<Same<Returns<PublicController['posts']>, S.PublicGymPosts>>,
   Expect<Same<Returns<PublicController['post']>, S.PublicGymPost>>,

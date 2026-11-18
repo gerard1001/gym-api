@@ -2,7 +2,7 @@ import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import sharp from 'sharp';
 import { expectError, expectStatus, phone, registerGym, startApp, unique, type Gym, type TestApp } from './harness';
-import { plainToRichText, richTextExcerpt, richTextToPlain, sanitizeRichText } from '../src/shared';
+import { plainToRichText, renderRichText, richTextExcerpt, richTextToPlain, sanitizeRichText } from '../src/shared';
 
 describe('rich text: only the allowlist comes out', () => {
   it('keeps the editor’s formatting', () => {
@@ -29,6 +29,37 @@ describe('rich text: only the allowlist comes out', () => {
     for (const [input, want] of cases) assert.equal(sanitizeRichText(input), want, input);
     const out = sanitizeRichText('<a href="https://x.rw/?a=1&b="onclick=1">l</a>');
     assert.doesNotMatch(out, /onclick=1"?>/);
+  });
+
+  it('videos: only YouTube / Vimeo ids are kept; the embed is rebuilt, never copied', () => {
+    const yt = sanitizeRichText('<div data-youtube-video=""><iframe width="640" onload="x()" src="https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?start=3"></iframe></div>');
+    assert.equal(yt, '<figure data-video="youtube:dQw4w9WgXcQ"></figure>');
+    assert.equal(sanitizeRichText('<iframe src="https://www.youtube.com/embed/dQw4w9WgXcQ"></iframe>'), yt);
+    assert.equal(sanitizeRichText('<iframe src="https://player.vimeo.com/video/76979871"></iframe>'), '<figure data-video="vimeo:76979871"></figure>');
+    for (const bad of [
+      '<iframe src="https://evil.test/embed/dQw4w9WgXcQ"></iframe>',
+      '<iframe src="https://www.youtube.com.evil.test/embed/dQw4w9WgXcQ"></iframe>',
+      '<div data-youtube-video><iframe src="javascript:alert(1)"></iframe></div>',
+      '<figure data-video="youtube:short"></figure>',
+      '<iframe srcdoc="<script>alert(1)</script>"></iframe>',
+    ])
+      assert.equal(sanitizeRichText(`${bad}<p>ok</p>`), '<p>ok</p>', bad);
+    const shown = renderRichText(yt, () => null);
+    assert.match(shown, /^<div data-youtube-video="" data-video="youtube:dQw4w9WgXcQ"><iframe src="https:\/\/www\.youtube-nocookie\.com\/embed\/dQw4w9WgXcQ" /);
+    // What the editor sends back after loading is the same video again.
+    assert.equal(sanitizeRichText(shown), yt);
+    assert.equal(richTextToPlain(`<p>a</p>${yt}<p>b</p>`), 'a\n\nb');
+  });
+
+  it('images: only an uploaded image by name (src filled in on read); outside images are dropped', () => {
+    const n = '12345678-1234-1234-1234-123456789abc.webp';
+    const stored = sanitizeRichText(`<p>Look</p><img src="https://old-signed-link" data-image="${n}" alt='Our "new" bikes' onerror="x()"><img src="https://tracker.test/pixel.gif">`);
+    assert.equal(stored, `<p>Look</p><img data-image="${n}" alt="Our &quot;new&quot; bikes">`);
+    const shown = renderRichText(stored, (name) => `/media/${name}?sig=1`);
+    assert.equal(shown, `<p>Look</p><img src="/media/${n}?sig=1" data-image="${n}" alt="Our &quot;new&quot; bikes" loading="lazy">`);
+    assert.equal(sanitizeRichText(shown), stored);
+    assert.equal(renderRichText(stored, () => null), '<p>Look</p>');
+    assert.equal(richTextExcerpt(stored), 'Look');
   });
 
   it('mends structure: unclosed tags, text outside paragraphs, other spellings', () => {
@@ -124,7 +155,45 @@ describe('posts as articles: cover, content, one-post pages', () => {
     expectError(await portal.get(`/portal/posts/${draft.id}`), 404, 'NOT_FOUND');
   });
 
+  it('inline images: upload, place by name, fresh links on read, removed with the content', async () => {
+    const post = expectStatus(await gym.owner.post('/page/posts', { title: 'Gallery', content: '<p>Photos below</p>', publishAt: minutes(-1) }), 201);
+    const a = expectStatus(await gym.owner.upload(`/page/posts/${post.id}/inline-images`, await photo()), 201);
+    const b = expectStatus(await gym.owner.upload(`/page/posts/${post.id}/inline-images`, await photo()), 201);
+    assert.match(a.name, /\.webp$/);
+    // The editor's link is for signed-in staff only.
+    assert.equal(await fetchStatus(a.url), 401);
+    assert.equal((await fetch(t.api.base.replace(/\/api$/, '') + a.url, { headers: { Authorization: `Bearer ${gym.owner.token}` } })).status, 200);
+    // Another post's image, or an invented name, never comes through.
+    const other = expectStatus(await gym.owner.post('/page/posts', { title: 'Other', content: '<p>x</p>' }), 201);
+    const foreign = expectStatus(await gym.owner.upload(`/page/posts/${other.id}/inline-images`, await photo()), 201);
+    const saved = expectStatus(
+      await gym.owner.patch(`/page/posts/${post.id}`, {
+        content: `<p>Photos below</p><img src="${a.url}" data-image="${a.name}" alt="Bikes"><img data-image="${b.name}" alt=""><img data-image="${foreign.name}" alt="x"><div data-youtube-video><iframe src="https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ"></iframe></div>`,
+      }),
+      200,
+    );
+    assert.equal((saved.content.match(/<img /g) ?? []).length, 2);
+    assert.ok(!saved.content.includes(foreign.name));
+    assert.match(saved.content, /data-youtube-video/);
+    assert.equal(saved.text, 'Photos below');
+    // The public article shows them with public links; the images are served while it is public.
+    const pub = expectStatus(await t.api.get(`/public/gyms/${slug}/posts/${post.id}`), 200);
+    const src = /<img src="([^"]+)" data-image="([^"]+)"/.exec(pub.content)!;
+    assert.equal(src[2], a.name);
+    assert.equal(await fetchStatus(src[1]), 200);
+    assert.equal(await fetchStatus(`/api/public/gyms/${slug}/images/${foreign.name}`), 404, 'a draft’s image is not public');
+    // Taking an image out of the content deletes it.
+    const less = expectStatus(await gym.owner.patch(`/page/posts/${post.id}`, { content: `<p>One left</p><img data-image="${b.name}" alt="">` }), 200);
+    assert.ok(!less.content.includes(a.name));
+    assert.equal(await fetchStatus(`/api/public/gyms/${slug}/images/${a.name}`), 404);
+    assert.equal(await fetchStatus(`/api/public/gyms/${slug}/images/${b.name}`), 200);
+    // Other edits (no content) keep the images.
+    expectStatus(await gym.owner.patch(`/page/posts/${post.id}`, { pinned: true }), 200);
+    assert.equal(await fetchStatus(`/api/public/gyms/${slug}/images/${b.name}`), 200);
+  });
+
   it('old apps sending plain `body` still work; empty content is refused', async () => {
+
     const p = expectStatus(await gym.owner.post('/page/posts', { title: 'Plain', body: 'Line 1\nLine 2\n\n<b>not bold</b>' }), 201);
     assert.equal(p.content, '<p>Line 1<br>Line 2</p><p>&lt;b&gt;not bold&lt;/b&gt;</p>');
     const u = expectStatus(await gym.owner.patch(`/page/posts/${p.id}`, { body: 'Changed' }), 200);

@@ -2241,6 +2241,8 @@ model GymPost {
   coverPath    String?
   /// More photos shown with the post.
   imagePaths   String[]  @default([])
+  /// Photos placed inside the content (<img data-image="name">); removed when the content drops them.
+  inlineImagePaths String[] @default([])
   /// PUBLIC | MEMBERS
   visibility   String    @default("PUBLIC") @db.VarChar(10)
   pinned       Boolean   @default(false)

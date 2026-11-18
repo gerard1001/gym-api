@@ -48,6 +48,46 @@ function safeHref(raw: string): string | null {
   return v;
 }
 
+/** "youtube:ID" / "vimeo:ID" from an embed (its data-video or iframe src), or null. */
+function videoOf(s: string): string | null {
+  const own = /data-video\s*=\s*["']?(youtube:[A-Za-z0-9_-]{11}|vimeo:\d{1,12})["'\s>]/i.exec(`${s} `)?.[1];
+  if (own) return own.replace(/^\w+/, (p) => p.toLowerCase());
+  const yt = /src\s*=\s*["']?https:\/\/(?:www\.)?youtube(?:-nocookie)?\.com\/embed\/([A-Za-z0-9_-]{11})(?=[?"'\s>&]|$)/i.exec(s)?.[1];
+  if (yt) return `youtube:${yt}`;
+  const vimeo = /src\s*=\s*["']?https:\/\/player\.vimeo\.com\/video\/(\d{1,12})(?=[?"'\s>&/]|$)/i.exec(s)?.[1];
+  return vimeo ? `vimeo:${vimeo}` : null;
+}
+
+/** Most images an article may hold in its text. */
+export const RICH_TEXT_MAX_IMAGES = 20;
+
+/** Image names (data-image) in clean rich text. */
+export function richTextImages(html: string): string[] {
+  return [...html.matchAll(/<img data-image="([^"]+)"/g)].map((m) => m[1]);
+}
+
+/** Clean rich text with only the images in `allowed` (others are removed). */
+export function keepRichTextImages(html: string, allowed: Set<string>): string {
+  return html.replace(/<img data-image="([^"]+)" alt="[^"]*">/g, (m, name: string) => (allowed.has(name) ? m : ''));
+}
+
+/**
+ * Stored rich text → HTML to show or edit: each image gets its src (null = not shown), each video
+ * the editor's embed (Tiptap's YouTube shape), built here from the id alone.
+ */
+export function renderRichText(html: string, imageUrl: (name: string) => string | null): string {
+  return html
+    .replace(/<img data-image="([^"]+)" alt="([^"]*)">/g, (_, name: string, alt: string) => {
+      const url = imageUrl(name);
+      return url ? `<img src="${escapeAttr(url)}" data-image="${name}" alt="${alt}" loading="lazy">` : '';
+    })
+    .replace(/<figure data-video="(youtube|vimeo):([A-Za-z0-9_-]+)"><\/figure>/g, (_, kind: string, id: string) => {
+      const src = kind === 'youtube' ? `https://www.youtube-nocookie.com/embed/${id}` : `https://player.vimeo.com/video/${id}`;
+      const attr = kind === 'youtube' ? 'data-youtube-video' : 'data-vimeo-video';
+      return `<div ${attr}="" data-video="${kind}:${id}"><iframe src="${src}" title="${kind === 'youtube' ? 'YouTube' : 'Vimeo'} video" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" allow="accelerometer; encrypted-media; gyroscope; picture-in-picture; fullscreen" allowfullscreen></iframe></div>`;
+    });
+}
+
 // <!-- comment -->, <!doctype …>, <?…>, a start/end tag with attributes.
 const TOKEN = /<!--[\s\S]*?(?:-->|$)|<![^>]*>?|<\?[^>]*>?|<(\/?)([a-zA-Z][a-zA-Z0-9-]*)((?:\s+[^\s"'>/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?|\s*\/)*)\s*>/g;
 const HREF = /(?:^|\s)href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i;
@@ -74,6 +114,16 @@ export function sanitizeRichText(input: string): string {
       autoP = true;
     }
   };
+  /** Before a block: end an open paragraph / heading (they hold only text and inline markup) and, unless it is a list item, a list it would sit in directly. */
+  const startBlock = (isItem = false) => {
+    openBlock();
+    const lastBlock = [...stack].reverse().find((t): t is Tag => !!t && BLOCK.has(t));
+    if (lastBlock === 'p' || lastBlock === 'h2' || lastBlock === 'h3') closeTo(lastBlock);
+    if (!isItem) {
+      const list = Math.max(stack.lastIndexOf('ul'), stack.lastIndexOf('ol'));
+      if (list >= 0 && stack.lastIndexOf('li') < list) closeTo(stack[list] as Tag);
+    }
+  };
   const closeTo = (tag: Tag) => {
     const i = stack.lastIndexOf(tag);
     if (i < 0) return;
@@ -98,6 +148,36 @@ export function sanitizeRichText(input: string): string {
     const [, slash, rawName, attrs] = m;
     if (!rawName) continue; // comment, doctype, processing instruction
     const name = rawName.toLowerCase();
+    // A video: an <iframe>, or the editor's wrapper around one. Read only its provider and id; the
+    // embed is written by renderRichText, never copied.
+    if (name === 'iframe' || ((name === 'div' || name === 'figure') && /\sdata-(youtube-video|vimeo-video|video)\b/i.test(attrs ?? ''))) {
+      if (slash) continue;
+      const lower = html.toLowerCase();
+      const endAt = lower.indexOf(`</${name}`, last);
+      // A wrapper's end tag comes after the iframe's own.
+      const stop = name === 'iframe' || endAt < 0 ? endAt : lower.indexOf(`</${name}`, Math.max(endAt, lower.indexOf('</iframe', last) + 1));
+      const close = stop < 0 ? -1 : html.indexOf('>', stop);
+      const inside = html.slice(last, stop < 0 ? html.length : stop);
+      last = close < 0 ? html.length : close + 1;
+      TOKEN.lastIndex = last;
+      const video = videoOf(`${attrs ?? ''} ${inside}`);
+      if (video) {
+        startBlock();
+        out.push(`<figure data-video="${video}"></figure>`);
+      }
+      continue;
+    }
+    // An image uploaded for this post: kept by its name (data-image) only; src is filled in on read.
+    if (name === 'img') {
+      const file = /\sdata-image\s*=\s*["']?([0-9a-f-]{36}\.(?:png|jpg|webp))\b/i.exec(attrs ?? '')?.[1];
+      if (file) {
+        const altRaw = /\salt\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i.exec(attrs ?? '');
+        const alt = decodeEntities(altRaw?.[1] ?? altRaw?.[2] ?? altRaw?.[3] ?? '').trim().slice(0, 300);
+        startBlock();
+        out.push(`<img data-image="${file.toLowerCase()}" alt="${escapeAttr(alt)}">`);
+      }
+      continue;
+    }
     if (DROP_WITH_CONTENT.has(name)) {
       if (!slash) {
         const end = html.toLowerCase().indexOf(`</${name}`, last);
@@ -124,15 +204,7 @@ export function sanitizeRichText(input: string): string {
       continue;
     }
     if (BLOCK.has(tag)) {
-      openBlock();
-      // A block ends an open paragraph / heading (they hold only text and inline markup).
-      const lastBlock = [...stack].reverse().find((t): t is Tag => !!t && BLOCK.has(t));
-      if (lastBlock === 'p' || lastBlock === 'h2' || lastBlock === 'h3') closeTo(lastBlock);
-      if (tag !== 'li') {
-        // Anything but an item directly inside a list ends the list.
-        const list = Math.max(stack.lastIndexOf('ul'), stack.lastIndexOf('ol'));
-        if (list >= 0 && stack.lastIndexOf('li') < list) closeTo(stack[list] as Tag);
-      }
+      startBlock(tag === 'li');
       if (tag === 'li') {
         const list = Math.max(stack.lastIndexOf('ul'), stack.lastIndexOf('ol'));
         if (list < 0) {

@@ -369,15 +369,25 @@ export interface PublicGymPostCard {
 }
 
 /**
- * A whole post (GET /public/gyms/:slug/posts/:id, GET /portal/posts/:id). content is clean HTML
- * (p, br, h2, h3, strong, em, u, s, a, ul, ol, li, blockquote, hr; links have target="_blank" and
- * rel="noopener noreferrer nofollow"), safe to render as HTML. text is the same as plain text.
+ * A whole post (GET /public/gyms/:slug/posts/:id, GET /portal/posts/:id). content is clean HTML,
+ * safe to render as is: p, br, h2, h3, strong, em, u, s, a (target="_blank",
+ * rel="noopener noreferrer nofollow"), ul, ol, li, blockquote, hr; images as
+ * <img src="…" data-image="name" alt="…" loading="lazy"> (src made for this reader); videos as
+ * <div data-youtube-video="" data-video="youtube:ID"><iframe src="https://www.youtube-nocookie.com/embed/ID" …></iframe></div>
+ * (or data-vimeo-video / vimeo:ID with player.vimeo.com). text is plain text without images or videos.
  */
 export interface PublicGymPost extends PublicGymPostCard {
   content: string;
   text: string;
   /** More photos shown with the article (up to 4). */
   images: { name: string; url: string }[];
+}
+
+/** POST /page/posts/:id/inline-images: put <img data-image="{name}" alt="…"> in the content. */
+export interface PostInlineImage {
+  name: string;
+  /** Show it in the editor now (on load, content images carry their own src). */
+  url: string;
 }
 
 /** GET /public/gyms/:slug/posts?page */

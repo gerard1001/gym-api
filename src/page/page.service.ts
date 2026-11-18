@@ -10,7 +10,11 @@ import {
   pageSlug,
   plainToRichText,
   RESERVED_SLUGS,
+  keepRichTextImages,
+  renderRichText,
+  RICH_TEXT_MAX_IMAGES,
   richTextExcerpt,
+  richTextImages,
   richTextToPlain,
   type gymPostListQuerySchema,
   type gymPostSchema,
@@ -283,11 +287,15 @@ export class PageService {
     };
   }
 
-  /** The whole post (article page, editor). */
+  /** The whole post (article page, editor). Images in the content get a src for this reader. */
   presentPost(p: GymPost, image: (path: string) => string) {
+    const inline = new Map(p.inlineImagePaths.map((path) => [fileName(path), path]));
     return {
       ...this.presentPostSummary(p, image),
-      content: p.content,
+      content: renderRichText(p.content, (name) => {
+        const path = inline.get(name);
+        return path ? image(path) : null;
+      }),
       /** The content as plain text (line breaks kept), for apps that do not show HTML. */
       text: richTextToPlain(p.content),
       images: p.imagePaths.map((path) => ({ name: fileName(path), url: image(path) })),
@@ -320,7 +328,8 @@ export class PageService {
       data: {
         tenantId: currentTenant().id,
         title: input.title,
-        content: input.content,
+        // A new post has no uploaded images yet (upload them after creating it).
+        content: keepRichTextImages(input.content, new Set()),
         visibility: input.visibility,
         pinned: input.pinned,
         publishAt: input.publishAt ? new Date(input.publishAt) : null,
@@ -334,7 +343,12 @@ export class PageService {
 
   async updatePost(id: string, input: z.infer<typeof updateGymPostSchema>) {
     const p = await this.loadPost(id);
-    const content = input.content ?? (input.body !== undefined ? plainToRichText(input.body) : undefined);
+    const given = input.content ?? (input.body !== undefined ? plainToRichText(input.body) : undefined);
+    // Only this post's uploaded images stay; the ones the new content no longer uses are deleted.
+    const uploaded = new Set(p.inlineImagePaths.map(fileName));
+    const content = given === undefined ? undefined : keepRichTextImages(given, uploaded);
+    const used = new Set(content === undefined ? [] : richTextImages(content));
+    const dropped = content === undefined ? [] : p.inlineImagePaths.filter((path) => !used.has(fileName(path)));
     const publishAt = input.publishAt !== undefined ? (input.publishAt ? new Date(input.publishAt) : null) : p.publishAt;
     const expiresAt = input.expiresAt !== undefined ? (input.expiresAt ? new Date(input.expiresAt) : null) : p.expiresAt;
     if (publishAt && expiresAt && expiresAt <= publishAt)
@@ -343,13 +357,14 @@ export class PageService {
       where: { id },
       data: {
         ...(input.title ? { title: input.title } : {}),
-        ...(content !== undefined ? { content } : {}),
+        ...(content !== undefined ? { content, inlineImagePaths: p.inlineImagePaths.filter((path) => used.has(fileName(path))) } : {}),
         ...(input.visibility ? { visibility: input.visibility } : {}),
         ...(input.pinned !== undefined ? { pinned: input.pinned } : {}),
         publishAt,
         expiresAt,
       },
     });
+    for (const path of dropped) await this.storage.remove(path);
     await this.audit.log({ action: 'page.post_updated', entityType: 'GymPost', entityId: id, summary: `Updated the post "${u.title}"` });
     return this.staffPost(u);
   }
@@ -357,7 +372,7 @@ export class PageService {
   async deletePost(id: string) {
     const p = await this.loadPost(id);
     await this.prisma.db.gymPost.delete({ where: { id } });
-    for (const path of [...p.imagePaths, p.coverPath]) await this.storage.remove(path);
+    for (const path of [...p.imagePaths, ...p.inlineImagePaths, p.coverPath]) await this.storage.remove(path);
     await this.audit.log({ action: 'page.post_deleted', entityType: 'GymPost', entityId: id, summary: `Deleted the post "${p.title}"` });
     return { id, deleted: true as const };
   }
@@ -368,6 +383,20 @@ export class PageService {
     const path = await this.storage.saveImage(currentTenant().id, file, 'photo');
     const u = await this.prisma.db.gymPost.update({ where: { id }, data: { imagePaths: { push: path } } });
     return this.staffPost(u);
+  }
+
+  /**
+   * A photo to place inside the content. Returns its name (for <img data-image>) and a link to show
+   * in the editor now; it stays only if the next saved content uses it.
+   */
+  async addInlineImage(id: string, file: Express.Multer.File | undefined) {
+    const p = await this.loadPost(id);
+    if (p.inlineImagePaths.length >= RICH_TEXT_MAX_IMAGES) {
+      throw new AppError('TOO_MANY_IMAGES', `An article holds ${RICH_TEXT_MAX_IMAGES} photos in its text — remove some first`, HttpStatus.CONFLICT);
+    }
+    const path = await this.storage.saveImage(currentTenant().id, file, 'photo');
+    await this.prisma.db.gymPost.update({ where: { id }, data: { inlineImagePaths: { push: path } } });
+    return { name: fileName(path), url: this.staffUrl(path)! };
   }
 
   /** The article's cover (replaces the old one). */
