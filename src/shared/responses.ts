@@ -1548,12 +1548,43 @@ export interface SubscriptionPreview {
   billingAccount: { id: string; name: string; payerType: PayerType } | null;
   memberGroupId: string | null;
   branchId: string | null;
+  /**
+   * The payer's credit and what `useCredit: true` would do with it: what they already owe is
+   * settled first, then this membership. Show "Use credit" only when `available > 0`.
+   */
+  credit: SaleCreditOutlook;
 }
 
-/** POST /members/:memberId/subscriptions. `payment` is set when the sale included one. */
+export interface SaleCreditOutlook {
+  /** Usable credit (money kept for a pending refund is left out). */
+  available: number;
+  /** What the payer owes on their other memberships. */
+  alreadyOwed: number;
+  /** Credit that would go to `alreadyOwed`. */
+  toAlreadyOwed: number;
+  /** Credit that would go to this membership; the rest of its price is paid at the desk. */
+  toThis: number;
+  /** Credit still left after the sale. */
+  left: number;
+}
+
+/** What `useCredit` did with the payer's credit. */
+export interface SaleCreditUsed {
+  amount: number;
+  onThisMembership: number;
+  onAlreadyOwed: number;
+  /** Receipt the credit came from, and the membership it now pays for. */
+  allocations: { receiptNumber: string; subscriptionId: string; planName: string; amount: number }[];
+}
+
+/**
+ * POST /members/:memberId/subscriptions. `payment` is set when the sale included one;
+ * `creditUsed` when it was sent with `useCredit: true` (null otherwise, or for a free membership).
+ */
 export interface SubscriptionCreated extends SubscriptionSummary {
   discounts: SalePricing;
   payment: PaymentDetail | null;
+  creditUsed: SaleCreditUsed | null;
 }
 
 // ---------- Front desk: payments ----------

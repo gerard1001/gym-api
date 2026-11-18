@@ -420,6 +420,11 @@ export const createSubscriptionSchema = z
     /** Money taken at the desk now. Paid by whoever pays for the membership; above the price is kept as credit. */
     payment: salePaymentSchema.optional(),
     /**
+     * Pay from the payer's credit first. Credit settles what they already owe (oldest first),
+     * then this membership; `payment` (if any) pays what is still owed on it.
+     */
+    useCredit: z.boolean().default(false),
+    /**
      * What to do when the dates overlap another membership (a sale that overlaps fails with
      * 409 OVERLAP until one is chosen): START_AFTER moves the start to after them; REPLACE ends
      * them the day before this one starts (upgrades); STACK keeps both (needs a reason).

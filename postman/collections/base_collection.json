@@ -2919,6 +2919,51 @@
           ]
         },
         {
+          "name": "Sell using credit (rest paid at the desk)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/members/{{memberId}}/subscriptions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "members",
+                "{{memberId}}",
+                "subscriptions"
+              ]
+            },
+            "description": "Credit settles what the payer already owes first (oldest first), then this membership; `payment` pays what is still owed on it, anything above is kept as credit. The preview's `credit` shows what would happen. Response `creditUsed`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"priceOptionId\": \"{{priceOptionId}}\",\n  \"useCredit\": true,\n  \"payment\": {\n    \"amount\": 20000,\n    \"method\": \"CASH\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300) { const d = pm.response.json(); const v = d.id; if (v) pm.collectionVariables.set('subscriptionId', v); }",
+                  "if (pm.response.code < 300 && pm.response.json().payment) pm.collectionVariables.set('paymentId', pm.response.json().payment.id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Sell plan default option",
           "request": {
             "method": "POST",

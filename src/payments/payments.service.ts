@@ -469,6 +469,25 @@ export class PaymentsService {
   // ---------- Balances ----------
 
   /**
+   * What the payer's credit would do for a new sale of `price`: what they already owe is
+   * settled first, then the new membership. Credit kept for a pending refund is not usable.
+   */
+  async creditOutlook(payer: Payer, price: number) {
+    const currency = currentTenant().currency;
+    const payerWhere: Prisma.PaymentWhereInput = payer.billingAccountId ? { billingAccountId: payer.billingAccountId } : { memberId: payer.memberId };
+    const [payments, subs] = await Promise.all([
+      this.prisma.db.payment.findMany({ where: { ...payerWhere, status: 'COMPLETED', currency }, include: WITH_MONEY }),
+      this.prisma.db.subscription.findMany({ where: { ...payerSubscriptions(payer), status: { not: 'CANCELLED' }, currency } }),
+    ]);
+    const available = payments.reduce((s, p) => s + paymentMoney(p).allocatable, 0);
+    const alreadyOwed = subs.reduce((s, x) => s + owedOn(x), 0);
+    const toAlreadyOwed = Math.min(available, alreadyOwed);
+    const toThis = Math.min(available - toAlreadyOwed, price);
+    return { available, alreadyOwed, toAlreadyOwed, toThis, left: available - toAlreadyOwed - toThis };
+  }
+
+
+  /**
    * Money position of one payer:
    *  due      total price of their (non-cancelled) memberships
    *  received net payments (payments − completed refunds)
