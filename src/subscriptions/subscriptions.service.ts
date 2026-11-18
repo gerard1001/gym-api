@@ -460,7 +460,11 @@ export class SubscriptionsService {
     return sub;
   }
 
-  async create(memberId: string, input: CreateInput) {
+  /**
+   * `creditMustCover`: the sale is paid from credit alone (a member renewing in the app); if, after
+   * what they already owe, their credit no longer covers the whole price, nothing is saved (409).
+   */
+  async create(memberId: string, input: CreateInput, opts: { creditMustCover?: boolean } = {}) {
     const p = await this.preview(memberId, input);
     this.assertOverrideAllowed(p.overridden, input.priceOverrideReason);
     this.assertStartNotTooOld(input, p.startDate);
@@ -486,6 +490,9 @@ export class SubscriptionsService {
       });
       // Credit first: what the payer already owed is settled before this membership.
       const creditUsed = input.useCredit && sub.price > 0 ? await this.useCredit(tx, payer, payerName, sub.id) : null;
+      if (opts.creditMustCover && sub.price > 0 && (creditUsed?.onThisMembership ?? 0) < sub.price) {
+        throw new AppError('CREDIT_NOT_ENOUGH', 'Your credit no longer covers this membership', HttpStatus.CONFLICT);
+      }
       // Money taken at the desk with the sale: whoever pays for the membership pays what it still
       // owes; anything above that is kept as their credit.
       const pay = input.payment;

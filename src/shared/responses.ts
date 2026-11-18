@@ -2487,8 +2487,10 @@ export interface PortalClaim {
   /** RENEW: the start date they chose; null = after their current membership. */
   startDate: CalendarDate | null;
   amount: number;
-  /** What it cost when they sent it. */
+  /** What it cost when they sent it (with creditToUse: what was left to pay). */
   expectedAmount: number | null;
+  /** Part paid from their credit (applied when the gym confirms); null = none. */
+  creditToUse: number | null;
   method: PaymentMethod;
   /** Transaction ID; null for a plain transfer to a number. */
   reference: string | null;
@@ -2514,6 +2516,11 @@ export interface PortalMe {
   memberships: { planName: string; priceOptionName: string | null; startDate: CalendarDate; endDate: CalendarDate; state: SubscriptionState; price: number; amountPaid: number; balance: number }[];
   /** Owed on their own memberships. */
   balance: number;
+  /**
+   * Money the gym holds for them (overpaid, a cancelled membership…), used on their next
+   * membership after what they owe. Credit kept for a refund waiting for approval is left out.
+   */
+  credit: { available: number };
   /** Latest 5. */
   payments: { receiptNumber: string; amount: number; method: PaymentMethod; paidAt: IsoDateTime; paidOn: CalendarDate }[];
   /** Latest 10 "I paid" claims. */
@@ -2558,6 +2565,24 @@ export interface PortalPreview {
   firstFreeDate: CalendarDate;
   /** Last day they may choose as a start (today + 90 days). */
   latestStartDate: CalendarDate;
+  /**
+   * Their credit and what using it would do (what they already owe is settled first).
+   * toThis === price: POST /portal/renew-with-credit, nothing to pay. 0 < toThis < price:
+   * POST /portal/claims with useCredit: true and amount = price − toThis.
+   */
+  credit: SaleCreditOutlook;
+}
+
+/**
+ * POST /portal/renew-with-credit. 409 CREDIT_NOT_ENOUGH { credit: SaleCreditOutlook } when the
+ * credit no longer covers it (nothing saved), PRICE_CHANGED { price }, NOTHING_TO_PAY (free plan),
+ * CLAIMS_OFF; plus the preview's errors (OVERLAP, PLAN_NOT_AVAILABLE, …).
+ */
+export interface PortalCreditRenewal {
+  membership: { id: string; planName: string; priceOptionName: string | null; startDate: CalendarDate; endDate: CalendarDate; price: number; amountPaid: number; balance: number };
+  creditUsed: SaleCreditUsed;
+  /** Credit still left after it. */
+  creditLeft: number;
 }
 
 /**
@@ -2575,6 +2600,12 @@ export interface PaymentClaim {
   startDate: CalendarDate | null;
   promotionCode: string | null;
   expectedAmount: number | null;
+  /**
+   * RENEW partly paid from credit: the credit it would use when the member sent it ("10,000 from
+   * credit + 5,000 MoMo"). Confirming applies their credit then (what they already owe first);
+   * the payment pays the rest. Null = no credit.
+   */
+  creditToUse: number | null;
   amount: number;
   mismatch: boolean;
   method: PaymentMethod;

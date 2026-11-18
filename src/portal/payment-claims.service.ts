@@ -78,6 +78,7 @@ export class PaymentClaimsService {
       promotionCode: c.promotionCode,
       /** What it cost when they claimed; compare with amount. */
       expectedAmount: c.expectedAmount,
+      creditToUse: c.creditToUse,
       amount: c.amount,
       /** amount differs from expectedAmount. */
       mismatch: c.expectedAmount != null && c.expectedAmount !== c.amount,
@@ -186,6 +187,8 @@ export class PaymentClaimsService {
             // The day the member chose (or staff's change); a clash fails with OVERLAP and the claim stays waiting.
             // None chosen: after their current membership, never on top of one.
             ...(start ? { startMode: 'CUSTOM', startDate: start } : { onOverlap: 'START_AFTER' }),
+            // Part paid from credit: applied now (what they already owe first), the payment pays the rest.
+            useCredit: claim.creditToUse != null,
           }),
         );
         subscriptionId = sale.id;

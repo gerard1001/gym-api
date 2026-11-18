@@ -266,6 +266,7 @@ export type Contract = [
   Expect<Same<Returns<PortalController['plans']>, S.PortalPlan[]>>,
   Expect<Same<Returns<PortalController['preview']>, S.PortalPreview>>,
   Expect<Same<Returns<PortalController['claim']>, S.PortalClaim>>,
+  Expect<Same<Returns<PortalController['renewWithCredit']>, S.PortalCreditRenewal>>,
   Expect<Same<Returns<PortalController['cancel']>, S.PortalClaim>>,
   Expect<Same<Returns<MemberPageLinkController['create']>, S.MemberPageLink>>,
   Expect<Same<Returns<MemberPageLinkController['send']>, S.MessageSent>>,

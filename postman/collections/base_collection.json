@@ -8558,6 +8558,50 @@
           }
         },
         {
+          "name": "Renew with credit (credit covers it all)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Member-Link",
+                "value": "{{memberLinkToken}}"
+              },
+              {
+                "key": "X-Requested-With",
+                "value": "postman"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/portal/renew-with-credit",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "portal",
+                "renew-with-credit"
+              ],
+              "query": []
+            },
+            "description": "When the preview's credit.toThis equals price. Makes the membership at once from the member's credit (what they already owe is settled first). 409 CREDIT_NOT_ENOUGH {credit}, PRICE_CHANGED {price}.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"planId\": \"{{planId}}\",\n  \"expectedPrice\": 20000\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
           "name": "Member: preview renewal from a chosen day",
           "request": {
             "method": "POST",
@@ -8600,6 +8644,61 @@
               }
             }
           }
+        },
+        {
+          "name": "I paid — part from credit",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Member-Link",
+                "value": "{{memberLinkToken}}"
+              },
+              {
+                "key": "X-Requested-With",
+                "value": "postman"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/portal/claims",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "portal",
+                "claims"
+              ],
+              "query": []
+            },
+            "description": "amount = preview price − credit.toThis. The claim keeps creditToUse; staff confirming applies the credit, the payment pays the rest.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"kind\": \"RENEW\",\n  \"planId\": \"{{planId}}\",\n  \"useCredit\": true,\n  \"amount\": 12000,\n  \"method\": \"MTN_MOMO\",\n  \"reference\": \"31894822486\",\n  \"paidAt\": \"2026-11-18T09:30:00+02:00\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) pm.collectionVariables.set('claimId', pm.response.json().id);"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "Member: I paid (renewal, MoMo Pay with TxId)",

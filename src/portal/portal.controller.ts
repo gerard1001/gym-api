@@ -7,6 +7,7 @@ import {
   memberCalendarQuerySchema,
   memberEventSignupSchema,
   portalClaimSchema,
+  portalCreditRenewSchema,
   portalPreviewSchema,
   rejectClaimSchema,
   sendMemberMessageSchema,
@@ -131,6 +132,13 @@ export class PortalController {
   @HttpCode(200)
   preview(@Req() req: Request, @Body(new ZodPipe(portalPreviewSchema)) body: z.infer<typeof portalPreviewSchema>) {
     return this.as(req, (memberId) => this.portal.preview(memberId, body));
+  }
+
+  /** Credit covers the whole price: the membership is made at once (see portalCreditRenewSchema). */
+  @Post('renew-with-credit')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  renewWithCredit(@Req() req: Request, @Body(new ZodPipe(portalCreditRenewSchema)) body: z.infer<typeof portalCreditRenewSchema>) {
+    return this.as(req, (memberId) => this.portal.renewWithCredit(memberId, body));
   }
 
   /** "I paid" — for the gym to check and confirm. */

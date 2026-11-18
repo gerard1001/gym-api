@@ -2036,8 +2036,10 @@ model PaymentClaim {
   priceOptionId  String?            @db.Uuid
   /// RENEW: the start date the member chose (null = after their current membership).
   startDate      DateTime?          @db.Date
-  /// What it cost when the member claimed (for staff to compare).
+  /// What it cost when the member claimed (for staff to compare); with creditToUse, what was left to pay.
   expectedAmount Int?
+  /// RENEW paid partly from credit: the credit it would use when claimed (re-applied at confirm). Null = no credit.
+  creditToUse    Int?
   /// What the member says they paid.
   amount         Int
   method         PaymentMethod
