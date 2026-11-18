@@ -94,6 +94,11 @@ export class PublicController {
     return rest;
   }
 
+  private publicPostCard(slug: string, p: Parameters<PageService['presentPost']>[0]) {
+    const { hiddenReason: _h, status: _s, updatedAt: _u, ...rest } = this.page.presentPostSummary(p, (path) => this.imageUrl(slug, path));
+    return rest;
+  }
+
   private async sendImage(res: Response, tenantId: string, name: string, cache: string) {
     const buf = await this.storage.read(tenantId, name);
     if (!buf) throw new NotFoundException();
@@ -251,7 +256,7 @@ export class PublicController {
       /** Classes in the next 7 days (gym time). */
       timetable: await this.page.publicTimetable(t.id, t.timezone, todayInTimezone(t.timezone)),
       /** Latest public posts (pinned first); more via /public/gyms/:slug/posts. */
-      posts: posts.map((p) => this.publicPost(t.slug, p)),
+      posts: posts.map((p) => this.publicPostCard(t.slug, p)),
       postsTotal,
       /** Next 3 events (more via /public/gyms/:slug/events). */
       events: await this.upcomingEvents(t, 3),
@@ -334,7 +339,7 @@ export class PublicController {
       this.prisma.system.gymPost.findMany({ where, orderBy: [{ pinned: 'desc' }, { publishAt: 'desc' }], skip: (page - 1) * pageSize, take: pageSize }),
       this.prisma.system.gymPost.count({ where }),
     ]);
-    return { items: rows.map((p) => this.publicPost(t.slug, p)), total, page, pageSize };
+    return { items: rows.map((p) => this.publicPostCard(t.slug, p)), total, page, pageSize };
   }
 
   /** One public post (for share links). */
@@ -368,7 +373,7 @@ export class PublicController {
       t.coverImagePath === path ||
       t.logoPath === path ||
       !!(await this.prisma.system.gymImage.findFirst({ where: { tenantId: t.id, path }, select: { id: true } })) ||
-      !!(await this.prisma.system.gymPost.findFirst({ where: { ...liveWhere(t.id, ['PUBLIC']), imagePaths: { has: path } }, select: { id: true } })) ||
+      !!(await this.prisma.system.gymPost.findFirst({ where: { ...liveWhere(t.id, ['PUBLIC']), AND: [{ OR: [{ imagePaths: { has: path } }, { coverPath: path }] }] }, select: { id: true } })) ||
       !!(await this.prisma.system.staffProfile.findFirst({ where: { tenantId: t.id, photoPath: path, showOnPage: true, staffMembership: { status: 'ACTIVE' } }, select: { id: true } })) ||
       !!(await this.prisma.system.gymEvent.findFirst({ where: { tenantId: t.id, coverPath: path, status: { in: ['PUBLISHED', 'CANCELLED'] }, visibility: 'PUBLIC' }, select: { id: true } }));
     if (!published) throw new NotFoundException();

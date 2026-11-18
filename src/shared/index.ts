@@ -11,3 +11,4 @@ export * from './events';
 export * from './saas';
 export * from './gym-page';
 export * from './responses';
+export * from './rich-text';

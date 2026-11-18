@@ -10330,9 +10330,9 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"title\": \"Closed on Umuganda\",\n  \"body\": \"Saturday morning\\nWe open at 11:00\",\n  \"visibility\": \"PUBLIC\",\n  \"pinned\": false,\n  \"publishAt\": \"2026-11-14T08:00:00+02:00\",\n  \"expiresAt\": \"2026-11-15T00:00:00+02:00\"\n}"
+              "raw": "{\n  \"title\": \"Closed on Umuganda\",\n  \"content\": \"<h2>Closed on Umuganda</h2><p>Saturday morning we open at <strong>11:00</strong>.</p><p><a href=\\\"https://maps.google.com/?q=Kigali\\\">How to find us</a></p>\",\n  \"visibility\": \"PUBLIC\",\n  \"pinned\": false,\n  \"publishAt\": \"2026-11-14T08:00:00+02:00\",\n  \"expiresAt\": \"2026-11-15T00:00:00+02:00\"\n}"
             },
-            "description": "publishAt null = draft; future = scheduled. visibility PUBLIC or MEMBERS."
+            "description": "content: HTML from the editor. Only p, br, h2, h3, strong, em, u, s, a (http/https/mailto/tel), ul, ol, li, blockquote and hr are kept; everything else is removed. Max 50,000 characters. The response has the cleaned content, an excerpt (~200 chars) and text (plain)."
           },
           "response": []
         },
@@ -10360,6 +10360,57 @@
             "body": {
               "mode": "raw",
               "raw": "{\n  \"pinned\": true\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Set post cover",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/page/posts/{{postId}}/cover",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "page",
+                "posts",
+                "{{postId}}",
+                "cover"
+              ]
+            },
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": ""
+                }
+              ]
+            },
+            "description": "multipart: file. The article cover (replaces the old one)."
+          },
+          "response": []
+        },
+        {
+          "name": "Remove post cover",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/page/posts/{{postId}}/cover",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "page",
+                "posts",
+                "{{postId}}",
+                "cover"
+              ]
             }
           },
           "response": []
@@ -10454,6 +10505,28 @@
           "response": []
         },
         {
+          "name": "Public: one post (article)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/public/gyms/{{slug}}/posts/{{postId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "public",
+                "gyms",
+                "{{slug}}",
+                "posts",
+                "{{postId}}"
+              ]
+            },
+            "description": "Public posts only. Lists return cards (excerpt + cover); this returns content (clean HTML), text and images."
+          },
+          "response": []
+        },
+        {
           "name": "Public: report a post",
           "request": {
             "method": "POST",
@@ -10500,6 +10573,26 @@
               ]
             },
             "description": "X-Member-Link header."
+          },
+          "response": []
+        },
+        {
+          "name": "Member: one post (article)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/portal/posts/{{postId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "portal",
+                "posts",
+                "{{postId}}"
+              ]
+            },
+            "description": "Public and members-only posts, while live."
           },
           "response": []
         },

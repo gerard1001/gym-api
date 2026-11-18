@@ -131,8 +131,7 @@ describe('gym page: photos, posts, trainers, moderation', () => {
     const link = expectStatus(await gym.owner.post(`/members/${m.id}/page-link`, {}), 201)
       .url.split('/')
       .pop();
-    const url = expectStatus(await t.api.with({ 'X-Member-Link': link }).get('/portal/posts'), 200).find((x: { id: string }) => x.id === post.id).images[0]
-      .url as string;
+    const url = expectStatus(await t.api.with({ 'X-Member-Link': link }).get(`/portal/posts/${post.id}`), 200).images[0].url as string;
     assert.match(url, /^\/api\/public\/media\/.+\?exp=\d+&sig=/);
     assert.equal(await fetchStatus(url), 200);
     assert.equal(await fetchStatus(url.replace(/sig=./, 'sig=A')), 404);

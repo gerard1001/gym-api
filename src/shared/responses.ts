@@ -323,7 +323,7 @@ export interface PublicGymDetail extends Coordinates {
   /** Classes in the next 7 days. */
   timetable: PublicClassSession[];
   /** Latest 3 public posts (pinned first). */
-  posts: PublicGymPost[];
+  posts: PublicGymPostCard[];
   postsTotal: number;
   /** Next 3 public events. */
   events: PublicGymEvent[];
@@ -354,22 +354,35 @@ export interface PublicClassSession {
   spotsLeft: number | null;
 }
 
-/** A post as visitors see it (plain-text body: render line breaks, never as HTML). */
-export interface PublicGymPost {
+/** A post on a card (lists): title, excerpt and cover, no content. Open it for the article. */
+export interface PublicGymPostCard {
   id: string;
   title: string;
-  body: string;
+  /** About 200 characters of plain text, cut at a word. */
+  excerpt: string;
+  cover: { name: string; url: string } | null;
   visibility: PostVisibility;
   pinned: boolean;
   publishAt: IsoDateTime | null;
   expiresAt: IsoDateTime | null;
-  images: { name: string; url: string }[];
   createdAt: IsoDateTime;
+}
+
+/**
+ * A whole post (GET /public/gyms/:slug/posts/:id, GET /portal/posts/:id). content is clean HTML
+ * (p, br, h2, h3, strong, em, u, s, a, ul, ol, li, blockquote, hr; links have target="_blank" and
+ * rel="noopener noreferrer nofollow"), safe to render as HTML. text is the same as plain text.
+ */
+export interface PublicGymPost extends PublicGymPostCard {
+  content: string;
+  text: string;
+  /** More photos shown with the article (up to 4). */
+  images: { name: string; url: string }[];
 }
 
 /** GET /public/gyms/:slug/posts?page */
 export interface PublicGymPosts {
-  items: PublicGymPost[];
+  items: PublicGymPostCard[];
   total: number;
   page: number;
   pageSize: number;
@@ -2880,7 +2893,15 @@ export interface GymPageEditor {
 /** DRAFT (no publishAt) · SCHEDULED (publishAt later) · PUBLISHED · EXPIRED (expiresAt passed) · HIDDEN (taken down by GymPin). */
 export type GymPostStatus = 'DRAFT' | 'SCHEDULED' | 'PUBLISHED' | 'EXPIRED' | 'HIDDEN';
 
-/** A post in the editor and on the member page. */
+/** A post card for staff (GET /page/posts) and members (GET /portal/posts). */
+export interface GymPostCard extends PublicGymPostCard {
+  status: GymPostStatus;
+  /** Why GymPin took it down (HIDDEN). */
+  hiddenReason: string | null;
+  updatedAt: IsoDateTime;
+}
+
+/** A whole post in the editor (GET/POST/PATCH /page/posts…) and for a member (GET /portal/posts/:id). */
 export interface GymPostInfo extends PublicGymPost {
   status: GymPostStatus;
   /** Why GymPin took it down (HIDDEN). */
@@ -2890,7 +2911,7 @@ export interface GymPostInfo extends PublicGymPost {
 
 /** GET /page/posts?status */
 export interface GymPostList {
-  items: GymPostInfo[];
+  items: GymPostCard[];
   total: number;
 }
 

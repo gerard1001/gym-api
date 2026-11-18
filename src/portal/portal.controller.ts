@@ -116,6 +116,12 @@ export class PortalController {
     return this.as(req, () => this.page.memberPosts());
   }
 
+  /** One post (public or members-only) in full. */
+  @Get('posts/:id')
+  post(@Req() req: Request, @Param('id', ParseUUIDPipe) id: string) {
+    return this.as(req, () => this.page.memberPost(id));
+  }
+
   @Get('plans')
   plans(@Req() req: Request) {
     return this.as(req, () => this.portal.plans());

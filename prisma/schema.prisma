@@ -2235,8 +2235,11 @@ model GymPost {
   id           String    @id @default(uuid()) @db.Uuid
   tenantId     String    @db.Uuid
   title        String    @db.VarChar(160)
-  /// Plain text (line breaks kept); never HTML.
-  body         String
+  /// Rich text: clean HTML from the allowlist in shared/rich-text (always sanitized on save).
+  content      String    @default("")
+  /// The article's cover photo (cards and the top of the post).
+  coverPath    String?
+  /// More photos shown with the post.
   imagePaths   String[]  @default([])
   /// PUBLIC | MEMBERS
   visibility   String    @default("PUBLIC") @db.VarChar(10)

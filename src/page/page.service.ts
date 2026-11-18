@@ -8,7 +8,10 @@ import {
   type GymAmenity,
   type gymPageSchema,
   pageSlug,
+  plainToRichText,
   RESERVED_SLUGS,
+  richTextExcerpt,
+  richTextToPlain,
   type gymPostListQuerySchema,
   type gymPostSchema,
   type PostVisibility,
@@ -261,21 +264,33 @@ export class PageService {
 
   // ---------- Posts ----------
 
-  presentPost(p: GymPost, image: (path: string) => string) {
+  /** A post for a card: no content (excerpt only). */
+  presentPostSummary(p: GymPost, image: (path: string) => string) {
     return {
       id: p.id,
       title: p.title,
-      body: p.body,
+      excerpt: richTextExcerpt(p.content),
+      cover: p.coverPath ? { name: fileName(p.coverPath), url: image(p.coverPath) } : null,
       visibility: p.visibility as PostVisibility,
       pinned: p.pinned,
       publishAt: p.publishAt,
       expiresAt: p.expiresAt,
       status: postStatus(p),
-      images: p.imagePaths.map((path) => ({ name: fileName(path), url: image(path) })),
       /** Why GymPin took it down (status HIDDEN). */
       hiddenReason: p.hiddenReason,
       createdAt: p.createdAt,
       updatedAt: p.updatedAt,
+    };
+  }
+
+  /** The whole post (article page, editor). */
+  presentPost(p: GymPost, image: (path: string) => string) {
+    return {
+      ...this.presentPostSummary(p, image),
+      content: p.content,
+      /** The content as plain text (line breaks kept), for apps that do not show HTML. */
+      text: richTextToPlain(p.content),
+      images: p.imagePaths.map((path) => ({ name: fileName(path), url: image(path) })),
     };
   }
 
@@ -286,7 +301,7 @@ export class PageService {
       orderBy: [{ pinned: 'desc' }, { publishAt: { sort: 'desc', nulls: 'first' } }, { createdAt: 'desc' }],
       take: 200,
     });
-    const items = rows.map(this.staffPost).filter((p) => q.status === 'all' || p.status.toLowerCase() === q.status);
+    const items = rows.map((p) => this.presentPostSummary(p, (path) => this.staffUrl(path)!)).filter((p) => q.status === 'all' || p.status.toLowerCase() === q.status);
     return { items, total: items.length };
   }
 
@@ -305,7 +320,7 @@ export class PageService {
       data: {
         tenantId: currentTenant().id,
         title: input.title,
-        body: input.body,
+        content: input.content,
         visibility: input.visibility,
         pinned: input.pinned,
         publishAt: input.publishAt ? new Date(input.publishAt) : null,
@@ -319,6 +334,7 @@ export class PageService {
 
   async updatePost(id: string, input: z.infer<typeof updateGymPostSchema>) {
     const p = await this.loadPost(id);
+    const content = input.content ?? (input.body !== undefined ? plainToRichText(input.body) : undefined);
     const publishAt = input.publishAt !== undefined ? (input.publishAt ? new Date(input.publishAt) : null) : p.publishAt;
     const expiresAt = input.expiresAt !== undefined ? (input.expiresAt ? new Date(input.expiresAt) : null) : p.expiresAt;
     if (publishAt && expiresAt && expiresAt <= publishAt)
@@ -327,7 +343,7 @@ export class PageService {
       where: { id },
       data: {
         ...(input.title ? { title: input.title } : {}),
-        ...(input.body ? { body: input.body } : {}),
+        ...(content !== undefined ? { content } : {}),
         ...(input.visibility ? { visibility: input.visibility } : {}),
         ...(input.pinned !== undefined ? { pinned: input.pinned } : {}),
         publishAt,
@@ -341,7 +357,7 @@ export class PageService {
   async deletePost(id: string) {
     const p = await this.loadPost(id);
     await this.prisma.db.gymPost.delete({ where: { id } });
-    for (const path of p.imagePaths) await this.storage.remove(path);
+    for (const path of [...p.imagePaths, p.coverPath]) await this.storage.remove(path);
     await this.audit.log({ action: 'page.post_deleted', entityType: 'GymPost', entityId: id, summary: `Deleted the post "${p.title}"` });
     return { id, deleted: true as const };
   }
@@ -351,6 +367,23 @@ export class PageService {
     if (p.imagePaths.length >= MAX_POST_IMAGES) throw new AppError('TOO_MANY_IMAGES', `A post holds ${MAX_POST_IMAGES} photos`, HttpStatus.CONFLICT);
     const path = await this.storage.saveImage(currentTenant().id, file, 'photo');
     const u = await this.prisma.db.gymPost.update({ where: { id }, data: { imagePaths: { push: path } } });
+    return this.staffPost(u);
+  }
+
+  /** The article's cover (replaces the old one). */
+  async setPostCover(id: string, file: Express.Multer.File | undefined) {
+    const p = await this.loadPost(id);
+    const path = await this.storage.saveImage(currentTenant().id, file, 'cover');
+    const u = await this.prisma.db.gymPost.update({ where: { id }, data: { coverPath: path } });
+    await this.storage.remove(p.coverPath);
+    return this.staffPost(u);
+  }
+
+  async removePostCover(id: string) {
+    const p = await this.loadPost(id);
+    if (!p.coverPath) return this.staffPost(p);
+    const u = await this.prisma.db.gymPost.update({ where: { id }, data: { coverPath: null } });
+    await this.storage.remove(p.coverPath);
     return this.staffPost(u);
   }
 
@@ -365,14 +398,21 @@ export class PageService {
 
   // ---------- Member page ----------
 
-  /** Public and members-only posts for a member (their gym context). */
+  /** Public and members-only posts for a member (their gym context), as cards. */
   async memberPosts() {
     const rows = await this.prisma.db.gymPost.findMany({
       where: liveWhere(currentTenant().id, ['PUBLIC', 'MEMBERS']),
       orderBy: [{ pinned: 'desc' }, { publishAt: 'desc' }],
       take: 30,
     });
-    return rows.map((p) => this.presentPost(p, signedMediaUrl));
+    return rows.map((p) => this.presentPostSummary(p, signedMediaUrl));
+  }
+
+  /** One post for a member: public or members-only, while it is live. */
+  async memberPost(id: string) {
+    const p = await this.prisma.db.gymPost.findFirst({ where: { ...liveWhere(currentTenant().id, ['PUBLIC', 'MEMBERS']), id } });
+    if (!p) throw notFound('Post');
+    return this.presentPost(p, signedMediaUrl);
   }
 
   // ---------- Public timetable (next 7 days) ----------

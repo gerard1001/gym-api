@@ -127,6 +127,18 @@ export class PageController {
     return this.page.addPostImage(id, file);
   }
 
+  /** multipart: file. The article's cover photo (replaces the old one). */
+  @Post('posts/:id/cover')
+  @UseInterceptors(FileInterceptor('file', uploadOptions))
+  setPostCover(@Param('id', ParseUUIDPipe) id: string, @UploadedFile() file: Express.Multer.File) {
+    return this.page.setPostCover(id, file);
+  }
+
+  @Delete('posts/:id/cover')
+  removePostCover(@Param('id', ParseUUIDPipe) id: string) {
+    return this.page.removePostCover(id);
+  }
+
   @Delete('posts/:id/images/:name')
   removePostImage(@Param('id', ParseUUIDPipe) id: string, @Param('name') name: string) {
     return this.page.removePostImage(id, name);
