@@ -1429,6 +1429,7 @@ export const auditListQuerySchema = z.object({
 
 // ---------- Public site ----------
 export const CONTACT_TOPICS = ['GENERAL', 'GYM_SIGNUP', 'SUPPORT', 'PARTNERSHIP'] as const;
+export type ContactTopic = (typeof CONTACT_TOPICS)[number];
 export const CONTACT_TOPIC_LABELS: Record<(typeof CONTACT_TOPICS)[number], string> = {
   GENERAL: 'General question',
   GYM_SIGNUP: 'I want to bring my gym',

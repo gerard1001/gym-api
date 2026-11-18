@@ -8,6 +8,7 @@
  */
 import type { CalendarDate } from './dates';
 import type { Language } from './languages';
+import type { ContactTopic } from './schemas';
 import type {
   ReminderTrigger,
   MessageChannel,
@@ -159,6 +160,38 @@ export interface MeResponse {
    * why instead of "no gyms". Deleted gyms are left out. since: null for gyms stopped before 2026-12.
    */
   unavailableGyms: { id: string; name: string; status: 'SUSPENDED' | 'DEACTIVATED'; reason: string | null; since: IsoDateTime | null }[];
+}
+
+/** GET /admin/stats (platform admin overview). Gym counts per status; a status with no gyms is absent. */
+export interface AdminStats {
+  gyms: Partial<Record<TenantStatus, number>>;
+  newGymsLast30Days: number;
+  /** Not archived, across all gyms. */
+  members: number;
+  /** Active staff memberships across all gyms. */
+  staff: number;
+  /** Completed payments recorded in the last 30 days, across all gyms. */
+  paymentsLast30Days: number;
+}
+
+/** A message from the public contact form (GET /admin/messages, PATCH /admin/messages/:id). */
+export interface AdminContactMessage {
+  id: string;
+  name: string;
+  email: string;
+  phone: string | null;
+  gymName: string | null;
+  topic: ContactTopic;
+  message: string;
+  status: 'NEW' | 'HANDLED';
+  handledAt: IsoDateTime | null;
+  createdAt: IsoDateTime;
+}
+
+/** GET /admin/messages?status=NEW|HANDLED: newest first, at most 200; unread counts all NEW ones. */
+export interface AdminContactMessageList {
+  items: AdminContactMessage[];
+  unread: number;
 }
 
 /** A gym's state as the platform admin manages it (PATCH /admin/tenants/:id and the calls below). */

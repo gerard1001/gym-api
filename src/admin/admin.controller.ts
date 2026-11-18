@@ -2,7 +2,7 @@ import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, P
 import type { Prisma } from '@prisma/client';
 import { z as zod } from 'zod';
 import type { z } from 'zod';
-import { adminScheduleDeletionSchema, adminTenantListQuerySchema, adminUpdateTenantSchema } from '../shared';
+import { adminScheduleDeletionSchema, adminTenantListQuerySchema, adminUpdateTenantSchema, type ContactTopic } from '../shared';
 import { GymLifecycleService } from './gym-lifecycle.service';
 import { PlatformAdminOnly } from '../common/decorators';
 import { ZodPipe } from '../common/zod.pipe';
@@ -25,7 +25,7 @@ export class AdminController {
     const db = this.prisma.system;
     const since30 = new Date(Date.now() - 30 * 86_400_000);
     const [byStatus, members, newGyms, payments30, staff] = await Promise.all([
-      db.tenant.groupBy({ by: ['status'], _count: { _all: true } }),
+      db.tenant.groupBy({ by: ['status'], where: { deletedAt: null }, _count: { _all: true } }),
       db.member.count({ where: { archivedAt: null } }),
       db.tenant.count({ where: { createdAt: { gte: since30 } } }),
       db.payment.count({ where: { createdAt: { gte: since30 }, status: 'COMPLETED' } }),
@@ -101,10 +101,10 @@ export class AdminController {
   async messages(@Query('status') status?: string) {
     const where = status === 'NEW' || status === 'HANDLED' ? { status: status as 'NEW' | 'HANDLED' } : {};
     const [items, unread] = await Promise.all([
-      this.prisma.system.contactMessage.findMany({ where, orderBy: { createdAt: 'desc' }, take: 200 }),
+      this.prisma.system.contactMessage.findMany({ where, orderBy: { createdAt: 'desc' }, take: 200, omit: { ip: true } }),
       this.prisma.system.contactMessage.count({ where: { status: 'NEW' } }),
     ]);
-    return { items, unread };
+    return { items: items.map((m) => ({ ...m, topic: m.topic as ContactTopic })), unread };
   }
 
   @Patch('messages/:id')
@@ -112,9 +112,13 @@ export class AdminController {
     @Param('id', ParseUUIDPipe) id: string,
     @Body(new ZodPipe(zod.object({ status: zod.enum(['NEW', 'HANDLED']) }))) body: { status: 'NEW' | 'HANDLED' },
   ) {
-    return this.prisma.system.contactMessage.update({
+    const m = await this.prisma.system.contactMessage.findUnique({ where: { id }, select: { id: true } });
+    if (!m) throw notFound('Message');
+    const u = await this.prisma.system.contactMessage.update({
       where: { id },
       data: { status: body.status, handledAt: body.status === 'HANDLED' ? new Date() : null },
+      omit: { ip: true },
     });
+    return { ...u, topic: u.topic as ContactTopic };
   }
 }
