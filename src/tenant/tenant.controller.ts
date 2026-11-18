@@ -28,10 +28,34 @@ export class TenantController {
 
   private present(t: Awaited<ReturnType<TenantController['load']>>) {
     // Gym page fields (amenities, activities, social links, brand colour) are served by /page.
-    const { memberSeq, receiptSeq, refundSeq, invoiceSeq, logoPath, coverImagePath, latitude, longitude, paymentDetails, amenities, activities, socialLinks, brandColor, ...rest } = t;
+    const {
+      memberSeq,
+      receiptSeq,
+      refundSeq,
+      invoiceSeq,
+      logoPath,
+      coverImagePath,
+      latitude,
+      longitude,
+      paymentDetails,
+      amenities,
+      activities,
+      socialLinks,
+      brandColor,
+      statusChangedAt,
+      pendingStatus,
+      pendingStatusAt,
+      pendingReason,
+      deleteAt,
+      deletionReason,
+      deletedAt,
+      ...rest
+    } = t;
     return {
       ...rest,
       defaultLanguage: rest.defaultLanguage as Language,
+      /** GymPin plans to stop this gym (show a banner to staff). */
+      plannedStop: pendingStatus && pendingStatusAt ? { status: pendingStatus as 'SUSPENDED' | 'DEACTIVATED', at: pendingStatusAt, reason: pendingReason } : null,
       paymentDetails: (paymentDetails as GymPaymentDetails | null) ?? null,
       latitude: decimalToNumber(latitude),
       longitude: decimalToNumber(longitude),

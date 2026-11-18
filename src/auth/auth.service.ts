@@ -142,6 +142,12 @@ export class AuthService {
       include: { tenant: { select: { id: true, name: true, logoPath: true } } },
       orderBy: { createdAt: 'asc' },
     });
+    // Gyms they work at that GymPin stopped or archived (not deleted): say why instead of "no gyms".
+    const unavailable = await this.prisma.system.staffMembership.findMany({
+      where: { userId: user.id, status: 'ACTIVE', tenant: { status: { not: 'ACTIVE' }, deletedAt: null } },
+      select: { tenant: { select: { id: true, name: true, status: true, statusReason: true, statusChangedAt: true } } },
+      orderBy: { createdAt: 'asc' },
+    });
     const tenant = c.tenant
       ? await this.prisma.system.tenant.findUniqueOrThrow({ where: { id: c.tenant.id } })
       : null;
@@ -192,6 +198,13 @@ export class AuthService {
         name: m.tenant.name,
         role: m.role,
         permissions: effectivePermissions(m.role, m.grants, m.revokes).length,
+      })),
+      unavailableGyms: unavailable.map(({ tenant: g }) => ({
+        id: g.id,
+        name: g.name,
+        status: g.status as 'SUSPENDED' | 'DEACTIVATED',
+        reason: g.statusReason,
+        since: g.statusChangedAt,
       })),
     };
   }

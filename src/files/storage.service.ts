@@ -74,6 +74,12 @@ export class StorageService implements OnModuleInit {
     return this.store.get(`${tenantId}/${name}`);
   }
 
+  /** Every file of a gym (the gym is being deleted). */
+  async removeTenant(tenantId: string) {
+    if (!TENANT_RE.test(tenantId)) throw new Error('Bad gym id');
+    return this.store.deleteTenant(tenantId);
+  }
+
   /** Deleting is best effort: a file left behind is harmless (nothing points to it). */
   async remove(path: string | null | undefined) {
     if (!path) return;

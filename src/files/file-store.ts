@@ -1,5 +1,5 @@
-import { DeleteObjectCommand, GetObjectCommand, NoSuchKey, PutObjectCommand, S3Client, S3ServiceException } from '@aws-sdk/client-s3';
-import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
+import { DeleteObjectCommand, DeleteObjectsCommand, GetObjectCommand, ListObjectsV2Command, NoSuchKey, PutObjectCommand, S3Client, S3ServiceException } from '@aws-sdk/client-s3';
+import { mkdir, readdir, readFile, rm, unlink, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { config } from '../common/config';
 
@@ -11,6 +11,8 @@ export interface FileStore {
   get(key: string): Promise<Buffer | null>;
   /** Never throws for a missing file. */
   delete(key: string): Promise<void>;
+  /** Every file of a gym (when the gym is deleted); returns how many were removed. */
+  deleteTenant(tenantId: string): Promise<number>;
 }
 
 /** Files under UPLOAD_DIR on this machine (development, tests). */
@@ -36,6 +38,13 @@ export class LocalFileStore implements FileStore {
   async delete(key: string) {
     const [tenantId, name] = key.split('/');
     await unlink(join(this.root, tenantId, name)).catch(() => undefined);
+  }
+
+  async deleteTenant(tenantId: string) {
+    const dir = join(this.root, tenantId);
+    const n = (await readdir(dir).catch(() => [])).length;
+    await rm(dir, { recursive: true, force: true });
+    return n;
   }
 }
 
@@ -89,6 +98,23 @@ export class S3FileStore implements FileStore {
 
   async delete(key: string) {
     await this.client.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: this.objectKey(key) }));
+  }
+
+  /** Lists `<prefix><tenantId>/` and deletes it in batches of 1000 (needs s3:ListBucket). */
+  async deleteTenant(tenantId: string) {
+    let removed = 0;
+    let token: string | undefined;
+    do {
+      const page = await this.client.send(new ListObjectsV2Command({ Bucket: this.bucket, Prefix: this.objectKey(`${tenantId}/`), ContinuationToken: token }));
+      const keys = (page.Contents ?? []).map((o) => ({ Key: o.Key! }));
+      if (keys.length) {
+        const r = await this.client.send(new DeleteObjectsCommand({ Bucket: this.bucket, Delete: { Objects: keys, Quiet: true } }));
+        if (r.Errors?.length) throw new Error(`S3 could not delete ${r.Errors.length} files (first: ${r.Errors[0].Key}: ${r.Errors[0].Message})`);
+        removed += keys.length;
+      }
+      token = page.IsTruncated ? page.NextContinuationToken : undefined;
+    } while (token);
+    return removed;
   }
 }
 

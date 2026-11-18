@@ -25,6 +25,7 @@ import type { CalendarController } from '../calendar/calendar.controller';
 import type { SearchController } from '../search/search.controller';
 import type { PageController } from '../page/page.controller';
 import type { PageAdminController } from '../page/page-admin.controller';
+import type { AdminController } from '../admin/admin.controller';
 import type { GymEventsController } from '../gym-events/gym-events.controller';
 import type { MemberAuthController } from '../member-auth/member-auth.controller';
 import type { AdminSaasController, PublicSaasPlansController, SaasController } from '../saas/saas.controller';
@@ -295,6 +296,11 @@ export type Contract = [
   Expect<Same<Returns<PortalController['posts']>, S.GymPostCard[]>>,
   Expect<Same<Returns<PortalController['post']>, S.GymPostInfo>>,
   Expect<Same<Returns<PageAdminController['reports']>, S.GymPostReportInfo[]>>,
+  Expect<Same<Returns<AdminController['tenants']>, S.AdminGymRow[]>>,
+  Expect<Same<Returns<AdminController['update']>, S.AdminGymLifecycle>>,
+  Expect<Same<Returns<AdminController['cancelPlanned']>, S.AdminGymLifecycle>>,
+  Expect<Same<Returns<AdminController['scheduleDeletion']>, S.AdminGymLifecycle>>,
+  Expect<Same<Returns<AdminController['cancelDeletion']>, S.AdminGymLifecycle>>,
   Expect<Same<Returns<PageAdminController['hide']>, S.GymPostInfo>>,
   Expect<Same<Returns<GymEventsController['list']>, S.GymEventInfo[]>>,
   Expect<Same<Returns<GymEventsController['create']>, S.GymEventDetail>>,

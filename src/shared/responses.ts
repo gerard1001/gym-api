@@ -154,6 +154,40 @@ export interface MeResponse {
   gymPlan: GymPlanSummary | null;
   /** Gyms the user can switch to; `permissions` is a count. */
   gyms: { id: string; name: string; role: StaffRole; permissions: number }[];
+  /**
+   * Gyms they work at that GymPin stopped (SUSPENDED) or archived (DEACTIVATED), so the app can say
+   * why instead of "no gyms". Deleted gyms are left out. since: null for gyms stopped before 2026-12.
+   */
+  unavailableGyms: { id: string; name: string; status: 'SUSPENDED' | 'DEACTIVATED'; reason: string | null; since: IsoDateTime | null }[];
+}
+
+/** A gym's state as the platform admin manages it (PATCH /admin/tenants/:id and the calls below). */
+export interface AdminGymLifecycle {
+  id: string;
+  name: string;
+  status: TenantStatus;
+  statusReason: string | null;
+  statusChangedAt: IsoDateTime | null;
+  /** A planned stop (owner warned): becomes `status` at pendingStatusAt. */
+  pendingStatus: TenantStatus | null;
+  pendingStatusAt: IsoDateTime | null;
+  pendingReason: string | null;
+  /** Permanent deletion is scheduled for this moment (archived gyms; cancellable until then). */
+  deleteAt: IsoDateTime | null;
+  deletionReason: string | null;
+  /** Deleted: only the name (and GymPin's billing records) remain. */
+  deletedAt: IsoDateTime | null;
+}
+
+/** GET /admin/tenants?status */
+export interface AdminGymRow extends AdminGymLifecycle {
+  email: string;
+  phone: string;
+  currency: string;
+  timezone: string;
+  createdAt: IsoDateTime;
+  owner: { fullName: string; email: string } | null;
+  counts: { members: number; staff: number; payments: number };
 }
 
 /** GET /auth/sessions */
@@ -207,6 +241,8 @@ export interface TenantSettings {
   pushFirst: boolean;
   /** Members without their own language get messages in this one. Default en. */
   defaultLanguage: Language;
+  /** GymPin plans to suspend (SUSPENDED) or close (DEACTIVATED) the gym at `at`: show a banner to staff. */
+  plannedStop: { status: 'SUSPENDED' | 'DEACTIVATED'; at: IsoDateTime; reason: string | null } | null;
   /** How members pay the gym directly (member page); null = not set. */
   paymentDetails: GymPaymentDetails | null;
   logoUrl: string | null;

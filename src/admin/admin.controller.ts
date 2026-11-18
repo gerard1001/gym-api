@@ -1,7 +1,9 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
+import type { Prisma } from '@prisma/client';
 import { z as zod } from 'zod';
 import type { z } from 'zod';
-import { adminUpdateTenantSchema } from '../shared';
+import { adminScheduleDeletionSchema, adminTenantListQuerySchema, adminUpdateTenantSchema } from '../shared';
+import { GymLifecycleService } from './gym-lifecycle.service';
 import { PlatformAdminOnly } from '../common/decorators';
 import { ZodPipe } from '../common/zod.pipe';
 import { notFound } from '../common/errors';
@@ -15,6 +17,7 @@ export class AdminController {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    private readonly lifecycle: GymLifecycleService,
   ) {}
 
   @Get('stats')
@@ -37,9 +40,21 @@ export class AdminController {
     };
   }
 
+  /** ?status=all|ACTIVE|SUSPENDED|DEACTIVATED|planned (a stop is planned)|deleting (deletion scheduled)|deleted */
   @Get('tenants')
-  async tenants() {
+  async tenants(@Query(new ZodPipe(adminTenantListQuerySchema)) q: z.infer<typeof adminTenantListQuerySchema>) {
+    const where: Prisma.TenantWhereInput =
+      q.status === 'all'
+        ? {}
+        : q.status === 'planned'
+          ? { deletedAt: null, pendingStatus: { not: null } }
+          : q.status === 'deleting'
+            ? { deletedAt: null, deleteAt: { not: null } }
+            : q.status === 'deleted'
+              ? { deletedAt: { not: null } }
+              : { deletedAt: null, status: q.status };
     const tenants = await this.prisma.system.tenant.findMany({
+      where,
       orderBy: { createdAt: 'desc' },
       include: {
         _count: { select: { members: true, staff: true, payments: true } },
@@ -47,41 +62,39 @@ export class AdminController {
       },
     });
     return tenants.map((t) => ({
-      id: t.id,
-      name: t.name,
+      ...this.lifecycle.present(t),
       email: t.email,
       phone: t.phone,
       currency: t.currency,
       timezone: t.timezone,
-      status: t.status,
-      statusReason: t.statusReason,
       createdAt: t.createdAt,
       owner: t.staff.at(0)?.user ?? null,
       counts: t._count,
     }));
   }
 
+  /** Stop / archive now or on a date, or restore (see adminUpdateTenantSchema). */
   @Patch('tenants/:id')
-  async update(@Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(adminUpdateTenantSchema)) body: z.infer<typeof adminUpdateTenantSchema>) {
-    const tenant = await this.prisma.system.tenant.findUnique({ where: { id } });
-    if (!tenant) throw notFound('Gym');
-    return this.prisma.system.$transaction(async (tx) => {
-      const updated = await tx.tenant.update({ where: { id }, data: { status: body.status, statusReason: body.reason } });
-      await this.audit.log(
-        {
-          tenantId: id,
-          action: 'tenant.status_changed',
-          entityType: 'Tenant',
-          entityId: id,
-          summary: `Platform admin changed gym status ${tenant.status} → ${body.status}`,
-          before: { status: tenant.status },
-          after: { status: body.status },
-          reason: body.reason,
-        },
-        tx,
-      );
-      return { id: updated.id, status: updated.status };
-    });
+  update(@Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(adminUpdateTenantSchema)) body: z.infer<typeof adminUpdateTenantSchema>) {
+    return this.lifecycle.changeStatus(id, body);
+  }
+
+  /** Cancel a planned stop / archive. */
+  @Delete('tenants/:id/planned-status')
+  cancelPlanned(@Param('id', ParseUUIDPipe) id: string) {
+    return this.lifecycle.cancelPending(id);
+  }
+
+  /** Schedule permanent deletion (archived gyms only), 30 days from now. */
+  @Post('tenants/:id/deletion')
+  @HttpCode(200)
+  scheduleDeletion(@Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(adminScheduleDeletionSchema)) body: z.infer<typeof adminScheduleDeletionSchema>) {
+    return this.lifecycle.scheduleDeletion(id, body);
+  }
+
+  @Delete('tenants/:id/deletion')
+  cancelDeletion(@Param('id', ParseUUIDPipe) id: string) {
+    return this.lifecycle.cancelDeletion(id);
   }
 
   @Get('messages')

@@ -85,6 +85,7 @@ import { PortalService } from './portal/portal.service';
 import { PaymentClaimsService } from './portal/payment-claims.service';
 import { ReportsService } from './reports/reports.service';
 import { AdminController } from './admin/admin.controller';
+import { GymLifecycleService } from './admin/gym-lifecycle.service';
 import { HealthController } from './health.controller';
 import { PublicController } from './public/public.controller';
 
@@ -194,6 +195,7 @@ import { PublicController } from './public/public.controller';
     GymEventsService,
     MemberAuthService,
     PushService,
+    GymLifecycleService,
   ],
 })
 export class AppModule {}

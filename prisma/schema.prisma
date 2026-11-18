@@ -353,6 +353,16 @@ model Tenant {
   timezone         String       @default("Africa/Kigali")
   status           TenantStatus @default(ACTIVE)
   statusReason     String?
+  statusChangedAt  DateTime?    @db.Timestamptz(3)
+  /// A stop the platform admin scheduled (owner warned): becomes `status` at pendingStatusAt.
+  pendingStatus    TenantStatus?
+  pendingStatusAt  DateTime?    @db.Timestamptz(3)
+  pendingReason    String?
+  /// Permanent deletion scheduled by the platform admin (archived gyms only); cancellable until then.
+  deleteAt         DateTime?    @db.Timestamptz(3)
+  deletionReason   String?
+  /// Deleted: only the name and GymPin's own billing records remain.
+  deletedAt        DateTime?    @db.Timestamptz(3)
   renewalMode      RenewalMode  @default(AFTER_CURRENT)
   expiringSoonDays Int          @default(7)
   memberSeq        Int          @default(0)

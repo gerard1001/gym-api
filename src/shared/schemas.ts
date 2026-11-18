@@ -218,9 +218,26 @@ export const updateStaffSchema = z
   })
   .partial();
 
+/**
+ * PATCH /admin/tenants/:id. ACTIVE restores the gym (cancels a planned stop or deletion).
+ * SUSPENDED (stopped for now) / DEACTIVATED (archived): now, or at `at` (≤ 90 days; the owner is
+ * warned at once and staff see it coming). notifyOwner: email the owners (default true).
+ */
 export const adminUpdateTenantSchema = z.object({
   status: z.enum(TENANT_STATUSES),
   reason: trimmed(500).min(3, 'Give a reason'),
+  at: z.string().datetime({ offset: true }).nullable().optional(),
+  notifyOwner: z.boolean().default(true),
+});
+/** POST /admin/tenants/:id/deletion: archived gyms only; deleted 30 days later unless cancelled. */
+export const adminScheduleDeletionSchema = z.object({
+  /** The gym's name, typed by the admin. */
+  confirmName: z.string().trim().min(1, 'Type the gym’s name').max(200),
+  reason: trimmed(500).min(3, 'Give a reason'),
+  notifyOwner: z.boolean().default(true),
+});
+export const adminTenantListQuerySchema = z.object({
+  status: z.enum(['all', 'ACTIVE', 'SUSPENDED', 'DEACTIVATED', 'planned', 'deleting', 'deleted']).default('all'),
 });
 
 // ---------- Plans ----------

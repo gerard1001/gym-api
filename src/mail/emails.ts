@@ -327,3 +327,42 @@ export function eventCancelled(p: EventMail & { reason: string }) {
     }),
   };
 }
+
+// ---------- Gym status (platform admin) ----------
+type GymStatusMail = { language?: Language; name: string | null; gymName: string; url: string };
+
+/** A stop or closure planned for `on` (warning), or done now (on = null). */
+export function gymStopping(p: GymStatusMail & { status: 'SUSPENDED' | 'DEACTIVATED'; reason: string; on: string | null }) {
+  const language = p.language ?? 'en';
+  const T = EMAIL_TEXT[language].gym;
+  const what = T.word[p.status];
+  const date = p.on ? day(p.on, language) : null;
+  return {
+    subject: date ? T.warnSubject(p.gymName, what, date) : T.nowSubject(p.gymName, what),
+    ...render({
+      language,
+      preheader: T.reason(p.reason),
+      heading: date ? T.warnSubject(p.gymName, what, date) : T.nowSubject(p.gymName, what),
+      lines: [date ? T.warnLine(p.gymName, what, date) : T.nowLine(p.gymName, what), T.reason(p.reason), T.dataKept, T.contact],
+    }),
+  };
+}
+
+export function gymActiveAgain(p: GymStatusMail) {
+  const language = p.language ?? 'en';
+  const T = EMAIL_TEXT[language].gym;
+  return {
+    subject: T.activeSubject(p.gymName),
+    ...render({ language, preheader: T.activeLine(p.gymName), heading: T.activeSubject(p.gymName), lines: [T.activeLine(p.gymName)], button: { label: T.button, url: p.url } }),
+  };
+}
+
+export function gymDeletionScheduled(p: GymStatusMail & { on: string; reason: string }) {
+  const language = p.language ?? 'en';
+  const T = EMAIL_TEXT[language].gym;
+  const date = day(p.on, language);
+  return {
+    subject: T.deleteSubject(p.gymName, date),
+    ...render({ language, preheader: T.deleteWhat, heading: T.deleteSubject(p.gymName, date), lines: [T.deleteLine(p.gymName, date), T.deleteWhat, T.reason(p.reason), T.deleteContact] }),
+  };
+}

@@ -67,6 +67,25 @@ export interface EmailText {
   billingStart: { subject: (gym: string, days: number) => string; preheader: (date: string) => string; heading: (first: string) => string; line1: string; line2: (gym: string, days: number, date: string) => string; button: string; questions: string };
   ended: { subject: (gym: string) => string; preheader: string; heading: string; line1: (gym: string) => string; line2: string; button: string; mistake: string };
 
+  /** The platform admin stops, archives, restores or deletes a gym. what: "suspended" / "closed". */
+  gym: {
+    word: { SUSPENDED: string; DEACTIVATED: string };
+    warnSubject: (gym: string, what: string, date: string) => string;
+    warnLine: (gym: string, what: string, date: string) => string;
+    nowSubject: (gym: string, what: string) => string;
+    nowLine: (gym: string, what: string) => string;
+    reason: (r: string) => string;
+    dataKept: string;
+    contact: string;
+    activeSubject: (gym: string) => string;
+    activeLine: (gym: string) => string;
+    deleteSubject: (gym: string, date: string) => string;
+    deleteLine: (gym: string, date: string) => string;
+    deleteWhat: string;
+    deleteContact: string;
+    button: string;
+  };
+
   event: {
     guests: (n: number) => string;
     subjectWait: (title: string) => string;
@@ -240,6 +259,23 @@ const en: EmailText = {
     button: 'Pick a plan',
     mistake: 'If this is a mistake, just reply to this email.',
   },
+  gym: {
+    word: { SUSPENDED: 'suspended', DEACTIVATED: 'closed' },
+    warnSubject: (gym, what, date) => `${gym} will be ${what} on GymPin on ${date}`,
+    warnLine: (gym, what, date) => `${gym} will be ${what} on GymPin on ${date}. From then on staff cannot sign in, and the gym page and member links stop working.`,
+    nowSubject: (gym, what) => `${gym} has been ${what} on GymPin`,
+    nowLine: (gym, what) => `${gym} has been ${what} on GymPin. Staff cannot sign in, and the gym page and member links are off for now.`,
+    reason: (r) => `Reason: ${r}`,
+    dataKept: 'Your members, payments and history are kept.',
+    contact: 'To sort this out, just reply to this email.',
+    activeSubject: (gym) => `${gym} is active again on GymPin`,
+    activeLine: (gym) => `${gym} is active again: staff can sign in, and the gym page and member links work as before.`,
+    deleteSubject: (gym, date) => `${gym} will be permanently deleted from GymPin on ${date}`,
+    deleteLine: (gym, date) => `${gym} is scheduled to be permanently deleted from GymPin on ${date}.`,
+    deleteWhat: 'Its members, memberships, payments, photos, posts and history will be erased and cannot be recovered.',
+    deleteContact: 'If this is a mistake, reply to this email before that date.',
+    button: 'Open GymPin',
+  },
   event: {
     guests: (n) => ` (you + ${n} guest${n === 1 ? '' : 's'})`,
     subjectWait: (title) => `You're on the waitlist: ${title}`,
@@ -412,6 +448,23 @@ const fr: EmailText = {
     line2: 'Vos membres, paiements et historique sont conservés, et votre équipe peut toujours se connecter pour les voir. Choisissez une formule quand vous voulez pour reprendre là où vous en étiez.',
     button: 'Choisir une formule',
     mistake: 'S’il s’agit d’une erreur, répondez simplement à cet e-mail.',
+  },
+  gym: {
+    word: { SUSPENDED: 'suspendue', DEACTIVATED: 'fermée' },
+    warnSubject: (gym, what, date) => `${gym} sera ${what} sur GymPin le ${date}`,
+    warnLine: (gym, what, date) => `${gym} sera ${what} sur GymPin le ${date}. À partir de ce moment, l’équipe ne pourra plus se connecter, et la page de la salle et les liens des membres ne fonctionneront plus.`,
+    nowSubject: (gym, what) => `${gym} a été ${what} sur GymPin`,
+    nowLine: (gym, what) => `${gym} a été ${what} sur GymPin. L’équipe ne peut plus se connecter, et la page de la salle et les liens des membres sont désactivés pour le moment.`,
+    reason: (r) => `Raison : ${r}`,
+    dataKept: 'Vos membres, paiements et historique sont conservés.',
+    contact: 'Pour régler la situation, répondez simplement à cet e-mail.',
+    activeSubject: (gym) => `${gym} est de nouveau active sur GymPin`,
+    activeLine: (gym) => `${gym} est de nouveau active : l’équipe peut se connecter, et la page de la salle et les liens des membres fonctionnent comme avant.`,
+    deleteSubject: (gym, date) => `${gym} sera définitivement supprimée de GymPin le ${date}`,
+    deleteLine: (gym, date) => `La suppression définitive de ${gym} de GymPin est prévue le ${date}.`,
+    deleteWhat: 'Ses membres, abonnements, paiements, photos, publications et historique seront effacés et ne pourront pas être récupérés.',
+    deleteContact: 'S’il s’agit d’une erreur, répondez à cet e-mail avant cette date.',
+    button: 'Ouvrir GymPin',
   },
   event: {
     guests: (n) => ` (vous + ${n} invité${n === 1 ? '' : 's'})`,
@@ -588,6 +641,23 @@ const rw: EmailText = {
     button: 'Hitamo ifatabuguzi',
     mistake: 'Niba ari ikosa, subiza iyi imeri.',
   },
+  gym: {
+    word: { SUSPENDED: 'ihagarikwa by’agateganyo', DEACTIVATED: 'ifungwa' },
+    warnSubject: (gym, what, date) => `${gym} izakorerwa ${what} kuri GymPin ku wa ${date}`,
+    warnLine: (gym, what, date) => `${gym} izakorerwa ${what} kuri GymPin ku wa ${date}. Guhera icyo gihe abakozi ntibazashobora kwinjira, kandi urupapuro rw’inzu ya siporo n’amalink y’abanyamuryango ntibizakora.`,
+    nowSubject: (gym, what) => `${gym} yakorewe ${what} kuri GymPin`,
+    nowLine: (gym, what) => `${gym} yakorewe ${what} kuri GymPin. Abakozi ntibashobora kwinjira, kandi urupapuro rw’inzu ya siporo n’amalink y’abanyamuryango byahagaritswe ubu.`,
+    reason: (r) => `Impamvu: ${r}`,
+    dataKept: 'Abanyamuryango, ubwishyu n’amateka yanyu birabitswe.',
+    contact: 'Kugira ngo bikemuke, subiza iyi imeri.',
+    activeSubject: (gym) => `${gym} yongeye gukora kuri GymPin`,
+    activeLine: (gym) => `${gym} yongeye gukora: abakozi bashobora kwinjira, kandi urupapuro rw’inzu ya siporo n’amalink y’abanyamuryango birakora nka mbere.`,
+    deleteSubject: (gym, date) => `${gym} izasibwa burundu kuri GymPin ku wa ${date}`,
+    deleteLine: (gym, date) => `${gym} iteganyijwe gusibwa burundu kuri GymPin ku wa ${date}.`,
+    deleteWhat: 'Abanyamuryango, abonema, ubwishyu, amafoto, inkuru n’amateka byayo bizasibwa kandi ntibizagarurwa.',
+    deleteContact: 'Niba ari ikosa, subiza iyi imeri mbere y’iyo tariki.',
+    button: 'Fungura GymPin',
+  },
   event: {
     guests: (n) => ` (wowe + abashyitsi ${n})`,
     subjectWait: (title) => `Uri ku rutonde rw’abategereje: ${title}`,
@@ -761,6 +831,23 @@ const sw: EmailText = {
     line2: 'Wanachama, malipo na historia yako vimehifadhiwa, na wafanyakazi wako bado wanaweza kuingia kuviona. Chagua mpango wakati wowote ili kuendelea ulipoishia.',
     button: 'Chagua mpango',
     mistake: 'Kama ni kosa, jibu barua pepe hii tu.',
+  },
+  gym: {
+    word: { SUSPENDED: 'kusimamishwa', DEACTIVATED: 'kufungwa' },
+    warnSubject: (gym, what, date) => `${gym} itakabiliwa na ${what} kwenye GymPin tarehe ${date}`,
+    warnLine: (gym, what, date) => `${gym} itakabiliwa na ${what} kwenye GymPin tarehe ${date}. Kuanzia hapo wafanyakazi hawataweza kuingia, na ukurasa wa gym na viungo vya wanachama havitafanya kazi.`,
+    nowSubject: (gym, what) => `${gym} imekabiliwa na ${what} kwenye GymPin`,
+    nowLine: (gym, what) => `${gym} imekabiliwa na ${what} kwenye GymPin. Wafanyakazi hawawezi kuingia, na ukurasa wa gym na viungo vya wanachama vimezimwa kwa sasa.`,
+    reason: (r) => `Sababu: ${r}`,
+    dataKept: 'Wanachama, malipo na historia yako vimehifadhiwa.',
+    contact: 'Ili kutatua hili, jibu barua pepe hii tu.',
+    activeSubject: (gym) => `${gym} inafanya kazi tena kwenye GymPin`,
+    activeLine: (gym) => `${gym} inafanya kazi tena: wafanyakazi wanaweza kuingia, na ukurasa wa gym na viungo vya wanachama vinafanya kazi kama awali.`,
+    deleteSubject: (gym, date) => `${gym} itafutwa kabisa kwenye GymPin tarehe ${date}`,
+    deleteLine: (gym, date) => `${gym} imepangwa kufutwa kabisa kwenye GymPin tarehe ${date}.`,
+    deleteWhat: 'Wanachama, uanachama, malipo, picha, machapisho na historia yake vitafutwa na haviwezi kurejeshwa.',
+    deleteContact: 'Kama ni kosa, jibu barua pepe hii kabla ya tarehe hiyo.',
+    button: 'Fungua GymPin',
   },
   event: {
     guests: (n) => ` (wewe + wageni ${n})`,
