@@ -1,17 +1,16 @@
 #!/usr/bin/env bash
-# One-time setup of a fresh Ubuntu 24.04 server (Vultr), run as root:
-#   scp -r deploy root@SERVER:/root/ && ssh root@SERVER 'bash /root/deploy/server-setup.sh'
-# Installs Docker, creates the `deploy` user CI logs in as, opens only SSH/HTTP/HTTPS, adds swap,
-# turns on security updates, and puts the compose files in /opt/gympin.
+# One-time setup of a fresh Ubuntu 24.04 server, as root:
+#   scp -r deploy root@IP:/root/ && ssh root@IP 'bash /root/deploy/server-setup.sh'
+# Installs Docker, opens only SSH/HTTP/HTTPS, adds swap and security updates, and prepares
+# /opt/gympin with the site address (https://<ip>.sslip.io until there is a domain) and secrets.
 set -euo pipefail
 [ "$(id -u)" = 0 ] || { echo "run as root" >&2; exit 1; }
 here=$(cd "$(dirname "$0")" && pwd)
 
 apt-get update
 DEBIAN_FRONTEND=noninteractive apt-get -y upgrade
-DEBIAN_FRONTEND=noninteractive apt-get -y install ca-certificates curl ufw unattended-upgrades fail2ban
+DEBIAN_FRONTEND=noninteractive apt-get -y install ca-certificates curl openssl ufw unattended-upgrades
 
-# Docker Engine + compose plugin (Docker's official packages).
 if ! command -v docker >/dev/null; then
   install -m 0755 -d /etc/apt/keyrings
   curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
@@ -19,29 +18,10 @@ if ! command -v docker >/dev/null; then
   apt-get update
   DEBIAN_FRONTEND=noninteractive apt-get -y install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 fi
-cat >/etc/docker/daemon.json <<'JSON'
-{ "log-driver": "json-file", "log-opts": { "max-size": "10m", "max-file": "3" } }
-JSON
+# Cap container logs (10 MB x 3 each).
+echo '{ "log-driver": "json-file", "log-opts": { "max-size": "10m", "max-file": "3" } }' >/etc/docker/daemon.json
 systemctl restart docker
 
-# The user CI deploys as. Being in the docker group is root-equivalent: guard its key.
-id deploy >/dev/null 2>&1 || useradd --create-home --shell /bin/bash deploy
-usermod -aG docker deploy
-install -d -m 700 -o deploy -g deploy /home/deploy/.ssh
-touch /home/deploy/.ssh/authorized_keys
-chown deploy:deploy /home/deploy/.ssh/authorized_keys
-chmod 600 /home/deploy/.ssh/authorized_keys
-
-# App folder: compose files from this repo, secrets in *.env (owner-only).
-install -d -o deploy -g deploy /opt/gympin /opt/gympin/incoming
-install -m 644 -o deploy -g deploy "$here/docker-compose.yml" "$here/Caddyfile" /opt/gympin/
-install -m 755 -o deploy -g deploy "$here/deploy.sh" /opt/gympin/
-for f in api.env web.env; do
-  [ -f "/opt/gympin/$f" ] || install -m 600 -o deploy -g deploy "$here/$f.example" "/opt/gympin/$f"
-done
-[ -f /opt/gympin/.env ] || install -m 600 -o deploy -g deploy /dev/null /opt/gympin/.env
-
-# Firewall: SSH, HTTP, HTTPS (and HTTP/3) only.
 ufw default deny incoming
 ufw default allow outgoing
 ufw allow OpenSSH
@@ -50,32 +30,34 @@ ufw allow 443/tcp
 ufw allow 443/udp
 ufw --force enable
 
-# 2 GB swap: headroom for a 1–2 GB server running Next.js + the API.
 if ! swapon --show | grep -q /swapfile; then
   fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
   echo '/swapfile none swap sw 0 0' >>/etc/fstab
-  sysctl -w vm.swappiness=10 && echo 'vm.swappiness=10' >/etc/sysctl.d/99-swappiness.conf
+  echo 'vm.swappiness=10' >/etc/sysctl.d/99-swappiness.conf && sysctl -p /etc/sysctl.d/99-swappiness.conf
 fi
-
-# Automatic security updates; ban repeated SSH login failures.
 dpkg-reconfigure -f noninteractive unattended-upgrades
-systemctl enable --now fail2ban
 
-# Keys only over SSH — but only when root already has a key, so this can't lock you out.
-if [ -s /root/.ssh/authorized_keys ]; then
-  cat >/etc/ssh/sshd_config.d/10-gympin.conf <<'CONF'
-PasswordAuthentication no
-PermitRootLogin prohibit-password
-CONF
-  systemctl reload ssh
-else
-  echo "!! /root/.ssh/authorized_keys is empty: password login left on. Add an SSH key, then re-run." >&2
+# --- /opt/gympin ---
+install -d /opt/gympin/incoming
+install -m 644 "$here/docker-compose.yml" "$here/Caddyfile" /opt/gympin/
+install -m 755 "$here/deploy.sh" /opt/gympin/
+cd /opt/gympin
+
+ip=$(ip -4 route get 1.1.1.1 | awk '{for (i=1;i<=NF;i++) if ($i=="src") print $(i+1)}')
+[ -f .env ] || { echo "SITE_DOMAIN=${ip//./-}.sslip.io" >.env; chmod 600 .env; }
+domain=$(sed -n 's/^SITE_DOMAIN=//p' .env)
+
+if [ ! -f api.env ]; then
+  sed -e "s#https://staging.example.com#https://$domain#g" \
+      -e "s#^MEDIA_SIGNING_SECRET=.*#MEDIA_SIGNING_SECRET=$(openssl rand -hex 32)#" \
+      -e "s#^MEMBER_CARD_SECRET=.*#MEMBER_CARD_SECRET=$(openssl rand -hex 32)#" \
+      "$here/api.env.example" >api.env
+  chmod 600 api.env
 fi
+[ -f web.env ] || install -m 600 "$here/web.env.example" web.env
 
-cat <<'NEXT'
+cat <<NEXT
 
-Server ready. Next:
-  1. Add CI's public key to /home/deploy/.ssh/authorized_keys
-  2. Fill /opt/gympin/api.env and /opt/gympin/web.env, and put SITE_DOMAIN=... in /opt/gympin/.env
-  3. Point the domain's DNS (A record) at this server, then push to deploy
+Server ready. The site will be https://$domain
+Now fill in the database URL and bucket keys:   nano /opt/gympin/api.env
 NEXT
