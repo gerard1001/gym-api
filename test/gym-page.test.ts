@@ -134,7 +134,8 @@ describe('gym page: photos, posts, trainers, moderation', () => {
     const url = expectStatus(await t.api.with({ 'X-Member-Link': link }).get(`/portal/posts/${post.id}`), 200).images[0].url as string;
     assert.match(url, /^\/api\/public\/media\/.+\?exp=\d+&sig=/);
     assert.equal(await fetchStatus(url), 200);
-    assert.equal(await fetchStatus(url.replace(/sig=./, 'sig=A')), 404);
+    // Change the signature's first character to a different one (a fixed 'A' is a no-op when it already starts with 'A').
+    assert.equal(await fetchStatus(url.replace(/sig=(.)/, (_, c: string) => `sig=${c === 'A' ? 'B' : 'A'}`)), 404);
     assert.equal(await fetchStatus(url.replace(/exp=\d+/, 'exp=9999999999')), 404);
   });
 
