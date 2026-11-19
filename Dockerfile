@@ -1,6 +1,8 @@
 # GymPin API. Built by CI (.github/workflows/deploy.yml), pushed to GHCR, pulled by the server.
 FROM node:22-bookworm-slim AS base
 WORKDIR /app
+# Prisma's engines need OpenSSL to pick the right build.
+RUN apt-get update && apt-get install -y --no-install-recommends openssl && rm -rf /var/lib/apt/lists/*
 RUN npm install -g pnpm@11.5.2
 # Prisma's config reads DATABASE_URL even to generate the client; a placeholder (build only).
 ENV DATABASE_URL=postgresql://build:build@localhost:5432/build
@@ -21,11 +23,15 @@ COPY . .
 RUN pnpm build
 
 FROM node:22-bookworm-slim
-ENV NODE_ENV=production PORT=4000
+RUN apt-get update && apt-get install -y --no-install-recommends openssl && rm -rf /var/lib/apt/lists/*
+# Supabase signs its database certificates with its own root CA; trusting it lets node-postgres
+# verify the connection (sslmode=require is verify-full in node-postgres). See certs/README.md.
+ENV NODE_ENV=production PORT=4000 NODE_EXTRA_CA_CERTS=/app/certs/prod-ca-2021.crt
 WORKDIR /app
 COPY --from=deps --chown=node:node /app/node_modules ./node_modules
 COPY --chown=node:node package.json prisma.config.ts ./
 COPY --chown=node:node prisma ./prisma
+COPY --chown=node:node certs ./certs
 COPY --from=build --chown=node:node /app/dist ./dist
 USER node
 EXPOSE 4000
