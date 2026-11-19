@@ -43,7 +43,8 @@ export class EventsService implements OnModuleInit, OnModuleDestroy {
 
   private async connect() {
     if (this.stopped) return;
-    const url = new URL(process.env.DATABASE_URL!);
+    // LISTEN needs a session of its own: a transaction pooler (Supabase 6543) never delivers notifications.
+    const url = new URL(process.env.DIRECT_URL || process.env.DATABASE_URL!);
     url.searchParams.delete('schema');
     const client = new Client({ connectionString: url.toString() });
     this.client = client;
