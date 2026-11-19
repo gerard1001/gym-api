@@ -1,4 +1,4 @@
-# Tests every push; a push to dev_2 then deploys to the server.
+# Tests every push; a push to master then deploys to the server.
 # Repository secrets (Settings → Secrets and variables → Actions): SERVER_IP, and SSH_KEY = a private
 # key whose public half is in the server's /root/.ssh/authorized_keys. No SERVER_IP = no deploy.
 name: Test and deploy
@@ -39,7 +39,7 @@ jobs:
       - run: pnpm test
 
   deploy:
-    if: github.event_name != 'pull_request' && github.ref_name == 'dev_2'
+    if: github.event_name != 'pull_request' && github.ref_name == 'master'
     needs: test
     runs-on: ubuntu-24.04
     env:
