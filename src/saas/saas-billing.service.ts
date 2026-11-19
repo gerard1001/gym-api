@@ -5,9 +5,9 @@ import {
   addDays,
   diffDays,
   PAYMENT_METHOD_LABELS,
-  SAAS_AREA_LABELS,
   SAAS_AREAS,
-  type SaasArea,
+  isLanguage,
+  type Language,
   periodEndDate,
   todayInTimezone,
   type SaasBillingMode,
@@ -33,6 +33,7 @@ import { fromDbDate, toDbDate } from '../common/db-dates';
 import { withLease } from '../common/lease';
 import { MailService } from '../mail/mail.service';
 import * as emails from '../mail/emails';
+import { tenantLanguage } from '../mail/language';
 import { pausedAreas, planLimits, SaasService, type SaasSettings } from './saas.service';
 
 const EVERY_MS = 60 * 60_000;
@@ -84,24 +85,26 @@ export class SaasBillingService implements OnModuleInit, OnModuleDestroy {
     return `${config.webOrigin}/settings/billing`;
   }
 
+  /** The gym's owners, each with the language to write to them in. */
   private async owners(tenantId: string) {
-    const rows = await this.db.staffMembership.findMany({ where: { tenantId, role: 'OWNER', status: 'ACTIVE' }, include: { user: { select: { email: true, fullName: true } } } });
-    return rows.map((r) => r.user);
+    const rows = await this.db.staffMembership.findMany({ where: { tenantId, role: 'OWNER', status: 'ACTIVE' }, include: { user: { select: { id: true, email: true, fullName: true, language: true } } } });
+    const gym = await tenantLanguage(this.db, tenantId);
+    return rows.map((r) => ({ ...r.user, language: isLanguage(r.user.language) ? r.user.language : gym }));
   }
 
   /** Email the gym's owners once per key (e.g. one "overdue" email per invoice). */
-  private async noticeOnce(tenantId: string, key: string, build: (name: string | null) => { subject: string; html: string; text: string }, category: string) {
+  private async noticeOnce(tenantId: string, key: string, build: (name: string | null, language: Language) => { subject: string; html: string; text: string }, category: string) {
     try {
       await this.db.saasNotice.create({ data: { tenantId, key } });
     } catch (e) {
       if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') return;
       throw e;
     }
-    for (const o of await this.owners(tenantId)) await this.mail.send({ to: { email: o.email, name: o.fullName }, category, ...build(o.fullName) });
+    for (const o of await this.owners(tenantId)) await this.mail.send({ to: { email: o.email, name: o.fullName }, category, ...build(o.fullName, o.language) });
   }
 
-  private async tellOwners(tenantId: string, build: (name: string | null) => { subject: string; html: string; text: string }, category: string) {
-    for (const o of await this.owners(tenantId)) await this.mail.send({ to: { email: o.email, name: o.fullName }, category, ...build(o.fullName) });
+  private async tellOwners(tenantId: string, build: (name: string | null, language: Language) => { subject: string; html: string; text: string }, category: string) {
+    for (const o of await this.owners(tenantId)) await this.mail.send({ to: { email: o.email, name: o.fullName }, category, ...build(o.fullName, o.language) });
   }
 
   private payToLines(st: SaasSettings) {
@@ -172,7 +175,7 @@ export class SaasBillingService implements OnModuleInit, OnModuleDestroy {
         await this.noticeOnce(
           sub.tenantId,
           `invoice:${inv.id}`,
-          (name) => emails.saasInvoiceIssued({ name, gymName: gym.name, number: inv.number, description: inv.description, total: inv.total, dueOn: fromDbDate(inv.dueOn)!, payToLines: this.payToLines(st), billingUrl: this.billingUrl() }),
+          (name, language) => emails.saasInvoiceIssued({ name, language, gymName: gym.name, number: inv.number, description: inv.description, total: inv.total, dueOn: fromDbDate(inv.dueOn)!, payToLines: this.payToLines(st), billingUrl: this.billingUrl() }),
           'saas-invoice',
         );
       }
@@ -285,7 +288,7 @@ export class SaasBillingService implements OnModuleInit, OnModuleDestroy {
       const step = [1, 3, 7].find((t) => daysLeft <= t);
       const prepaid = await this.db.saasInvoice.count({ where: { tenantId, kind: 'RENEWAL', status: 'PAID', periodStart: toDbDate(nextStart) } });
       if (step && !prepaid) {
-        await this.noticeOnce(tenantId, `trial:${boundary}:${step}`, (name) => emails.saasTrialEnding({ name, gymName: sub.tenant.name, planName: sub.plan.name, daysLeft, endsOn: boundary!, billingUrl: this.billingUrl() }), 'saas-trial');
+        await this.noticeOnce(tenantId, `trial:${boundary}:${step}`, (name, language) => emails.saasTrialEnding({ name, language, gymName: sub.tenant.name, planName: sub.plan.name, daysLeft, endsOn: boundary!, billingUrl: this.billingUrl() }), 'saas-trial');
       }
     }
 
@@ -312,7 +315,7 @@ export class SaasBillingService implements OnModuleInit, OnModuleDestroy {
         this.saas.invalidate(tenantId);
         await this.audit.log({ tenantId, action: 'gympin_plan.ended', entityType: 'Tenant', entityId: tenantId, summary: `GymPin plan ended: ${reason.toLowerCase()} (data kept)` });
         this.log.log(`${sub.tenant.name}: ${sub.status} → CANCELLED (${reason})`);
-        await this.noticeOnce(tenantId, `ended:${late?.id ?? firstDue}`, (name) => emails.saasEnded({ name, gymName: sub.tenant.name, billingUrl: this.billingUrl() }), 'saas-ended');
+        await this.noticeOnce(tenantId, `ended:${late?.id ?? firstDue}`, (name, language) => emails.saasEnded({ name, language, gymName: sub.tenant.name, billingUrl: this.billingUrl() }), 'saas-ended');
         return this.loadSub(tenantId);
       }
     }
@@ -323,14 +326,13 @@ export class SaasBillingService implements OnModuleInit, OnModuleDestroy {
     }
     if (late && status === 'PAST_DUE') {
       const readOnlyOn = addDays(fromDbDate(late.dueOn)! < nextStart || !periodOver ? fromDbDate(late.dueOn)! : nextStart, st.graceDays + 1);
-      const labels = (areas: SaasArea[]) => areas.map((a) => SAAS_AREA_LABELS[a].toLowerCase());
       const now = pausedAreas(st, 'PAST_DUE');
       const later = pausedAreas(st, 'SUSPENDED').filter((a) => !now.includes(a));
-      await this.noticeOnce(tenantId, `pastdue:${late.id}`, (name) => emails.saasPastDue({ name, gymName: sub.tenant.name, number: late!.number, total: late!.total - late!.amountPaid, pauseOn: readOnlyOn, pausedNow: labels(now), pauseLater: labels(later), billingUrl: this.billingUrl() }), 'saas-past-due');
+      await this.noticeOnce(tenantId, `pastdue:${late.id}`, (name, language) => emails.saasPastDue({ name, language, gymName: sub.tenant.name, number: late!.number, total: late!.total - late!.amountPaid, pauseOn: readOnlyOn, pausedNow: now, pauseLater: later, billingUrl: this.billingUrl() }), 'saas-past-due');
     }
     if (late && status === 'SUSPENDED') {
-      const paused = pausedAreas(st, 'SUSPENDED').map((a) => SAAS_AREA_LABELS[a].toLowerCase());
-      await this.noticeOnce(tenantId, `suspended:${late.id}`, (name) => emails.saasSuspended({ name, gymName: sub.tenant.name, total: late!.total - late!.amountPaid, paused, billingUrl: this.billingUrl() }), 'saas-suspended');
+      const paused = pausedAreas(st, 'SUSPENDED');
+      await this.noticeOnce(tenantId, `suspended:${late.id}`, (name, language) => emails.saasSuspended({ name, language, gymName: sub.tenant.name, total: late!.total - late!.amountPaid, paused, billingUrl: this.billingUrl() }), 'saas-suspended');
     }
     return this.loadSub(tenantId);
   }
@@ -720,7 +722,7 @@ export class SaasBillingService implements OnModuleInit, OnModuleDestroy {
     this.saas.invalidate(inv.tenantId);
     await this.refresh(inv.tenantId);
     const gym = await this.db.tenant.findUniqueOrThrow({ where: { id: inv.tenantId }, select: { name: true } });
-    await this.tellOwners(inv.tenantId, (name) => emails.saasPaymentConfirmed({ name, gymName: gym.name, amount: p.amount, number: inv.number, paidInFull: inv.status === 'PAID', billingUrl: this.billingUrl() }), 'saas-payment-confirmed');
+    await this.tellOwners(inv.tenantId, (name, language) => emails.saasPaymentConfirmed({ name, language, gymName: gym.name, amount: p.amount, number: inv.number, paidInFull: inv.status === 'PAID', billingUrl: this.billingUrl() }), 'saas-payment-confirmed');
   }
 
   async confirmPayment(id: string) {
@@ -737,7 +739,7 @@ export class SaasBillingService implements OnModuleInit, OnModuleDestroy {
     if (!taken.count) throw new AppError('PAYMENT_DECIDED', 'This payment was already handled (or does not exist)', HttpStatus.CONFLICT);
     const p = await this.db.saasPayment.findUniqueOrThrow({ where: { id }, include: { tenant: { select: { name: true } } } });
     await this.audit.log({ tenantId: p.tenantId, action: 'gympin_payment.rejected', entityType: 'Tenant', entityId: p.tenantId, summary: `GymPin did not confirm a payment of ${p.amount}`, reason });
-    await this.tellOwners(p.tenantId, (name) => emails.saasPaymentRejected({ name, gymName: p.tenant.name, amount: p.amount, reason, billingUrl: this.billingUrl() }), 'saas-payment-rejected');
+    await this.tellOwners(p.tenantId, (name, language) => emails.saasPaymentRejected({ name, language, gymName: p.tenant.name, amount: p.amount, reason, billingUrl: this.billingUrl() }), 'saas-payment-rejected');
     return this.adminTenant(p.tenantId);
   }
 
@@ -871,7 +873,7 @@ export class SaasBillingService implements OnModuleInit, OnModuleDestroy {
         });
         gymsStarted++;
         if (announce) {
-          await this.noticeOnce(s.tenantId, `billing-start:${today}`, (name) => emails.saasBillingStarting({ name, gymName: s.tenant.name, trialEndsOn: ends, days, billingUrl: this.billingUrl() }), 'saas-billing-start');
+          await this.noticeOnce(s.tenantId, `billing-start:${today}`, (name, language) => emails.saasBillingStarting({ name, language, gymName: s.tenant.name, trialEndsOn: ends, days, billingUrl: this.billingUrl() }), 'saas-billing-start');
         }
       }
     }

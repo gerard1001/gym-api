@@ -47,6 +47,20 @@ import { StatementsService } from './invoices/statements.service';
 import { DashboardController } from './dashboard/dashboard.controller';
 import { ReportsController } from './reports/reports.controller';
 import { AttendanceController } from './attendance/attendance.controller';
+import { CalendarController } from './calendar/calendar.controller';
+import { SearchController } from './search/search.controller';
+import { PageController } from './page/page.controller';
+import { PageAdminController } from './page/page-admin.controller';
+import { PageService } from './page/page.service';
+import { GymEventsController } from './gym-events/gym-events.controller';
+import { GymEventsService } from './gym-events/gym-events.service';
+import { MemberAuthController } from './member-auth/member-auth.controller';
+import { MemberAuthService } from './member-auth/member-auth.service';
+import { PushService } from './push/push.service';
+import { SearchService } from './search/search.service';
+import { CalendarService } from './calendar/calendar.service';
+import { MemberCalendarService } from './members/member-calendar.service';
+import { MemberListPdfService } from './members/member-list-pdf.service';
 import { AttendanceService } from './attendance/attendance.service';
 import { MemberQrService } from './attendance/member-qr.service';
 import { ClassesController } from './classes/classes.controller';
@@ -71,6 +85,7 @@ import { PortalService } from './portal/portal.service';
 import { PaymentClaimsService } from './portal/payment-claims.service';
 import { ReportsService } from './reports/reports.service';
 import { AdminController } from './admin/admin.controller';
+import { GymLifecycleService } from './admin/gym-lifecycle.service';
 import { HealthController } from './health.controller';
 import { PublicController } from './public/public.controller';
 
@@ -109,6 +124,12 @@ import { PublicController } from './public/public.controller';
     StatementsController,
     DashboardController,
     ReportsController,
+    CalendarController,
+    SearchController,
+    PageController,
+    PageAdminController,
+    GymEventsController,
+    MemberAuthController,
     AttendanceController,
     ClassesController,
     ImportsController,
@@ -166,6 +187,15 @@ import { PublicController } from './public/public.controller';
     { provide: APP_GUARD, useClass: SaasGuard },
     { provide: APP_FILTER, useClass: AllExceptionsFilter },
     GracefulShutdown,
+    CalendarService,
+    MemberCalendarService,
+    MemberListPdfService,
+    SearchService,
+    PageService,
+    GymEventsService,
+    MemberAuthService,
+    PushService,
+    GymLifecycleService,
   ],
 })
 export class AppModule {}

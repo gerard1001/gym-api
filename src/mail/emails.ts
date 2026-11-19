@@ -1,3 +1,6 @@
+import type { GymBrand } from './brand';
+import { longDateIn, type Language, type SaasArea } from '../shared';
+import { EMAIL_TEXT, type EmailText } from './email-text';
 /**
  * The emails GymPin sends. Plain, branded, readable without images; every one has a text version.
  */
@@ -6,6 +9,9 @@ const BRAND = '#F08A4B';
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
 interface Layout {
+  language: Language;
+  /** Sent on behalf of a gym: its logo, name and colour instead of GymPin's. */
+  brand?: GymBrand;
   preheader: string;
   heading: string;
   /** Paragraphs (plain text, escaped here). */
@@ -16,205 +22,221 @@ interface Layout {
 }
 
 function render(l: Layout) {
+  const ACCENT = l.brand?.color ?? BRAND;
+  const header = l.brand
+    ? l.brand.logoUrl
+      ? `<img src="${esc(l.brand.logoUrl)}" alt="${esc(l.brand.name)}" height="48" style="display:block;height:48px;max-width:220px;border:0;outline:none"><div style="margin-top:8px;font-size:15px;font-weight:600;color:#111827">${esc(l.brand.name)}</div>`
+      : `<span style="color:${ACCENT}">${esc(l.brand.name)}</span>`
+    : 'GymPin';
+  const T = EMAIL_TEXT[l.language];
+  const footer = esc(l.brand ? T.sentBy(l.brand.name) : T.footer);
   const p = (t: string) => `<p style="margin:0 0 16px;font-size:16px;line-height:24px;color:#1f2937">${esc(t)}</p>`;
   const small = (t: string) => `<p style="margin:0 0 8px;font-size:13px;line-height:20px;color:#6b7280">${esc(t)}</p>`;
-  const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(l.heading)}</title></head>
+  const html = `<!doctype html><html lang="${l.language}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(l.heading)}</title></head>
 <body style="margin:0;padding:0;background:#f3f4f6;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif">
 <span style="display:none;max-height:0;overflow:hidden;opacity:0">${esc(l.preheader)}</span>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f3f4f6;padding:24px 12px"><tr><td align="center">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#ffffff;border-radius:16px;padding:32px 28px">
-<tr><td style="padding-bottom:24px;font-size:20px;font-weight:700;color:${BRAND}">GymPin</td></tr>
+<tr><td style="padding-bottom:24px;font-size:20px;font-weight:700;color:${BRAND}">${header}</td></tr>
 <tr><td><h1 style="margin:0 0 16px;font-size:22px;line-height:30px;color:#111827">${esc(l.heading)}</h1>
 ${l.lines.map(p).join('\n')}
-${l.button ? `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:8px 0 24px"><tr><td style="background:${BRAND};border-radius:10px"><a href="${esc(l.button.url)}" style="display:inline-block;padding:12px 22px;font-size:16px;font-weight:600;color:#ffffff;text-decoration:none">${esc(l.button.label)}</a></td></tr></table>
-${small('If the button does not work, copy this link into your browser:')}<p style="margin:0 0 16px;font-size:13px;line-height:20px;word-break:break-all"><a href="${esc(l.button.url)}" style="color:${BRAND}">${esc(l.button.url)}</a></p>` : ''}
+${l.button ? `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:8px 0 24px"><tr><td style="background:${ACCENT};border-radius:10px"><a href="${esc(l.button.url)}" style="display:inline-block;padding:12px 22px;font-size:16px;font-weight:600;color:#ffffff;text-decoration:none">${esc(l.button.label)}</a></td></tr></table>
+${small(T.buttonFallback)}<p style="margin:0 0 16px;font-size:13px;line-height:20px;word-break:break-all"><a href="${esc(l.button.url)}" style="color:${ACCENT}">${esc(l.button.url)}</a></p>` : ''}
 ${(l.after ?? []).map(small).join('\n')}
 </td></tr></table>
-<p style="margin:16px 0 0;font-size:12px;color:#9ca3af">GymPin · gym management for Rwanda</p>
+<p style="margin:16px 0 0;font-size:12px;color:#9ca3af">${footer}</p>
 </td></tr></table></body></html>`;
-  const text = [l.heading, '', ...l.lines.flatMap((x) => [x, '']), ...(l.button ? [`${l.button.label}: ${l.button.url}`, ''] : []), ...(l.after ?? []), '', '— GymPin'].join('\n');
+  const text = [l.heading, '', ...l.lines.flatMap((x) => [x, '']), ...(l.button ? [`${l.button.label}: ${l.button.url}`, ''] : []), ...(l.after ?? []), '', `— ${l.brand?.name ?? 'GymPin'}`].join('\n');
   return { html, text };
 }
 
-const first = (name?: string | null) => (name?.trim().split(/\s+/)[0] ?? '') || 'there';
+/** First name, or the language's "there" (English: "Hi there"; others leave it out). */
+const firstName = (T: EmailText, name?: string | null) => (name?.trim().split(/\s+/)[0] ?? '') || T.there;
+const roleIn = (T: EmailText, role: string) => T.roles[role as keyof EmailText['roles']] ?? role.toLowerCase();
+const rwf = (n: number) => `RWF ${n.toLocaleString('en-US')}`;
+/** "2026-12-15" → "15 Dec 2026" / "15 déc. 2026" / "15 Ukuboza 2026". */
+const day = (d: string, l: Language) => longDateIn(d, l) || d;
+const listIn = (T: EmailText, areas: SaasArea[]) => areas.map((a) => T.areas[a]).join(', ');
 
-export function verifyEmail(name: string | null, url: string, isNewGym: boolean) {
+export function verifyEmail(name: string | null, url: string, isNewGym: boolean, language: Language = 'en') {
+  const T = EMAIL_TEXT[language].verify;
+  const n = firstName(EMAIL_TEXT[language], name);
   return {
-    subject: isNewGym ? 'Welcome to GymPin — confirm your email' : 'Confirm your email for GymPin',
-    ...render({
-      preheader: 'One click to confirm your email address.',
-      heading: isNewGym ? `Welcome to GymPin, ${first(name)}!` : `Hi ${first(name)}, confirm your email`,
-      lines: [isNewGym ? 'Your gym is set up. Please confirm this is your email address, so you can always get back into your account.' : 'Please confirm this is your email address, so you can always get back into your account.'],
-      button: { label: 'Confirm my email', url },
-      after: ['This link works for 24 hours.', 'If you did not create a GymPin account, you can ignore this email.'],
-    }),
+    subject: isNewGym ? T.subjectNew : T.subject,
+    ...render({ language, preheader: T.preheader, heading: isNewGym ? T.headingNew(n) : T.heading(n), lines: [isNewGym ? T.lineNew : T.line], button: { label: T.button, url }, after: [T.valid, T.notYou] }),
   };
 }
 
-export function passwordReset(name: string | null, url: string) {
+export function passwordReset(name: string | null, url: string, language: Language = 'en') {
+  const T = EMAIL_TEXT[language].reset;
   return {
-    subject: 'Reset your GymPin password',
-    ...render({
-      preheader: 'Choose a new password (link valid for 1 hour).',
-      heading: `Hi ${first(name)}, reset your password`,
-      lines: ['Someone (hopefully you) asked to reset the password for your GymPin account. Choose a new one here:'],
-      button: { label: 'Choose a new password', url },
-      after: ['This link works for 1 hour and only once.', 'If you did not ask for this, ignore this email — your password stays the same.'],
-    }),
+    subject: T.subject,
+    ...render({ language, preheader: T.preheader, heading: T.heading(firstName(EMAIL_TEXT[language], name)), lines: [T.line], button: { label: T.button, url }, after: [T.valid, T.notYou] }),
   };
 }
 
-export function passwordChanged(name: string | null, how: 'changed' | 'reset') {
+export function passwordChanged(name: string | null, how: 'changed' | 'reset', language: Language = 'en') {
+  const T = EMAIL_TEXT[language].changed;
   return {
-    subject: 'Your GymPin password was changed',
-    ...render({
-      preheader: 'Your password was just changed.',
-      heading: `Hi ${first(name)}, your password was changed`,
-      lines: [
-        how === 'reset' ? 'Your GymPin password was reset with an emailed link, and all your devices were signed out.' : 'Your GymPin password was changed, and your other devices were signed out.',
-        'If this was you, there is nothing to do.',
-        'If it was not you, reset your password right away from the sign-in page and tell your gym owner.',
-      ],
-    }),
+    subject: T.subject,
+    ...render({ language, preheader: T.preheader, heading: T.heading(firstName(EMAIL_TEXT[language], name)), lines: [how === 'reset' ? T.reset : T.changed, T.ifYou, T.ifNot] }),
   };
 }
 
-const ROLE_LABEL: Record<string, string> = { OWNER: 'owner', ADMIN: 'admin', RECEPTIONIST: 'receptionist', TRAINER: 'trainer' };
-
-export function staffInvitation(p: { gymName: string; inviterName: string | null; role: string; branchName: string | null; url: string; expiresAt: Date; hasAccount: boolean }) {
-  const role = ROLE_LABEL[p.role] ?? p.role.toLowerCase();
+export function staffInvitation(p: {
+  language?: Language;
+  brand?: GymBrand;
+  gymName: string;
+  inviterName: string | null;
+  role: string;
+  branchName: string | null;
+  url: string;
+  expiresAt: Date;
+  hasAccount: boolean;
+}) {
+  const language = p.language ?? 'en';
+  const L = EMAIL_TEXT[language];
+  const T = L.invite;
+  const role = roleIn(L, p.role);
   const where = p.branchName ? `${p.gymName} (${p.branchName})` : p.gymName;
   return {
-    subject: `${p.inviterName ?? p.gymName} invited you to ${p.gymName} on GymPin`,
+    subject: T.subject(p.inviterName ?? p.gymName, p.gymName),
     ...render({
-      preheader: `Join ${p.gymName} as ${role}.`,
-      heading: `Join ${p.gymName} on GymPin`,
-      lines: [
-        `${p.inviterName ?? 'The gym'} invited you to work at ${where} as ${role}.`,
-        p.hasAccount ? 'You already have a GymPin account: open the link and sign in with your password to join.' : 'Open the link to set your name and password.',
-      ],
-      button: { label: 'Accept the invitation', url: p.url },
-      after: [`The invitation expires on ${p.expiresAt.toISOString().slice(0, 10)}.`, 'If you were not expecting this, you can ignore this email.'],
+      language,
+      brand: p.brand,
+      preheader: T.preheader(p.gymName, role),
+      heading: T.heading(p.gymName),
+      lines: [T.line(p.inviterName, where, role), p.hasAccount ? T.hasAccount : T.noAccount],
+      button: { label: T.button, url: p.url },
+      after: [T.expires(day(p.expiresAt.toISOString().slice(0, 10), language)), T.notExpecting],
     }),
   };
 }
 
-export function inviteCode(gymName: string, code: string, minutes: number) {
+export function inviteCode(gymName: string, code: string, minutes: number, language: Language = 'en') {
+  const T = EMAIL_TEXT[language].inviteCode;
   return {
-    subject: `${code} is your GymPin code`,
-    ...render({
-      preheader: `Your code to join ${gymName}.`,
-      heading: `Your code: ${code}`,
-      lines: [`Enter this code to finish joining ${gymName} on GymPin.`],
-      after: [`It works for ${minutes} minutes.`, 'If you did not try to join a gym, ignore this email — nobody can join without this code.'],
-    }),
+    subject: T.subject(code),
+    ...render({ language, preheader: T.preheader(gymName), heading: T.heading(code), lines: [T.line(gymName)], after: [T.valid(minutes), T.notYou] }),
   };
 }
 
-export function staffJoined(p: { recipientName: string | null; gymName: string; name: string; email: string; role: string; branchName: string | null; staffUrl: string }) {
-  const role = ROLE_LABEL[p.role] ?? p.role.toLowerCase();
+export function staffJoined(p: { language?: Language; recipientName: string | null; gymName: string; name: string; email: string; role: string; branchName: string | null; staffUrl: string }) {
+  const language = p.language ?? 'en';
+  const L = EMAIL_TEXT[language];
+  const T = L.joined;
+  const role = roleIn(L, p.role);
+  const where = p.branchName ? `${p.gymName} (${p.branchName})` : p.gymName;
   return {
-    subject: `${p.name} joined ${p.gymName} as ${role}`,
+    subject: T.subject(p.name, p.gymName, role),
     ...render({
-      preheader: `${p.name} (${p.email}) now has ${role} access.`,
-      heading: `${p.name} joined ${p.gymName}`,
-      lines: [
-        `Hi ${first(p.recipientName)}, ${p.name} (${p.email}) accepted the invitation and now works at ${p.gymName}${p.branchName ? ` (${p.branchName})` : ''} as ${role}.`,
-        'If you did not expect this, remove their access from the staff page right away.',
-      ],
-      button: { label: 'Open staff', url: p.staffUrl },
+      language,
+      preheader: T.preheader(p.name, p.email, role),
+      heading: T.heading(p.name, p.gymName),
+      lines: [T.line(firstName(L, p.recipientName), p.name, p.email, where, role), T.notExpected],
+      button: { label: T.button, url: p.staffUrl },
     }),
   };
 }
 
 // ---------- GymPin billing (to gym owners) ----------
-const rwf = (n: number) => `RWF ${n.toLocaleString('en-US')}`;
+type Owner = { language?: Language; name: string | null; gymName: string; billingUrl: string };
 
-export function saasTrialEnding(p: { name: string | null; gymName: string; planName: string; daysLeft: number; endsOn: string; billingUrl: string }) {
+export function saasTrialEnding(p: Owner & { planName: string; daysLeft: number; endsOn: string }) {
+  const language = p.language ?? 'en';
+  const L = EMAIL_TEXT[language];
+  const T = L.trial;
+  const ends = day(p.endsOn, language);
   return {
-    subject: p.daysLeft <= 1 ? `Your GymPin trial for ${p.gymName} ends today` : `Your GymPin trial for ${p.gymName} ends in ${p.daysLeft} days`,
+    subject: p.daysLeft <= 1 ? T.subjectToday(p.gymName) : T.subjectDays(p.gymName, p.daysLeft),
+    ...render({ language, preheader: T.preheader(ends), heading: T.heading(firstName(L, p.name), ends), lines: [T.line(p.gymName, p.planName), T.dataSafe], button: { label: T.button, url: p.billingUrl } }),
+  };
+}
+
+export function saasInvoiceIssued(p: Owner & { number: string; description: string; total: number; dueOn: string; payToLines: string[] }) {
+  const language = p.language ?? 'en';
+  const T = EMAIL_TEXT[language].invoice;
+  const due = day(p.dueOn, language);
+  return {
+    subject: T.subject(p.number, rwf(p.total), due),
     ...render({
-      preheader: `Trial ends on ${p.endsOn}.`,
-      heading: `Hi ${first(p.name)}, your trial ends on ${p.endsOn}`,
-      lines: [`${p.gymName} is trying GymPin ${p.planName}. To keep working without a break, choose a plan and pay the first invoice before the trial ends.`, 'Your members, payments and history stay exactly as they are.'],
-      button: { label: 'Choose a plan', url: p.billingUrl },
+      language,
+      preheader: T.preheader(rwf(p.total), due),
+      heading: T.heading(p.number, p.gymName),
+      lines: [T.line(p.description, rwf(p.total), due), ...(p.payToLines.length ? [T.howToPay, ...p.payToLines] : []), T.afterPaying],
+      button: { label: T.button, url: p.billingUrl },
     }),
   };
 }
 
-export function saasInvoiceIssued(p: { name: string | null; gymName: string; number: string; description: string; total: number; dueOn: string; payToLines: string[]; billingUrl: string }) {
+export function saasPastDue(p: Owner & { number: string; total: number; pauseOn: string; pausedNow: SaasArea[]; pauseLater: SaasArea[] }) {
+  const language = p.language ?? 'en';
+  const L = EMAIL_TEXT[language];
+  const T = L.pastDue;
+  const on = day(p.pauseOn, language);
   return {
-    subject: `GymPin invoice ${p.number}: ${rwf(p.total)} due ${p.dueOn}`,
+    subject: T.subject(p.gymName, p.number),
     ...render({
-      preheader: `${rwf(p.total)} due on ${p.dueOn}.`,
-      heading: `Invoice ${p.number} for ${p.gymName}`,
-      lines: [`${p.description}: ${rwf(p.total)}, due on ${p.dueOn}.`, ...(p.payToLines.length ? ['How to pay:', ...p.payToLines] : []), 'After paying, tap "We paid" on the invoice and enter the transaction ID so we can confirm it.'],
-      button: { label: 'View the invoice', url: p.billingUrl },
-    }),
-  };
-}
-
-export function saasPastDue(p: { name: string | null; gymName: string; number: string; total: number; pauseOn: string; pausedNow: string[]; pauseLater: string[]; billingUrl: string }) {
-  return {
-    subject: `Payment overdue for ${p.gymName} — GymPin invoice ${p.number}`,
-    ...render({
-      preheader: p.pauseLater.length ? `Pay before ${p.pauseOn} to avoid interruption.` : 'Please pay the open invoice.',
-      heading: `Invoice ${p.number} is overdue`,
+      language,
+      preheader: p.pauseLater.length ? T.preheaderLater(on) : T.preheader,
+      heading: T.heading(p.number),
       lines: [
-        `${rwf(p.total)} for ${p.gymName} is still unpaid.`,
-        ...(p.pausedNow.length ? [`Paused until it is paid: ${p.pausedNow.join(', ')}.`] : []),
-        ...(p.pauseLater.length ? [`From ${p.pauseOn}, these will also be paused: ${p.pauseLater.join(', ')}. Your data stays safe.`] : []),
-        'Already paid? Tap "We paid" on the invoice so we can confirm it.',
+        T.unpaid(rwf(p.total), p.gymName),
+        ...(p.pausedNow.length ? [T.pausedNow(listIn(L, p.pausedNow))] : []),
+        ...(p.pauseLater.length ? [T.pauseLater(on, listIn(L, p.pauseLater))] : []),
+        T.alreadyPaid,
       ],
-      button: { label: 'Pay now', url: p.billingUrl },
+      button: { label: T.button, url: p.billingUrl },
     }),
   };
 }
 
-export function saasSuspended(p: { name: string | null; gymName: string; total: number; paused: string[]; billingUrl: string }) {
+export function saasSuspended(p: Owner & { total: number; paused: SaasArea[] }) {
+  const language = p.language ?? 'en';
+  const L = EMAIL_TEXT[language];
+  const T = L.suspended;
   return {
-    subject: p.paused.length ? `Some GymPin features are paused for ${p.gymName}` : `GymPin invoice for ${p.gymName} is still unpaid`,
+    subject: p.paused.length ? T.subjectPaused(p.gymName) : T.subject(p.gymName),
     ...render({
-      preheader: 'Your data is safe. Pay to continue.',
-      heading: p.paused.length ? `Paused until the invoice is paid` : 'Your invoice is still unpaid',
-      lines: [
-        `The GymPin invoice of ${rwf(p.total)} for ${p.gymName} was not paid in time.`,
-        ...(p.paused.length ? [`Paused for now: ${p.paused.join(', ')}. Everything else keeps working, and your staff can still see all your data.`] : []),
-        'No data is deleted. As soon as the payment is confirmed, everything works again.',
-      ],
-      button: { label: 'Pay now', url: p.billingUrl },
+      language,
+      preheader: T.preheader,
+      heading: p.paused.length ? T.headingPaused : T.heading,
+      lines: [T.line(rwf(p.total), p.gymName), ...(p.paused.length ? [T.paused(listIn(L, p.paused))] : []), T.noData],
+      button: { label: T.button, url: p.billingUrl },
     }),
   };
 }
 
-export function saasPaymentConfirmed(p: { name: string | null; gymName: string; amount: number; number: string; paidInFull: boolean; billingUrl: string }) {
+export function saasPaymentConfirmed(p: Owner & { amount: number; number: string; paidInFull: boolean }) {
+  const language = p.language ?? 'en';
+  const T = EMAIL_TEXT[language].paid;
   return {
-    subject: `Payment received — thank you (${rwf(p.amount)})`,
+    subject: T.subject(rwf(p.amount)),
     ...render({
-      preheader: `${rwf(p.amount)} for invoice ${p.number}.`,
-      heading: 'Payment received',
-      lines: [`We received ${rwf(p.amount)} from ${p.gymName} for invoice ${p.number}.`, p.paidInFull ? 'The invoice is paid. Thank you!' : 'Part of the invoice is still open — see the details on the billing page.'],
-      button: { label: 'Billing', url: p.billingUrl },
+      language,
+      preheader: T.preheader(rwf(p.amount), p.number),
+      heading: T.heading,
+      lines: [T.line(rwf(p.amount), p.gymName, p.number), p.paidInFull ? T.full : T.partial],
+      button: { label: T.button, url: p.billingUrl },
     }),
   };
 }
 
-export function saasPaymentRejected(p: { name: string | null; gymName: string; amount: number; reason: string; billingUrl: string }) {
+export function saasPaymentRejected(p: Owner & { amount: number; reason: string }) {
+  const language = p.language ?? 'en';
+  const T = EMAIL_TEXT[language].rejected;
   return {
-    subject: 'We could not confirm your GymPin payment',
-    ...render({
-      preheader: p.reason,
-      heading: 'Payment not confirmed',
-      lines: [`We could not confirm the payment of ${rwf(p.amount)} reported by ${p.gymName}: ${p.reason}`, 'Please check the transaction ID and report it again, or contact us.'],
-      button: { label: 'Billing', url: p.billingUrl },
-    }),
+    subject: T.subject,
+    ...render({ language, preheader: p.reason, heading: T.heading, lines: [T.line(rwf(p.amount), p.gymName, p.reason), T.check], button: { label: T.button, url: p.billingUrl } }),
   };
 }
 
+/** To GymPin's own admins: always English. */
 export function saasPaymentReported(p: { gymName: string; amount: number; method: string; reference: string | null; payerPhone: string | null; number: string; adminUrl: string }) {
   return {
     subject: `[GymPin admin] ${p.gymName} reports a payment of ${rwf(p.amount)}`,
     ...render({
+      language: 'en',
       preheader: `Invoice ${p.number}.`,
       heading: 'Payment to confirm',
       lines: [`${p.gymName} says they paid ${rwf(p.amount)} by ${p.method} for invoice ${p.number}.`, p.reference ? `Transaction ID: ${p.reference}` : `Sent from: ${p.payerPhone ?? 'unknown'}`],
@@ -223,34 +245,124 @@ export function saasPaymentReported(p: { gymName: string; amount: number; method
   };
 }
 
-export function saasBillingStarting(p: { name: string | null; gymName: string; trialEndsOn: string; days: number; billingUrl: string }) {
+export function saasBillingStarting(p: Owner & { trialEndsOn: string; days: number }) {
+  const language = p.language ?? 'en';
+  const L = EMAIL_TEXT[language];
+  const T = L.billingStart;
+  const ends = day(p.trialEndsOn, language);
   return {
-    subject: `GymPin plans are starting — ${p.gymName} has ${p.days} free days`,
+    subject: T.subject(p.gymName, p.days),
     ...render({
-      preheader: `Free until ${p.trialEndsOn}, then choose a plan.`,
-      heading: `Thank you for using GymPin, ${first(p.name)}!`,
-      lines: [
-        `GymPin has been free during early access. We are now starting paid plans, so we can keep improving it and support your gym.`,
-        `${p.gymName} keeps everything free for ${p.days} more days, until ${p.trialEndsOn}. Before then, choose the plan that fits you — nothing changes for your members, payments or history.`,
-      ],
-      button: { label: 'See the plans', url: p.billingUrl },
-      after: ['Questions? Just reply to this email.'],
+      language,
+      preheader: T.preheader(ends),
+      heading: T.heading(firstName(L, p.name)),
+      lines: [T.line1, T.line2(p.gymName, p.days, ends)],
+      button: { label: T.button, url: p.billingUrl },
+      after: [T.questions],
     }),
   };
 }
 
-export function saasEnded(p: { name: string | null; gymName: string; billingUrl: string }) {
+export function saasEnded(p: Owner) {
+  const language = p.language ?? 'en';
+  const T = EMAIL_TEXT[language].ended;
   return {
-    subject: `Your GymPin subscription for ${p.gymName} has ended`,
+    subject: T.subject(p.gymName),
+    ...render({ language, preheader: T.preheader, heading: T.heading, lines: [T.line1(p.gymName), T.line2], button: { label: T.button, url: p.billingUrl }, after: [T.mistake] }),
+  };
+}
+
+// ---------- Events ----------
+type EventMail = { language?: Language; brand?: GymBrand; name: string; gymName: string; title: string; when: string };
+
+export function eventSignup(p: EventMail & { where: string | null; waitlisted: boolean; guests: number; cancelUrl: string | null }) {
+  const language = p.language ?? 'en';
+  const L = EMAIL_TEXT[language];
+  const T = L.event;
+  const who = p.guests ? T.guests(p.guests) : '';
+  const n = firstName(L, p.name);
+  return {
+    subject: p.waitlisted ? T.subjectWait(p.title) : T.subject(p.title),
     ...render({
-      preheader: 'Your data is kept. Pick a plan any time to continue.',
-      heading: 'Your GymPin subscription has ended',
-      lines: [
-        `The GymPin invoice for ${p.gymName} stayed unpaid, so we ended the subscription and cancelled the unpaid invoice — you owe nothing for it.`,
-        'Your members, payments and history are kept, and your staff can still sign in to see them. Pick a plan any time to continue where you left off.',
-      ],
-      button: { label: 'Pick a plan', url: p.billingUrl },
-      after: ['If this is a mistake, just reply to this email.'],
+      language,
+      brand: p.brand,
+      preheader: `${p.gymName} · ${p.when}`,
+      heading: p.waitlisted ? T.headingWait(p.title) : T.heading(p.title),
+      lines: [p.waitlisted ? T.lineWait(n, who) : T.line(n, who), T.when(p.when), ...(p.where ? [T.where(p.where)] : []), T.organised(p.gymName)],
+      ...(p.cancelUrl ? { button: { label: T.cancelButton, url: p.cancelUrl } } : {}),
+      after: [T.pleaseCancel],
     }),
+  };
+}
+
+export function eventPromoted(p: EventMail & { where: string | null; cancelUrl: string | null }) {
+  const language = p.language ?? 'en';
+  const L = EMAIL_TEXT[language];
+  const T = L.event;
+  return {
+    subject: T.promotedSubject(p.title),
+    ...render({
+      language,
+      brand: p.brand,
+      preheader: T.promotedPreheader(p.when),
+      heading: T.promotedHeading(firstName(L, p.name)),
+      lines: [T.promotedLine(p.title), T.when(p.when), ...(p.where ? [T.where(p.where)] : []), T.organised(p.gymName)],
+      ...(p.cancelUrl ? { button: { label: T.cancelButton, url: p.cancelUrl } } : {}),
+    }),
+  };
+}
+
+export function eventCancelled(p: EventMail & { reason: string }) {
+  const language = p.language ?? 'en';
+  const L = EMAIL_TEXT[language];
+  const T = L.event;
+  return {
+    subject: T.cancelledSubject(p.title),
+    ...render({
+      language,
+      brand: p.brand,
+      preheader: p.reason,
+      heading: T.cancelledHeading(p.title),
+      lines: [T.cancelledLine(firstName(L, p.name), p.gymName, p.title, p.when), T.reason(p.reason), T.sorry],
+    }),
+  };
+}
+
+// ---------- Gym status (platform admin) ----------
+type GymStatusMail = { language?: Language; name: string | null; gymName: string; url: string };
+
+/** A stop or closure planned for `on` (warning), or done now (on = null). */
+export function gymStopping(p: GymStatusMail & { status: 'SUSPENDED' | 'DEACTIVATED'; reason: string; on: string | null }) {
+  const language = p.language ?? 'en';
+  const T = EMAIL_TEXT[language].gym;
+  const what = T.word[p.status];
+  const date = p.on ? day(p.on, language) : null;
+  return {
+    subject: date ? T.warnSubject(p.gymName, what, date) : T.nowSubject(p.gymName, what),
+    ...render({
+      language,
+      preheader: T.reason(p.reason),
+      heading: date ? T.warnSubject(p.gymName, what, date) : T.nowSubject(p.gymName, what),
+      lines: [date ? T.warnLine(p.gymName, what, date) : T.nowLine(p.gymName, what), T.reason(p.reason), T.dataKept, T.contact],
+    }),
+  };
+}
+
+export function gymActiveAgain(p: GymStatusMail) {
+  const language = p.language ?? 'en';
+  const T = EMAIL_TEXT[language].gym;
+  return {
+    subject: T.activeSubject(p.gymName),
+    ...render({ language, preheader: T.activeLine(p.gymName), heading: T.activeSubject(p.gymName), lines: [T.activeLine(p.gymName)], button: { label: T.button, url: p.url } }),
+  };
+}
+
+export function gymDeletionScheduled(p: GymStatusMail & { on: string; reason: string }) {
+  const language = p.language ?? 'en';
+  const T = EMAIL_TEXT[language].gym;
+  const date = day(p.on, language);
+  return {
+    subject: T.deleteSubject(p.gymName, date),
+    ...render({ language, preheader: T.deleteWhat, heading: T.deleteSubject(p.gymName, date), lines: [T.deleteLine(p.gymName, date), T.deleteWhat, T.reason(p.reason), T.deleteContact] }),
   };
 }

@@ -190,9 +190,11 @@ export class LedgerService {
 
   /**
    * Settle a payer's unpaid memberships (oldest first) from their credit (oldest payment first).
-   * Pass `paymentIds` to only spend those payments. Returns what was allocated.
+   * Pass `paymentIds` to only spend those payments, and `last` to settle that membership after
+   * every other one (a new sale paid from credit: what was already owed comes first).
+   * Returns what was allocated.
    */
-  async autoAllocate(tx: ScopedTx, payer: Payer, paymentIds?: string[]) {
+  async autoAllocate(tx: ScopedTx, payer: Payer, paymentIds?: string[], last?: string) {
     const candidates = await tx.payment.findMany({
       where: { ...(payer.billingAccountId ? { billingAccountId: payer.billingAccountId } : { memberId: payer.memberId }), status: 'COMPLETED', ...(paymentIds ? { id: { in: paymentIds } } : {}) },
       select: { id: true },
@@ -202,10 +204,12 @@ export class LedgerService {
       await tx.payment.findMany({ where: { id: { in: candidates.map((p) => p.id) } }, include: WITH_MONEY, orderBy: [{ paidAt: 'asc' }, { createdAt: 'asc' }] })
     ).filter((p) => paymentMoney(p).allocatable > 0);
     if (!payments.length) return [];
-    const open = await tx.subscription.findMany({
-      where: { ...payerSubscriptions(payer), status: { not: 'CANCELLED' } },
-      orderBy: [{ startDate: 'asc' }, { createdAt: 'asc' }],
-    });
+    const open = (
+      await tx.subscription.findMany({
+        where: { ...payerSubscriptions(payer), status: { not: 'CANCELLED' } },
+        orderBy: [{ startDate: 'asc' }, { createdAt: 'asc' }],
+      })
+    ).sort((a, b) => Number(a.id === last) - Number(b.id === last));
     await this.lockSubscriptions(tx, open.filter((s) => owedOn(s) > 0).map((s) => s.id));
     const fresh = await tx.subscription.findMany({ where: { id: { in: open.map((s) => s.id) } } });
     const owed = new Map(fresh.map((s) => [s.id, owedOn(s)]));

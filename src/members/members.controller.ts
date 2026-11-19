@@ -1,8 +1,9 @@
-import { Body, Controller, Get, Header, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query, Res, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { Body, Controller, Get, Header, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query, Res, StreamableFile, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { Response } from 'express';
 import { z } from 'zod';
 import {
+  memberPrintQuerySchema,
   checkDuplicateSchema,
   createMemberSchema,
   memberListQuerySchema,
@@ -16,6 +17,7 @@ import { ZodPipe } from '../common/zod.pipe';
 import { gymToday } from '../common/request-context';
 import { uploadOptions } from '../files/storage.service';
 import { MembersService } from './members.service';
+import { MemberListPdfService } from './member-list-pdf.service';
 import { BillingArea } from '../saas/saas.guard';
 
 const updateWithConfirm = updateMemberSchema.extend({ confirmDuplicate: z.boolean().optional() });
@@ -23,7 +25,10 @@ const updateWithConfirm = updateMemberSchema.extend({ confirmDuplicate: z.boolea
 @Controller('members')
 @BillingArea('members')
 export class MembersController {
-  constructor(private readonly members: MembersService) {}
+  constructor(
+    private readonly members: MembersService,
+    private readonly memberList: MemberListPdfService,
+  ) {}
 
   @Get()
   @RequirePermissions('members.view')
@@ -43,6 +48,18 @@ export class MembersController {
   async export(@Query(new ZodPipe(memberListQuerySchema)) q: MemberListQuery, @Res({ passthrough: true }) res: Response) {
     res.setHeader('Content-Disposition', `attachment; filename="members-${gymToday()}.csv"`);
     return this.members.exportCsv(q);
+  }
+
+  /** Printable member list (PDF) for the desk: who is covered until when, who owes; optional paper check-in boxes. */
+  @Get('print.pdf')
+  @RequirePermissions('members.view')
+  async print(@Query(new ZodPipe(memberPrintQuerySchema)) q: z.infer<typeof memberPrintQuerySchema>, @Res({ passthrough: true }) res: Response) {
+    const { pdf, filename, count } = await this.memberList.build(q);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="${filename}"`);
+    res.setHeader('X-Member-Count', String(count));
+    res.setHeader('Cache-Control', 'no-store');
+    return new StreamableFile(pdf);
   }
 
   @Post('check-duplicate')

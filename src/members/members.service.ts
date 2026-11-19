@@ -6,6 +6,7 @@ import {
   MEMBERSHIP_STATUS_LABELS,
   normalizePhone,
   type createMemberSchema,
+  type Language,
   type MemberListQuery,
   type updateMemberSchema,
 } from '../shared';
@@ -27,6 +28,9 @@ type UpdateInput = z.infer<typeof updateMemberSchema>;
 
 const NIL_UUID = '00000000-0000-0000-0000-000000000000';
 
+/** Lowest relevance shown (names: about 0.45 similarity; exact number / phone / contains score higher). */
+const SEARCH_MIN_SCORE = 0.38;
+
 @Injectable()
 export class MembersService {
   constructor(
@@ -40,29 +44,61 @@ export class MembersService {
 
   // ---------- Queries ----------
 
-  private searchWhere(q?: string): Prisma.MemberWhereInput {
-    if (!q) return {};
-    const or: Prisma.MemberWhereInput[] = [
-      { fullName: { contains: q, mode: 'insensitive' } },
-      { memberNumber: { contains: q, mode: 'insensitive' } },
-      { email: { contains: q, mode: 'insensitive' } },
-    ];
-    const digits = q.replace(/\D/g, '');
-    if (digits.length >= 3) {
-      // "0788 123" and "+250788123" should both match "+250788123456".
-      or.push({ phone: { contains: digits.replace(/^0+/, '') } });
-      const normalized = normalizePhone(q);
-      if (normalized) or.push({ phone: normalized });
-      // Member numbers are "M00042": allow searching "42".
-      if (/^\d+$/.test(q.trim())) or.push({ memberNumber: { endsWith: q.trim().padStart(5, '0') } });
-    }
-    return { OR: or };
+  /**
+   * Members matching `q`, best first (score): member number, phone (any format), email, then the
+   * name — fuzzy: typos ("Mugisa" → Mugisha), word order, accents ("Herve" → Hervé).
+   */
+  async searchScores(q: string, limit = 300): Promise<Map<string, number>> {
+    const text = q.trim().slice(0, 100);
+    if (!text) return new Map();
+    const like = `%${text.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+    const digits = text.replace(/\D/g, '').replace(/^0+/, '');
+    const phoneLike = digits.length >= 3 ? `%${digits}%` : null;
+    const normalized = normalizePhone(text);
+    const numberEnd = /^\d+$/.test(text) ? `%${text.padStart(5, '0')}` : null;
+    const rows = await this.prisma.system.$queryRaw<{ id: string; score: number }[]>(Prisma.sql`
+      SELECT id, score FROM (
+        SELECT m.id, GREATEST(
+          CASE WHEN lower(m."memberNumber") = lower(${text}) THEN 1.2
+               WHEN ${numberEnd}::text IS NOT NULL AND m."memberNumber" LIKE ${numberEnd} THEN 1.1
+               WHEN m."memberNumber" ILIKE ${like} THEN 1.0 ELSE 0 END,
+          CASE WHEN ${normalized}::text IS NOT NULL AND m.phone = ${normalized} THEN 1.15
+               WHEN ${phoneLike}::text IS NOT NULL AND m.phone LIKE ${phoneLike} THEN 0.95 ELSE 0 END,
+          CASE WHEN m.email ILIKE ${like} THEN 0.8 ELSE 0 END,
+          CASE WHEN gympin_search_text(m."fullName") LIKE gympin_search_text(${like}) THEN 0.9
+               ELSE GREATEST(similarity(gympin_search_text(m."fullName"), gympin_search_text(${text})),
+                             word_similarity(gympin_search_text(${text}), gympin_search_text(m."fullName"))) * 0.85 END
+        )::float8 AS score
+        FROM members m
+        WHERE m."tenantId" = ${currentTenant().id}::uuid AND m."mergedIntoId" IS NULL
+      ) s
+      WHERE score >= ${SEARCH_MIN_SCORE}
+      ORDER BY score DESC
+      LIMIT ${limit}`);
+    return new Map(rows.map((r) => [r.id, r.score]));
   }
 
   async list(query: MemberListQuery) {
     const tenant = currentTenant();
     const today = gymToday();
     const where = await this.buildWhere(query, today);
+    if (query.q?.trim()) {
+      // Search: best matches first (the other filters still apply).
+      const scores = await this.searchScores(query.q);
+      const all = await this.prisma.db.member.findMany({
+        where: { AND: [where, { id: { in: [...scores.keys()] } }] },
+        include: { subscriptions: SUBS_FOR_SUMMARY, branch: { select: { id: true, name: true } } },
+      });
+      all.sort((a, b) => (scores.get(b.id) ?? 0) - (scores.get(a.id) ?? 0) || a.fullName.localeCompare(b.fullName));
+      const rows = all.slice((query.page - 1) * query.pageSize, query.page * query.pageSize);
+      const [balances, waiting] = await Promise.all([memberBalances(this.prisma.db, tenant.id, rows.map((r) => r.id)), this.paymentsWaiting(rows.map((r) => r.id))]);
+      return {
+        items: rows.map((m) => this.presentListItem(m, today, tenant.expiringSoonDays, balances.get(m.id) ?? 0, waiting)),
+        total: all.length,
+        page: query.page,
+        pageSize: query.pageSize,
+      };
+    }
     const [rows, total] = await Promise.all([
       this.prisma.db.member.findMany({
         where,
@@ -86,7 +122,7 @@ export class MembersService {
     const tenant = currentTenant();
     const and: Prisma.MemberWhereInput[] = [
       query.filter === 'archived' ? { archivedAt: { not: null } } : { archivedAt: null },
-      this.searchWhere(query.q),
+      // A search (q) is applied by list() itself, ranked by relevance.
     ];
     if (query.filter === 'unpaid') {
       const owing = await membersOwing(this.prisma.db, tenant.id);
@@ -144,15 +180,16 @@ export class MembersService {
 
   /** Quick search for the global search bar. */
   async quickSearch(q: string) {
-    if (!q || q.trim().length < 2) return [];
+    // At least 2 characters, or a member number ("7" → M00007).
+    if (!q || (q.trim().length < 2 && !/^\d+$/.test(q.trim()))) return [];
     const tenant = currentTenant();
     const today = gymToday();
-    const rows = await this.prisma.db.member.findMany({
-      where: { AND: [{ archivedAt: null }, this.searchWhere(q.trim())] },
+    const scores = await this.searchScores(q, 40);
+    const found = await this.prisma.db.member.findMany({
+      where: { archivedAt: null, id: { in: [...scores.keys()] } },
       include: { subscriptions: SUBS_FOR_SUMMARY },
-      orderBy: { fullName: 'asc' },
-      take: 8,
     });
+    const rows = found.sort((a, b) => (scores.get(b.id) ?? 0) - (scores.get(a.id) ?? 0) || a.fullName.localeCompare(b.fullName)).slice(0, 8);
     const waiting = await this.paymentsWaiting(rows.map((r) => r.id));
     return rows.map((m) => this.presentListItem(m, today, tenant.expiringSoonDays, 0, waiting));
   }
@@ -198,6 +235,8 @@ export class MembersService {
       address: m.address,
       emergencyContactName: m.emergencyContactName,
       emergencyContactPhone: m.emergencyContactPhone,
+      /** null = the gym's default language. */
+      language: m.language as Language | null,
       photoUrl: m.photoPath ? `/api/files/${m.photoPath}` : null,
       registrationDate: fromDbDate(m.registrationDate),
       registrationSource: m.registrationSource,
@@ -368,7 +407,7 @@ export class MembersService {
     if (!keep || !dup) throw notFound('Member');
     if (keep.mergedIntoId || dup.mergedIntoId) throw new AppError('MERGED', 'One of these members was already merged');
 
-    const fillable = ['email', 'gender', 'dateOfBirth', 'address', 'emergencyContactName', 'emergencyContactPhone', 'photoPath', 'notes'] as const;
+    const fillable = ['email', 'gender', 'dateOfBirth', 'address', 'emergencyContactName', 'emergencyContactPhone', 'photoPath', 'notes', 'language'] as const;
     const fill: Record<string, unknown> = {};
     for (const f of fillable) if (keep[f] == null && dup[f] != null) fill[f] = dup[f];
     if (!keep.branchId && dup.branchId) fill.branchId = dup.branchId;
@@ -457,7 +496,7 @@ export class MembersService {
   async setPhoto(id: string, file: Express.Multer.File) {
     const member = await this.prisma.db.member.findUnique({ where: { id } });
     if (!member) throw notFound('Member');
-    const path = await this.storage.saveImage(currentTenant().id, file);
+    const path = await this.storage.saveImage(currentTenant().id, file, 'avatar');
     await this.prisma.db.member.update({ where: { id }, data: { photoPath: path } });
     await this.storage.remove(member.photoPath);
     await this.audit.log({ action: 'member.photo_changed', entityType: 'Member', entityId: id, summary: `Updated photo of ${member.fullName}` });

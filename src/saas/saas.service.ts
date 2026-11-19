@@ -203,7 +203,14 @@ export class SaasService {
       case 'staff':
         return (await db.staffMembership.count({ where: { tenantId, status: 'ACTIVE' } })) + (await db.invitation.count({ where: { tenantId, acceptedAt: null, revokedAt: null, expiresAt: { gt: new Date() } } }));
       case 'messages':
-        return db.outboundMessage.count({ where: { tenantId, status: { not: 'SKIPPED' }, createdAt: { gte: zonedDayStart(`${todayInTimezone(timezone).slice(0, 8)}01`, timezone) } } });
+        return db.outboundMessage.count({
+          where: {
+            tenantId,
+            status: { not: 'SKIPPED' },
+            channel: { not: 'PUSH' },
+            createdAt: { gte: zonedDayStart(`${todayInTimezone(timezone).slice(0, 8)}01`, timezone) },
+          },
+        });
     }
   }
 

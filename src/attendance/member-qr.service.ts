@@ -81,8 +81,9 @@ export class MemberQrService {
     const png = await QRCode.toBuffer(issued.qr, { type: 'png', width: 600, margin: 2, errorCorrectionLevel: 'M' });
     const mediaUrl = await this.messaging.storeMedia(png, 'image/png');
     // The gym's "Check-in QR code" text (an approved WhatsApp template is not used: the image goes with plain text).
-    const t = (await this.templates.resolve('QR_CODE')) ?? { body: DEFAULT_TEMPLATES.QR_CODE.body, whatsappContentSid: null, whatsappVariables: null };
-    const body = this.templates.render({ ...t, whatsappContentSid: null }, await this.templates.valuesFor(memberId), 'WHATSAPP').body;
+    const language = await this.templates.languageFor(memberId);
+    const t = (await this.templates.resolve('QR_CODE', undefined, language)) ?? { body: DEFAULT_TEMPLATES.QR_CODE.body, whatsappContentSid: null, whatsappVariables: null };
+    const body = this.templates.render({ ...t, whatsappContentSid: null }, await this.templates.valuesFor(memberId, {}, { language }), 'WHATSAPP').body;
     const message = await this.messaging.sendChecked(memberId, { channel: 'WHATSAPP', mediaUrl, body }, 'qr-code');
     return { message, qr: issued };
   }

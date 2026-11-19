@@ -14,6 +14,7 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { AppError, notFound } from '../common/errors';
+import { fromDbDate } from '../common/db-dates';
 import { ctx, currentTenant, hasPermission } from '../common/request-context';
 import { SubscriptionsService } from '../subscriptions/subscriptions.service';
 import { PaymentsService } from '../payments/payments.service';
@@ -72,9 +73,12 @@ export class PaymentClaimsService {
       planId: c.planId,
       priceOptionId: c.priceOptionId,
       planName: c.planId ? (plans.get(c.planId) ?? null) : null,
+      /** RENEW: the start date the member chose; null = after their current membership. */
+      startDate: fromDbDate(c.startDate),
       promotionCode: c.promotionCode,
       /** What it cost when they claimed; compare with amount. */
       expectedAmount: c.expectedAmount,
+      creditToUse: c.creditToUse,
       amount: c.amount,
       /** amount differs from expectedAmount. */
       mismatch: c.expectedAmount != null && c.expectedAmount !== c.amount,
@@ -127,11 +131,12 @@ export class PaymentClaimsService {
   /** Tell the member (WhatsApp, else SMS); never fails the decision. */
   private async notify(c: PaymentClaim, key: 'CLAIM_CONFIRMED' | 'CLAIM_REJECTED', extra: Partial<Record<TemplatePlaceholder, string>>) {
     try {
-      const t = await this.templates.resolve(key);
+      const language = await this.templates.languageFor(c.memberId);
+      const t = await this.templates.resolve(key, undefined, language);
       if (!t) return;
       const channel = await this.messaging.pickChannel(c.memberId, t.purpose, 'WHATSAPP', true);
       if (!channel) return;
-      const values = await this.templates.valuesFor(c.memberId, extra, { forBody: t.body, send: true });
+      const values = await this.templates.valuesFor(c.memberId, extra, { forBody: t.body, send: true, language });
       await this.messaging.sendToMemberInternal(c.memberId, { channel, purpose: t.purpose, ...this.templates.render(t, values, channel) }, { kind: `claim.${key === 'CLAIM_CONFIRMED' ? 'confirmed' : 'rejected'}`, idempotencyKey: `claim:${c.id}:${key}`, retryLater: true });
     } catch (e) {
       this.log.warn(`Could not tell the member about claim ${c.id}: ${e instanceof Error ? e.message : String(e)}`);
@@ -170,11 +175,21 @@ export class PaymentClaimsService {
     }
     const from = claim.payerPhone ? ` · from ${formatPhone(claim.payerPhone)}${claim.payerName ? ` (${claim.payerName})` : ''}` : '';
     let subscriptionId: string | null = null;
+    const start = input.startDate ?? fromDbDate(claim.startDate);
     try {
       if (claim.kind === 'RENEW') {
         const sale = await this.subscriptions.create(
           claim.memberId,
-          createSubscriptionSchema.parse({ planId: claim.planId ?? undefined, priceOptionId: claim.priceOptionId ?? undefined, promotionCode: claim.promotionCode ?? undefined }),
+          createSubscriptionSchema.parse({
+            planId: claim.planId ?? undefined,
+            priceOptionId: claim.priceOptionId ?? undefined,
+            promotionCode: claim.promotionCode ?? undefined,
+            // The day the member chose (or staff's change); a clash fails with OVERLAP and the claim stays waiting.
+            // None chosen: after their current membership, never on top of one.
+            ...(start ? { startMode: 'CUSTOM', startDate: start } : { onOverlap: 'START_AFTER' }),
+            // Part paid from credit: applied now (what they already owe first), the payment pays the rest.
+            useCredit: claim.creditToUse != null,
+          }),
         );
         subscriptionId = sale.id;
       }

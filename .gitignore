@@ -5,3 +5,6 @@ uploads/
 backups/
 *.log
 .DS_Store
+.test-dist/
+.scratch/
+.scratch-dist/

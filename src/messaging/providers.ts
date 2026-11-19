@@ -3,6 +3,11 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import { config } from '../common/config';
 
 export type Channel = 'WHATSAPP' | 'SMS';
+
+/** Reminder rules and consents are WhatsApp / SMS only (a DB check refuses PUSH there). */
+export function ruleChannel(c: Channel | 'PUSH'): Channel {
+  return c === 'PUSH' ? 'WHATSAPP' : c;
+}
 export type OutgoingMessage = {
   channel: Channel;
   /** E.164. */

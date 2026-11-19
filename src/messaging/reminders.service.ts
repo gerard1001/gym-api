@@ -2,6 +2,8 @@ import { HttpStatus, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@
 import type { ReminderRule } from '@prisma/client';
 import type { z } from 'zod';
 import {
+  isLanguage,
+  type Language,
   DEFAULT_TEMPLATES,
   diffDays,
   formatMoney,
@@ -24,7 +26,8 @@ import { fromDbDate, toDbDate } from '../common/db-dates';
 import { zonedDayStart } from '../common/tz';
 import { memberBalances, SUBS_FOR_SUMMARY, summarize } from '../members/membership.util';
 import { MessagingService, RetryLater } from './messaging.service';
-import { TemplatesService } from './templates.service';
+import { ruleChannel } from './providers';
+import { TemplatesService, type EffectiveTemplate } from './templates.service';
 import { CLAIM_PAYMENT_NOTE } from '../portal/claim-note';
 import { SaasService } from '../saas/saas.service';
 
@@ -47,7 +50,7 @@ const STARTER: { trigger: ReminderTrigger; days: number }[] = [
   { trigger: 'WELCOME', days: 0 },
 ];
 
-type Candidate = { memberId: string; fullName: string; memberNumber: string; occasion: string; extra?: Partial<Record<TemplatePlaceholder, string>> };
+type Candidate = { memberId: string; fullName: string; memberNumber: string; language: string | null; occasion: string; extra?: Partial<Record<TemplatePlaceholder, string>> };
 type RuleResult = {
   ruleId: string;
   trigger: ReminderTrigger;
@@ -141,7 +144,7 @@ export class RemindersService implements OnModuleInit, OnModuleDestroy {
       id: r.id,
       trigger: r.trigger,
       days: r.days,
-      channel: r.channel,
+      channel: ruleChannel(r.channel),
       smsFallback: r.smsFallback,
       templateKey: r.templateKey as TemplateKey | null,
       templateName: r.templateName,
@@ -194,7 +197,8 @@ export class RemindersService implements OnModuleInit, OnModuleDestroy {
     if ((r.trigger === 'BALANCE_DUE' || r.trigger === 'INACTIVE') && days < 1) {
       throw new AppError('VALIDATION_FAILED', 'At least 1 day', 400, { fieldErrors: { days: 'At least 1 day' } });
     }
-    if (days !== r.days || (input.channel && input.channel !== r.channel)) await this.assertUnique(r.trigger, days, input.channel ?? r.channel, id);
+    if (days !== r.days || (input.channel && input.channel !== r.channel))
+      await this.assertUnique(r.trigger, days, input.channel ?? ruleChannel(r.channel), id);
     const u = await this.prisma.db.reminderRule.update({ where: { id }, data: { ...input, days } });
     await this.audit.log({ action: 'reminder.rule_updated', entityType: 'ReminderRule', entityId: id, summary: `Changed reminder ${u.trigger}`, after: input });
     return this.present(u);
@@ -224,13 +228,13 @@ export class RemindersService implements OnModuleInit, OnModuleDestroy {
   private loadMembers() {
     return this.prisma.db.member.findMany({
       where: { archivedAt: null, mergedIntoId: null },
-      select: { id: true, fullName: true, memberNumber: true, dateOfBirth: true, lastVisitAt: true, createdAt: true, registrationSource: true, subscriptions: SUBS_FOR_SUMMARY },
+      select: { id: true, fullName: true, memberNumber: true, language: true, dateOfBirth: true, lastVisitAt: true, createdAt: true, registrationSource: true, subscriptions: SUBS_FOR_SUMMARY },
     });
   }
 
   private async candidates(rule: ReminderRule, today: CalendarDate, members: () => ReturnType<RemindersService['loadMembers']>): Promise<Candidate[]> {
     const tenant = currentTenant();
-    const ref = (m: { id: string; fullName: string; memberNumber: string }) => ({ memberId: m.id, fullName: m.fullName, memberNumber: m.memberNumber });
+    const ref = (m: { id: string; fullName: string; memberNumber: string; language: string | null }) => ({ memberId: m.id, fullName: m.fullName, memberNumber: m.memberNumber, language: m.language });
     switch (rule.trigger) {
       case 'EXPIRING':
       case 'EXPIRED':
@@ -289,7 +293,7 @@ export class RemindersService implements OnModuleInit, OnModuleDestroy {
             // Confirmed member-page payments already got "payment confirmed".
             NOT: { notes: { startsWith: CLAIM_PAYMENT_NOTE } },
           },
-          include: { member: { select: { id: true, fullName: true, memberNumber: true } } },
+          include: { member: { select: { id: true, fullName: true, memberNumber: true, language: true } } },
         });
         return pays.map((p) => ({ ...ref(p.member!), occasion: `payment-${p.id}`, extra: { amount: formatMoney(p.amount, p.currency), receiptNumber: p.receiptNumber } }));
       }
@@ -297,7 +301,7 @@ export class RemindersService implements OnModuleInit, OnModuleDestroy {
         const since = new Date(Math.max(Date.now() - EVENT_LOOKBACK_MS, rule.createdAt.getTime()));
         const fresh = await this.prisma.db.member.findMany({
           where: { createdAt: { gte: since }, archivedAt: null, mergedIntoId: null, registrationSource: { not: 'IMPORT' } },
-          select: { id: true, fullName: true, memberNumber: true },
+          select: { id: true, fullName: true, memberNumber: true, language: true },
         });
         return fresh.map((m) => ({ ...ref(m), occasion: 'welcome' }));
       }
@@ -353,6 +357,14 @@ export class RemindersService implements OnModuleInit, OnModuleDestroy {
       }
       const list = await this.candidates(rule, today, members);
       r.candidates = list.length;
+      // The same message in each member's language (gym's default when they have none).
+      const byLanguage = new Map<Language, EffectiveTemplate>();
+      const gymLanguage = await this.templates.gymLanguage();
+      const templateIn = async (memberLanguage: string | null) => {
+        const l = isLanguage(memberLanguage) ? memberLanguage : gymLanguage;
+        if (!byLanguage.has(l)) byLanguage.set(l, (await this.templates.resolve(key, rule.templateName ?? undefined, l).catch(() => null)) ?? template);
+        return { language: l, tpl: byLanguage.get(l)! };
+      };
       for (const c of list) {
         const idem = `r:${rule.id}:${c.memberId}:${c.occasion}`;
         const seen = await this.prisma.db.outboundMessage.findUnique({ where: { tenantId_idempotencyKey: { tenantId: tenant.id, idempotencyKey: idem } }, select: { id: true } });
@@ -365,21 +377,27 @@ export class RemindersService implements OnModuleInit, OnModuleDestroy {
           r.waiting++;
           continue;
         }
-        const channel = await this.messaging.pickChannel(c.memberId, template.purpose, rule.channel, rule.smsFallback);
+        const channel = await this.messaging.pickChannel(c.memberId, template.purpose, ruleChannel(rule.channel), rule.smsFallback);
         if (opts.dryRun) {
           if (nudge && channel) nudgedToday.add(c.memberId);
           if (r.preview.length < PREVIEW_LIMIT) {
-            const values = await this.templates.valuesFor(c.memberId, c.extra, { forBody: template.body });
-            r.preview.push({ member: { id: c.memberId, fullName: c.fullName, memberNumber: c.memberNumber }, channel, text: this.templates.render(template, values, channel ?? rule.channel).body });
+            const { language, tpl } = await templateIn(c.language);
+            const values = await this.templates.valuesFor(c.memberId, c.extra, { forBody: tpl.body, language });
+            r.preview.push({
+              member: { id: c.memberId, fullName: c.fullName, memberNumber: c.memberNumber },
+              channel,
+              text: this.templates.render(tpl, values, channel ?? ruleChannel(rule.channel)).body,
+            });
           }
           continue;
         }
         try {
-          const values = await this.templates.valuesFor(c.memberId, c.extra, { forBody: template.body, send: true });
-          const content = this.templates.render(template, values, channel ?? rule.channel);
+          const { language, tpl } = await templateIn(c.language);
+          const values = await this.templates.valuesFor(c.memberId, c.extra, { forBody: tpl.body, send: true, language });
+          const content = this.templates.render(tpl, values, channel ?? ruleChannel(rule.channel));
           const { message } = await this.messaging.sendToMemberInternal(
             c.memberId,
-            { channel: channel ?? rule.channel, purpose: template.purpose, ...content },
+            { channel: channel ?? ruleChannel(rule.channel), purpose: tpl.purpose, ...content },
             { kind: `reminder.${rule.trigger.toLowerCase()}`, idempotencyKey: idem, retryLater: true },
           );
           if (message.status === 'SKIPPED') r.skipped++;

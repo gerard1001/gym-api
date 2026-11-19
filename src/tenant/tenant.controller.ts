@@ -1,5 +1,5 @@
 import { Prisma } from '@prisma/client';
-import type { GymPaymentDetails } from '../shared';
+import type { GymPaymentDetails, Language } from '../shared';
 import { Body, Controller, Delete, Get, HttpCode, Patch, Post, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { z } from 'zod';
@@ -27,9 +27,35 @@ export class TenantController {
   }
 
   private present(t: Awaited<ReturnType<TenantController['load']>>) {
-    const { memberSeq, receiptSeq, refundSeq, invoiceSeq, logoPath, coverImagePath, latitude, longitude, paymentDetails, ...rest } = t;
+    // Gym page fields (amenities, activities, social links, brand colour) are served by /page.
+    const {
+      memberSeq,
+      receiptSeq,
+      refundSeq,
+      invoiceSeq,
+      logoPath,
+      coverImagePath,
+      latitude,
+      longitude,
+      paymentDetails,
+      amenities,
+      activities,
+      socialLinks,
+      brandColor,
+      statusChangedAt,
+      pendingStatus,
+      pendingStatusAt,
+      pendingReason,
+      deleteAt,
+      deletionReason,
+      deletedAt,
+      ...rest
+    } = t;
     return {
       ...rest,
+      defaultLanguage: rest.defaultLanguage as Language,
+      /** GymPin plans to stop this gym (show a banner to staff). */
+      plannedStop: pendingStatus && pendingStatusAt ? { status: pendingStatus as 'SUSPENDED' | 'DEACTIVATED', at: pendingStatusAt, reason: pendingReason } : null,
       paymentDetails: (paymentDetails as GymPaymentDetails | null) ?? null,
       latitude: decimalToNumber(latitude),
       longitude: decimalToNumber(longitude),
@@ -69,7 +95,7 @@ export class TenantController {
   @UseInterceptors(FileInterceptor('file', uploadOptions))
   async uploadLogo(@UploadedFile() file: Express.Multer.File) {
     const tenant = await this.load();
-    const path = await this.storage.saveImage(tenant.id, file);
+    const path = await this.storage.saveImage(tenant.id, file, 'logo');
     const updated = await this.prisma.system.tenant.update({ where: { id: tenant.id }, data: { logoPath: path } });
     await this.storage.remove(tenant.logoPath);
     await this.audit.log({ action: 'tenant.logo_changed', entityType: 'Tenant', entityId: tenant.id, summary: 'Updated gym logo' });
@@ -91,7 +117,7 @@ export class TenantController {
   @UseInterceptors(FileInterceptor('file', uploadOptions))
   async uploadCover(@UploadedFile() file: Express.Multer.File) {
     const tenant = await this.load();
-    const path = await this.storage.saveImage(tenant.id, file);
+    const path = await this.storage.saveImage(tenant.id, file, 'cover');
     const updated = await this.prisma.system.tenant.update({ where: { id: tenant.id }, data: { coverImagePath: path } });
     await this.storage.remove(tenant.coverImagePath);
     await this.audit.log({ action: 'tenant.cover_changed', entityType: 'Tenant', entityId: tenant.id, summary: 'Updated gym cover image' });

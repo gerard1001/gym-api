@@ -222,7 +222,8 @@
                 "gymEmail": "gym@example.com",
                 "ownerName": "Test Owner",
                 "ownerEmail": "{{email}}",
-                "password": "{{password}}"
+                "password": "{{password}}",
+                "language": "en"
               },
               "options": {
                 "raw": {
@@ -485,7 +486,8 @@
             "body": {
               "mode": "raw",
               "raw": {
-                "email": "{{email}}"
+                "email": "{{email}}",
+                "language": "en"
               },
               "options": {
                 "raw": {
@@ -1667,6 +1669,48 @@
               ]
             }
           }
+        },
+        {
+          "name": "Printable member list (PDF)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/members/print.pdf?which=covered&sort=name&ticks=0&orientation=auto",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "members",
+                "print.pdf"
+              ],
+              "query": [
+                {
+                  "key": "which",
+                  "value": "covered"
+                },
+                {
+                  "key": "sort",
+                  "value": "name"
+                },
+                {
+                  "key": "ticks",
+                  "value": "0"
+                },
+                {
+                  "key": "branchId",
+                  "value": "",
+                  "disabled": true
+                },
+                {
+                  "key": "orientation",
+                  "value": "auto"
+                }
+              ]
+            },
+            "description": "which: covered (default) | expiring | expired | all. sort: name | number | validUntil. ticks: 0–7 empty boxes for a paper check-in log. Phones only with members.export. X-Member-Count header. Logged in the audit log. orientation: auto (A4 portrait when it fits, else landscape) | portrait | landscape."
+          },
+          "response": []
         }
       ]
     },
@@ -2854,6 +2898,51 @@
                   "method": "CASH"
                 }
               },
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300) { const d = pm.response.json(); const v = d.id; if (v) pm.collectionVariables.set('subscriptionId', v); }",
+                  "if (pm.response.code < 300 && pm.response.json().payment) pm.collectionVariables.set('paymentId', pm.response.json().payment.id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Sell using credit (rest paid at the desk)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/members/{{memberId}}/subscriptions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "members",
+                "{{memberId}}",
+                "subscriptions"
+              ]
+            },
+            "description": "Credit settles what the payer already owes first (oldest first), then this membership; `payment` pays what is still owed on it, anything above is kept as credit. The preview's `credit` shows what would happen. Response `creditUsed`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"priceOptionId\": \"{{priceOptionId}}\",\n  \"useCredit\": true,\n  \"payment\": {\n    \"amount\": 20000,\n    \"method\": \"CASH\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -6026,6 +6115,46 @@
           ]
         },
         {
+          "name": "Create sessions (hand-picked dates, several times)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/classes/{{classId}}/sessions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "classes",
+                "{{classId}}",
+                "sessions"
+              ],
+              "query": []
+            },
+            "description": "dates (hand-picked days) or date + repeat; startTime or startTimes. Existing sessions (same class, day, time) are skipped (skipped count).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"dates\": [\n    \"2026-11-17\",\n    \"2026-11-20\",\n    \"2026-11-24\"\n  ],\n  \"startTimes\": [\n    \"06:00\",\n    \"18:00\"\n  ]\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) pm.collectionVariables.set('classSessionId', pm.response.json().sessions[0].id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Timetable",
           "request": {
             "method": "GET",
@@ -6231,7 +6360,12 @@
           "name": "Mark attended",
           "request": {
             "method": "POST",
-            "header": [],
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
             "url": {
               "raw": "{{baseUrl}}/class-sessions/{{classSessionId}}/bookings/{{classBookingId}}/attend",
               "host": [
@@ -6246,7 +6380,11 @@
               ],
               "query": []
             },
-            "description": "Checks them in at the door unless already in that day; door rules apply."
+            "description": "Uses today's allowed check-in, else checks in now under the door rules. Refused → checkIn.outcome REFUSED, booking unchanged; send override (attendance.override) to let them in.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"override\": {\n    \"reason\": \"Doctor said fine\"\n  }\n}"
+            }
           }
         },
         {
@@ -8420,6 +8558,149 @@
           }
         },
         {
+          "name": "Renew with credit (credit covers it all)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Member-Link",
+                "value": "{{memberLinkToken}}"
+              },
+              {
+                "key": "X-Requested-With",
+                "value": "postman"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/portal/renew-with-credit",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "portal",
+                "renew-with-credit"
+              ],
+              "query": []
+            },
+            "description": "When the preview's credit.toThis equals price. Makes the membership at once from the member's credit (what they already owe is settled first). 409 CREDIT_NOT_ENOUGH {credit}, PRICE_CHANGED {price}.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"planId\": \"{{planId}}\",\n  \"expectedPrice\": 20000\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Member: preview renewal from a chosen day",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Member-Link",
+                "value": "{{memberLinkToken}}"
+              },
+              {
+                "key": "X-Requested-With",
+                "value": "postman"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/portal/preview",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "portal",
+                "preview"
+              ],
+              "query": []
+            },
+            "description": "startDate: today … latestStartDate (today + 90 days). The whole range must be free: 409 OVERLAP { overlapsWith, firstFreeDate } otherwise. takenRanges lists the days already covered (for the date picker).",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"planId\": \"{{planId}}\",\n  \"startDate\": \"2026-12-20\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "I paid — part from credit",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Member-Link",
+                "value": "{{memberLinkToken}}"
+              },
+              {
+                "key": "X-Requested-With",
+                "value": "postman"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/portal/claims",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "portal",
+                "claims"
+              ],
+              "query": []
+            },
+            "description": "amount = preview price − credit.toThis. The claim keeps creditToUse; staff confirming applies the credit, the payment pays the rest.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"kind\": \"RENEW\",\n  \"planId\": \"{{planId}}\",\n  \"useCredit\": true,\n  \"amount\": 12000,\n  \"method\": \"MTN_MOMO\",\n  \"reference\": \"31894822486\",\n  \"paidAt\": \"2026-11-18T09:30:00+02:00\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) pm.collectionVariables.set('claimId', pm.response.json().id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Member: I paid (renewal, MoMo Pay with TxId)",
           "request": {
             "method": "POST",
@@ -8455,6 +8736,61 @@
             "body": {
               "mode": "raw",
               "raw": "{\n  \"kind\": \"RENEW\",\n  \"planId\": \"{{planId}}\",\n  \"amount\": 30000,\n  \"method\": \"MTN_MOMO\",\n  \"reference\": \"31895774143\",\n  \"paidAt\": \"2026-11-13T19:32:00+02:00\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) pm.collectionVariables.set('claimId', pm.response.json().id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Member: I paid (renewal from a chosen day)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Member-Link",
+                "value": "{{memberLinkToken}}"
+              },
+              {
+                "key": "X-Requested-With",
+                "value": "postman"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/portal/claims",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "portal",
+                "claims"
+              ],
+              "query": []
+            },
+            "description": "Send the same startDate as in the preview. Staff confirm on that day (or pass another startDate on confirm).",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"kind\": \"RENEW\",\n  \"planId\": \"{{planId}}\",\n  \"amount\": 30000,\n  \"method\": \"MTN_MOMO\",\n  \"reference\": \"31895774199\",\n  \"paidAt\": \"2026-11-13T19:32:00+02:00\",\n  \"startDate\": \"2026-12-20\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -8655,6 +8991,40 @@
             "body": {
               "mode": "raw",
               "raw": "{\n  \"reference\": \"31894822486\",\n  \"notify\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Confirm payment on another start day",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/payment-claims/{{claimId}}/confirm",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "payment-claims",
+                "{{claimId}}",
+                "confirm"
+              ],
+              "query": []
+            },
+            "description": "When the day the member chose is taken now (409 OVERLAP), confirm with another startDate, e.g. firstFreeDate from the staff preview.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"startDate\": \"2027-01-05\",\n  \"notify\": true\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -9482,6 +9852,2420 @@
           "response": []
         }
       ]
+    },
+    {
+      "name": "Platform admin: gyms",
+      "description": "Stop (SUSPENDED), archive (DEACTIVATED) or restore (ACTIVE) a gym, now or on a date (the owner is warned by email at once; staff see GET /tenant plannedStop). Permanent deletion: archived gyms only, the gym name typed, carried out 30 days later unless cancelled. Kept after deletion: the gym name and GymPin’s own subscription, invoices and payments; staff accounts.",
+      "item": [
+        {
+          "name": "Gyms (filter)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/tenants?status=all",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "tenants"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "all"
+                }
+              ]
+            },
+            "description": "status: all | ACTIVE | SUSPENDED | DEACTIVATED | planned | deleting | deleted"
+          },
+          "response": []
+        },
+        {
+          "name": "Suspend now",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/tenants/{{tenantId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "tenants",
+                "{{tenantId}}"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"SUSPENDED\",\n  \"reason\": \"Reported for fake payments\",\n  \"notifyOwner\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Archive on a date (warn owner)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/tenants/{{tenantId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "tenants",
+                "{{tenantId}}"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"DEACTIVATED\",\n  \"reason\": \"The gym is closing\",\n  \"at\": \"2026-12-31T22:00:00+02:00\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Cancel planned stop",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/tenants/{{tenantId}}/planned-status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "tenants",
+                "{{tenantId}}",
+                "planned-status"
+              ]
+            },
+            "description": ""
+          },
+          "response": []
+        },
+        {
+          "name": "Restore (active)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/tenants/{{tenantId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "tenants",
+                "{{tenantId}}"
+              ]
+            },
+            "description": "Also cancels a planned stop or a scheduled deletion.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"ACTIVE\",\n  \"reason\": \"Sorted out with the owner\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Schedule deletion (30 days)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/tenants/{{tenantId}}/deletion",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "tenants",
+                "{{tenantId}}",
+                "deletion"
+              ]
+            },
+            "description": "Archived gyms only (409 NOT_ARCHIVED). confirmName must match the gym name (any case).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"confirmName\": \"Power Gym\",\n  \"reason\": \"The owner asked us to remove the gym\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Cancel deletion",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/tenants/{{tenantId}}/deletion",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "tenants",
+                "{{tenantId}}",
+                "deletion"
+              ]
+            },
+            "description": ""
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Calendars & live displays",
+      "item": [
+        {
+          "name": "Member calendar (month)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/members/{{memberId}}/calendar",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "members",
+                "{{memberId}}",
+                "calendar"
+              ]
+            },
+            "description": "Default: this month. Days COVERED / FROZEN / NONE, owing flag, visits, classes, payments; summary with coveredUntil."
+          },
+          "response": []
+        },
+        {
+          "name": "Member calendar (year heatmap)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/members/{{memberId}}/calendar?from=2026-01-01&to=2026-12-31",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "members",
+                "{{memberId}}",
+                "calendar"
+              ],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "2026-01-01"
+                },
+                {
+                  "key": "to",
+                  "value": "2026-12-31"
+                }
+              ]
+            },
+            "description": "Up to 400 days."
+          },
+          "response": []
+        },
+        {
+          "name": "Renewals calendar",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/calendar/renewals?from=2026-11-13&to=2026-12-12",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "calendar",
+                "renewals"
+              ],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "2026-11-13"
+                },
+                {
+                  "key": "to",
+                  "value": "2026-12-12"
+                }
+              ]
+            },
+            "description": "Memberships ending per day; renewed or not; expectedAmount (payments.view)."
+          },
+          "response": []
+        },
+        {
+          "name": "Who is in now",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/attendance/now?hours=2",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "attendance",
+                "now"
+              ],
+              "query": [
+                {
+                  "key": "hours",
+                  "value": "2"
+                }
+              ]
+            },
+            "description": "Checked in within the last N hours and not checked out."
+          },
+          "response": []
+        },
+        {
+          "name": "Member: my calendar",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Member-Link",
+                "value": "{{memberLink}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/portal/calendar",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "portal",
+                "calendar"
+              ]
+            },
+            "description": "Member page."
+          },
+          "response": []
+        },
+        {
+          "name": "Unfreeze days",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/subscriptions/{{subscriptionId}}/freezes/{{freezeId}}/unfreeze-days",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "subscriptions",
+                "{{subscriptionId}}",
+                "freezes",
+                "{{freezeId}}",
+                "unfreeze-days"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"from\": \"2026-11-20\",\n  \"to\": \"2026-11-21\",\n  \"reason\": \"Came to train\"\n}"
+            },
+            "description": "Shortens the freeze at either end, splits it around middle days, or removes it if every day is unfrozen. subscriptions.adjust."
+          },
+          "response": []
+        },
+        {
+          "name": "Add a missed visit",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/attendance/manual",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "attendance",
+                "manual"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"memberId\": \"{{memberId}}\",\n  \"checkedInAt\": \"2026-11-12T18:30:00+02:00\",\n  \"reason\": \"Power cut, from the paper list\"\n}"
+            },
+            "description": "attendance.override. Up to 60 days back; 409 DUPLICATE_VISIT if one is recorded within 10 minutes."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Search",
+      "item": [
+        {
+          "name": "Search everything (top bar)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/search?q=Mugisa",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "search"
+              ],
+              "query": [
+                {
+                  "key": "q",
+                  "value": "Mugisa"
+                }
+              ]
+            },
+            "description": "Members (fuzzy: typos, word order, accents; number; phone any format; email), payments (receipt / transaction ID), invoices, groups, payers. Sections are null without permission."
+          },
+          "response": []
+        },
+        {
+          "name": "Quick member search",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/members/search?q=0788 123 456",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "members",
+                "search"
+              ],
+              "query": [
+                {
+                  "key": "q",
+                  "value": "0788 123 456"
+                }
+              ]
+            },
+            "description": "Top 8 members, best first."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Gym page",
+      "item": [
+        {
+          "name": "Page editor",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/page",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "page"
+              ]
+            },
+            "description": "page.manage. Amenities, activities, links, colour, gallery, trainers, post counts."
+          },
+          "response": []
+        },
+        {
+          "name": "Check page address",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/page/slug/check?slug=kacyiru-wellness",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "page",
+                "slug",
+                "check"
+              ],
+              "query": [
+                {
+                  "key": "slug",
+                  "value": "kacyiru-wellness"
+                }
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "\"Is this address free? (format, reserved, taken, already yours)\""
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Change page address",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/page/slug",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "page",
+                "slug"
+              ]
+            },
+            "description": "The old address keeps working (the public page answers with the new slug).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"slug\": \"kacyiru-wellness\"\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Page QR code (PNG)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/page/qr.png",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "page",
+                "qr.png"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "\"1024 px PNG opening the public page, for posters.\""
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Gym logo for emails (PNG)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/public/brand/{{tenantId}}/logo.png",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "public",
+                "brand",
+                "{{tenantId}}",
+                "logo.png"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "\"Public; PNG for email apps; works for unlisted gyms.\""
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Update page",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/page",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "page"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amenities\": [\n    \"showers\",\n    \"sauna\",\n    \"parking\"\n  ],\n  \"activities\": [\n    \"Boxing\",\n    \"Zumba\"\n  ],\n  \"socialLinks\": {\n    \"instagram\": \"https://instagram.com/yourgym\",\n    \"whatsapp\": \"0788123456\"\n  },\n  \"brandColor\": \"#fd6b22\"\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Add gallery photo",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/page/gallery",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "page",
+                "gallery"
+              ]
+            },
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": ""
+                },
+                {
+                  "key": "caption",
+                  "value": "Weights room",
+                  "type": "text"
+                }
+              ]
+            },
+            "description": "Up to 24. Photos are resized, saved as WebP and stripped of GPS/camera data."
+          },
+          "response": []
+        },
+        {
+          "name": "Reorder gallery",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/page/gallery/order",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "page",
+                "gallery",
+                "order"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"ids\": [\n    \"{{imageId}}\"\n  ]\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Caption a photo",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/page/gallery/{{imageId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "page",
+                "gallery",
+                "{{imageId}}"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"caption\": \"Cardio zone\"\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Remove a photo",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/page/gallery/{{imageId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "page",
+                "gallery",
+                "{{imageId}}"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Trainer card",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/page/trainers/{{staffId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "page",
+                "trainers",
+                "{{staffId}}"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"showOnPage\": true,\n  \"publicBio\": \"Boxing coach, 10 years\",\n  \"specialties\": [\n    \"Boxing\",\n    \"HIIT\"\n  ]\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Trainer photo",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/page/trainers/{{staffId}}/photo",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "page",
+                "trainers",
+                "{{staffId}}",
+                "photo"
+              ]
+            },
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": ""
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Posts",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/page/posts?status=all",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "page",
+                "posts"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "New post",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/page/posts",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "page",
+                "posts"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Closed on Umuganda\",\n  \"content\": \"<h2>Closed on Umuganda</h2><p>Saturday morning we open at <strong>11:00</strong>.</p><p><a href=\\\"https://maps.google.com/?q=Kigali\\\">How to find us</a></p>\",\n  \"visibility\": \"PUBLIC\",\n  \"pinned\": false,\n  \"publishAt\": \"2026-11-14T08:00:00+02:00\",\n  \"expiresAt\": \"2026-11-15T00:00:00+02:00\"\n}"
+            },
+            "description": "content: HTML from the editor. Only p, br, h2, h3, strong, em, u, s, a (http/https/mailto/tel), ul, ol, li, blockquote and hr are kept; everything else is removed. Max 50,000 characters. The response has the cleaned content, an excerpt (~200 chars) and text (plain)."
+          },
+          "response": []
+        },
+        {
+          "name": "Edit post",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/page/posts/{{postId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "page",
+                "posts",
+                "{{postId}}"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"pinned\": true\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Add image inside post text",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/page/posts/{{postId}}/inline-images",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "page",
+                "posts",
+                "{{postId}}",
+                "inline-images"
+              ]
+            },
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": ""
+                }
+              ]
+            },
+            "description": "multipart: file (max 10 MB, up to 20 per post). Returns {name, url}: put <img data-image=\"{name}\" alt=\"…\"> in content and save. Images the saved content no longer uses are deleted. Videos: <div data-youtube-video><iframe src=\"https://www.youtube-nocookie.com/embed/ID\"></iframe></div> (or player.vimeo.com/video/ID)."
+          },
+          "response": []
+        },
+        {
+          "name": "Set post cover",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/page/posts/{{postId}}/cover",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "page",
+                "posts",
+                "{{postId}}",
+                "cover"
+              ]
+            },
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": ""
+                }
+              ]
+            },
+            "description": "multipart: file. The article cover (replaces the old one)."
+          },
+          "response": []
+        },
+        {
+          "name": "Remove post cover",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/page/posts/{{postId}}/cover",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "page",
+                "posts",
+                "{{postId}}",
+                "cover"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Add post photo",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/page/posts/{{postId}}/images",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "page",
+                "posts",
+                "{{postId}}",
+                "images"
+              ]
+            },
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": ""
+                }
+              ]
+            },
+            "description": "Up to 4 per post."
+          },
+          "response": []
+        },
+        {
+          "name": "Delete post",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/page/posts/{{postId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "page",
+                "posts",
+                "{{postId}}"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Public: gym page",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/public/gyms/{{slug}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "public",
+                "gyms",
+                "{{slug}}"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Public: posts",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/public/gyms/{{slug}}/posts?page=1",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "public",
+                "gyms",
+                "{{slug}}",
+                "posts"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Public: one post (article)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/public/gyms/{{slug}}/posts/{{postId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "public",
+                "gyms",
+                "{{slug}}",
+                "posts",
+                "{{postId}}"
+              ]
+            },
+            "description": "Public posts only. Lists return cards (excerpt + cover); this returns content (clean HTML), text and images."
+          },
+          "response": []
+        },
+        {
+          "name": "Public: report a post",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/public/gyms/{{slug}}/posts/{{postId}}/report",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "public",
+                "gyms",
+                "{{slug}}",
+                "posts",
+                "{{postId}}",
+                "report"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"This is spam\"\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Member: posts",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/portal/posts",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "portal",
+                "posts"
+              ]
+            },
+            "description": "X-Member-Link header."
+          },
+          "response": []
+        },
+        {
+          "name": "Member: one post (article)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/portal/posts/{{postId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "portal",
+                "posts",
+                "{{postId}}"
+              ]
+            },
+            "description": "Public and members-only posts, while live."
+          },
+          "response": []
+        },
+        {
+          "name": "Admin: reported posts",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/post-reports",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "post-reports"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Admin: take down post",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/posts/{{postId}}/hide",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "posts",
+                "{{postId}}",
+                "hide"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Spam\"\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Admin: put post back",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/posts/{{postId}}/unhide",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "posts",
+                "{{postId}}",
+                "unhide"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Admin: dismiss report",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/post-reports/{{reportId}}/dismiss",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "post-reports",
+                "{{reportId}}",
+                "dismiss"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Events",
+      "item": [
+        {
+          "name": "Events (staff)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/page/events?when=upcoming",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "page",
+                "events"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "New event",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/page/events",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "page",
+                "events"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Sunday hike: Mount Kigali\",\n  \"description\": \"Meet at the gate at 07:00.\\nBring water.\",\n  \"location\": \"Mount Kigali gate\",\n  \"startsAt\": \"2026-11-22T07:00:00+02:00\",\n  \"endsAt\": \"2026-11-22T10:00:00+02:00\",\n  \"capacity\": 30,\n  \"price\": 0,\n  \"maxGuests\": 1,\n  \"visibility\": \"PUBLIC\",\n  \"status\": \"PUBLISHED\"\n}"
+            },
+            "description": "status DRAFT (default) or PUBLISHED. capacity counts guests; null = no limit."
+          },
+          "response": []
+        },
+        {
+          "name": "Event detail + sign-ups",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/page/events/{{eventId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "page",
+                "events",
+                "{{eventId}}"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Edit event",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/page/events/{{eventId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "page",
+                "events",
+                "{{eventId}}"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"capacity\": 40\n}"
+            },
+            "description": "More places move the waitlist up."
+          },
+          "response": []
+        },
+        {
+          "name": "Event cover",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/page/events/{{eventId}}/cover",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "page",
+                "events",
+                "{{eventId}}",
+                "cover"
+              ]
+            },
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": ""
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Add someone",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/page/events/{{eventId}}/signups",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "page",
+                "events",
+                "{{eventId}}",
+                "signups"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"memberId\": \"{{memberId}}\",\n  \"guests\": 0,\n  \"force\": false\n}"
+            },
+            "description": "A member, or name + phone. force ignores capacity/deadline."
+          },
+          "response": []
+        },
+        {
+          "name": "Mark attended",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/page/events/{{eventId}}/signups/{{signupId}}/attended",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "page",
+                "events",
+                "{{eventId}}",
+                "signups",
+                "{{signupId}}",
+                "attended"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Cancel a sign-up",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/page/events/{{eventId}}/signups/{{signupId}}/cancel",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "page",
+                "events",
+                "{{eventId}}",
+                "signups",
+                "{{signupId}}",
+                "cancel"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Cancel event",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/page/events/{{eventId}}/cancel",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "page",
+                "events",
+                "{{eventId}}",
+                "cancel"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Heavy rain expected\"\n}"
+            },
+            "description": "Everyone with an email is told."
+          },
+          "response": []
+        },
+        {
+          "name": "Delete draft",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/page/events/{{eventId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "page",
+                "events",
+                "{{eventId}}"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Public: events",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/public/gyms/{{slug}}/events",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "public",
+                "gyms",
+                "{{slug}}",
+                "events"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Public: event",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/public/gyms/{{slug}}/events/{{eventId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "public",
+                "gyms",
+                "{{slug}}",
+                "events",
+                "{{eventId}}"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Public: sign up",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/public/gyms/{{slug}}/events/{{eventId}}/signups",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "public",
+                "gyms",
+                "{{slug}}",
+                "events",
+                "{{eventId}}",
+                "signups"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Aline Uwase\",\n  \"phone\": \"0788123456\",\n  \"email\": \"aline@example.com\",\n  \"guests\": 1,\n  \"note\": \"First time\",\n  \"language\": \"en\"\n}"
+            },
+            "description": "CONFIRMED or WAITLISTED; cancelUrl returned and emailed."
+          },
+          "response": []
+        },
+        {
+          "name": "Public: cancel with link",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/public/events/cancel",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "public",
+                "events",
+                "cancel"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"token\": \"{{cancelToken}}\"\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Member: events",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Member-Link",
+                "value": "{{memberLink}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/portal/events",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "portal",
+                "events"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Member: sign up",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Member-Link",
+                "value": "{{memberLink}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/portal/events/{{eventId}}/signup",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "portal",
+                "events",
+                "{{eventId}}",
+                "signup"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"guests\": 0\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Member: cancel",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Member-Link",
+                "value": "{{memberLink}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/portal/events/{{eventId}}/cancel",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "portal",
+                "events",
+                "{{eventId}}",
+                "cancel"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Member login (app)",
+      "item": [
+        {
+          "name": "Send login code",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/member-auth/code",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "member-auth",
+                "code"
+              ]
+            },
+            "description": "Same answer for any number. In dev the code is in the server log.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"phone\": \"0788123456\",\n  \"channel\": \"SMS\"\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Verify code (app)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Client",
+                "value": "mobile"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/member-auth/verify",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "member-auth",
+                "verify"
+              ]
+            },
+            "description": "With X-Client: mobile you get token (gpm_…). Save it as memberToken.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"phone\": \"0788123456\",\n  \"code\": \"123456\",\n  \"deviceName\": \"Aline's phone\",\n  \"platform\": \"android\"\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Me (memberships)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{memberToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/member-auth/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "member-auth",
+                "me"
+              ]
+            },
+            "description": ""
+          },
+          "response": []
+        },
+        {
+          "name": "Choose gym",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{memberToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/member-auth/select",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "member-auth",
+                "select"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"memberId\": \"{{memberId}}\"\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "My devices",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{memberToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/member-auth/sessions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "member-auth",
+                "sessions"
+              ]
+            },
+            "description": ""
+          },
+          "response": []
+        },
+        {
+          "name": "Sign a device out",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{memberToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/member-auth/sessions/{{memberSessionId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "member-auth",
+                "sessions",
+                "{{memberSessionId}}"
+              ]
+            },
+            "description": ""
+          },
+          "response": []
+        },
+        {
+          "name": "Log out",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{memberToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/member-auth/logout",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "member-auth",
+                "logout"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Portal as signed-in member",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/portal/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "portal",
+                "me"
+              ]
+            },
+            "description": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{memberToken}}"
+              },
+              {
+                "key": "X-Member-Id",
+                "value": "{{memberId}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "\"Any /portal/* works with the member token; X-Member-Id picks the gym.\""
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Register push device",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{memberToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/member-auth/push-device",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "member-auth",
+                "push-device"
+              ]
+            },
+            "description": "The app's Expo push token. Automatic messages then come as app notifications.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"token\": \"ExponentPushToken[xxxxxxxxxxxxxxxxxxxxxx]\",\n  \"platform\": \"android\"\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Stop push on this device",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{memberToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/member-auth/push-device",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "member-auth",
+                "push-device"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "My messages (inbox)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{memberToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/portal/messages",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "portal",
+                "messages"
+              ]
+            },
+            "description": "What the gym sent (app, WhatsApp, SMS), 90 days."
+          },
+          "response": []
+        },
+        {
+          "name": "My membership cards (offline QR)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{memberToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/member-auth/cards",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "member-auth",
+                "cards"
+              ]
+            },
+            "description": "One card per gym: prefix + secret. The app makes a QR that changes every 30 s, offline (see MemberCards in src/shared/responses.ts). Scan it into POST /attendance/check-in {qr}."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Staff app notifications",
+      "item": [
+        {
+          "name": "Register staff push device",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/push-device",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "push-device"
+              ]
+            },
+            "description": "Staff with payments.record get 'says they paid'.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"token\": \"ExponentPushToken[xxxxxxxxxxxxxxxxxxxxxx]\",\n  \"platform\": \"android\"\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Stop staff push",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/push-device",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "push-device"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Door offline (staff app)",
+      "item": [
+        {
+          "name": "Door list",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/attendance/door-list",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "attendance",
+                "door-list"
+              ]
+            },
+            "description": "Members with today's door status + printed-card hashes, for running the door without internet."
+          },
+          "response": []
+        },
+        {
+          "name": "Upload offline scans",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/attendance/offline-sync",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "attendance",
+                "offline-sync"
+              ]
+            },
+            "description": "Recorded at scannedAt; codes checked for that time; resending is safe.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"scans\": [\n    {\n      \"id\": \"6f1c2b9e-1d2a-4c3b-9e8f-0a1b2c3d4e5f\",\n      \"qr\": \"GPA1.xxx.yyy.123.zzz\",\n      \"scannedAt\": \"2026-11-15T07:30:00+02:00\",\n      \"letIn\": true\n    },\n    {\n      \"id\": \"7a2d3c0f-2e3b-4d4c-8f9a-1b2c3d4e5f60\",\n      \"memberId\": \"{{memberId}}\",\n      \"scannedAt\": \"2026-11-15T07:35:00+02:00\",\n      \"letIn\": false\n    }\n  ]\n}"
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Languages",
+      "item": [
+        {
+          "name": "Gym default language",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/tenant",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tenant"
+              ]
+            },
+            "description": "en | rw | fr | sw. Members without their own language get messages in this one.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"defaultLanguage\": \"rw\"\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Member language",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/members/{{memberId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "members",
+                "{{memberId}}"
+              ]
+            },
+            "description": "null = the gym's default.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"language\": \"fr\"\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "My language (staff emails, app notifications, PDFs)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "me"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"language\": \"rw\"\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Templates in a language",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/message-templates?language=rw",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "message-templates"
+              ],
+              "query": [
+                {
+                  "key": "language",
+                  "value": "rw"
+                }
+              ]
+            },
+            "description": ""
+          },
+          "response": []
+        },
+        {
+          "name": "Edit a message in one language",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/message-templates/EXPIRING_SOON",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "message-templates",
+                "EXPIRING_SOON"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"language\": \"rw\",\n  \"body\": \"Muraho {{firstName}}, ifatabuguzi ryawe rirarangira ku wa {{validUntil}}.\"\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Reset one language",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/message-templates/EXPIRING_SOON?language=rw",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "message-templates",
+                "EXPIRING_SOON"
+              ],
+              "query": [
+                {
+                  "key": "language",
+                  "value": "rw"
+                }
+              ]
+            },
+            "description": ""
+          },
+          "response": []
+        },
+        {
+          "name": "Own template in another language",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/message-templates",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "message-templates"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Promo\",\n  \"language\": \"rw\",\n  \"body\": \"Muraho {{firstName}}, igabanuka rya 20% iki cyumweru!\"\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Member sets their language (app)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{memberToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/member-auth/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "member-auth",
+                "me"
+              ]
+            },
+            "description": "Every gym the member belongs to.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"language\": \"rw\"\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Member list PDF in French",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/members/print.pdf?which=covered&language=fr",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "members",
+                "print.pdf"
+              ],
+              "query": [
+                {
+                  "key": "which",
+                  "value": "covered"
+                },
+                {
+                  "key": "language",
+                  "value": "fr",
+                  "description": "en | rw | fr | sw; default: my language, else the gym’s"
+                }
+              ]
+            },
+            "description": "The list in another language. Without ?language it uses the signed-in staff member’s language, else the gym’s default."
+          },
+          "response": []
+        }
+      ],
+      "description": "Emails follow the same rule: staff get them in their own language (PATCH /auth/me), else the gym’s default. Register gym, Forgot password and Public: sign up accept the page’s `language`."
     }
   ],
   "auth": {

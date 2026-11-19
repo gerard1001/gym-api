@@ -2,20 +2,29 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { z } from 'zod';
 import {
+  addDays,
   createSubscriptionSchema,
+  MEMBER_START_AHEAD_DAYS,
   dateInTimezone,
+  formatMoney,
   type GymPaymentDetails,
   type portalClaimSchema,
+  type portalCreditRenewSchema,
   type portalPreviewSchema,
 } from '../shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { AppError, notFound } from '../common/errors';
+import { fromDbDate, toDbDate } from '../common/db-dates';
 import { currentTenant, gymToday } from '../common/request-context';
 import { memberBalances, presentSubscription, SUBS_FOR_SUMMARY, summarize } from '../members/membership.util';
 import { presentPricing } from '../discounts/pricing';
 import { SubscriptionsService } from '../subscriptions/subscriptions.service';
+import { signedMediaUrl } from '../files/signed-media';
 import { SaasService } from '../saas/saas.service';
+import { STAFF_PUSH } from '../push/push-text';
+import { PushService } from '../push/push.service';
+import { PaymentsService } from '../payments/payments.service';
 
 /** At most this many claims waiting at once per member. */
 const MAX_PENDING = 3;
@@ -33,7 +42,14 @@ export class PortalService {
     private readonly audit: AuditService,
     private readonly subscriptions: SubscriptionsService,
     private readonly saas: SaasService,
+    private readonly push: PushService,
+    private readonly payments: PaymentsService,
   ) {}
+
+  /** The member's own credit (portal sales are always paid by the member, never an account). */
+  private credit(memberId: string, price: number) {
+    return this.payments.creditOutlook({ memberId }, price);
+  }
 
   private async paymentDetails() {
     const t = await this.prisma.system.tenant.findUniqueOrThrow({ where: { id: currentTenant().id }, select: { paymentDetails: true } });
@@ -45,8 +61,11 @@ export class PortalService {
       id: c.id,
       kind: c.kind as 'RENEW' | 'BALANCE',
       planName: c.planId ? (plans.get(c.planId) ?? null) : null,
+      /** The start date they chose; null = after their current membership. */
+      startDate: fromDbDate(c.startDate),
       amount: c.amount,
       expectedAmount: c.expectedAmount,
+      creditToUse: c.creditToUse,
       method: c.method,
       reference: c.reference,
       payerPhone: c.payerPhone,
@@ -66,10 +85,10 @@ export class PortalService {
         where: { id: memberId },
         include: { subscriptions: { ...SUBS_FOR_SUMMARY, take: 20 } },
       }),
-      this.prisma.system.tenant.findUniqueOrThrow({ where: { id: tenant.id }, select: { name: true, phone: true, email: true, address: true } }),
+      this.prisma.system.tenant.findUniqueOrThrow({ where: { id: tenant.id }, select: { name: true, phone: true, email: true, address: true, logoPath: true, coverImagePath: true, brandColor: true } }),
       this.paymentDetails(),
     ]);
-    const [balances, payments, claims] = await Promise.all([
+    const [balances, payments, claims, credit] = await Promise.all([
       memberBalances(this.prisma.db, tenant.id, [memberId]),
       this.prisma.db.payment.findMany({
         where: { memberId, status: 'COMPLETED' },
@@ -78,12 +97,23 @@ export class PortalService {
         select: { receiptNumber: true, amount: true, method: true, paidAt: true },
       }),
       this.prisma.db.paymentClaim.findMany({ where: { memberId }, orderBy: { createdAt: 'desc' }, take: 10 }),
+      this.credit(memberId, 0),
     ]);
     const plans = await this.planNames(claims.map((c) => c.planId));
     const s = summarize(m.subscriptions, today, tenant.expiringSoonDays);
     const balance = balances.get(memberId) ?? 0;
     return {
-      gym: { name: gym.name, phone: gym.phone, email: gym.email, address: gym.address, currency: tenant.currency },
+      gym: {
+        name: gym.name,
+        phone: gym.phone,
+        email: gym.email,
+        address: gym.address,
+        currency: tenant.currency,
+        // Branded member page (works for gyms not listed publicly too: short-lived signed links).
+        logoUrl: gym.logoPath ? signedMediaUrl(gym.logoPath) : null,
+        coverUrl: gym.coverImagePath ? signedMediaUrl(gym.coverImagePath) : null,
+        brandColor: gym.brandColor,
+      },
       member: { fullName: m.fullName, memberNumber: m.memberNumber, phone: m.phone, archived: !!m.archivedAt },
       membership: { status: s.status, validUntil: s.validUntil, daysLeft: s.daysLeft, currentPlan: s.currentPlan },
       memberships: m.subscriptions
@@ -95,6 +125,8 @@ export class PortalService {
         }),
       /** What they owe on their own memberships (positive = owes). */
       balance: Math.max(0, balance),
+      /** Money the gym holds for them, used on their next membership (after what they owe). */
+      credit: { available: credit.available },
       payments: payments.map((p) => ({ ...p, paidOn: dateInTimezone(p.paidAt, tenant.timezone) })),
       claims: claims.map((c) => this.presentClaim(c, plans)),
       /** How to pay the gym; null when the gym does not take payments this way. */
@@ -147,13 +179,13 @@ export class PortalService {
     }
   }
 
-  /** Price and dates of a renewal, as the desk would sell it today (starts after the current one). */
+  /**
+   * Price and dates of a renewal. Without a start date: as the desk would sell it (and never on top
+   * of a membership they have: it moves after it). With one: that day, from today up to 90 days
+   * ahead, and the whole range must be free — a member cannot stack or replace memberships.
+   */
   async preview(memberId: string, input: z.infer<typeof portalPreviewSchema>) {
-    await this.assertPublic(input);
-    const p = await this.subscriptions.preview(
-      memberId,
-      createSubscriptionSchema.parse({ planId: input.planId, priceOptionId: input.priceOptionId, promotionCode: input.promotionCode || undefined }),
-    );
+    const { p, latest } = await this.salePreview(memberId, input);
     return {
       planName: p.plan.name,
       option: { id: p.option.id, label: p.option.label, pricingKind: p.option.pricingKind },
@@ -163,7 +195,70 @@ export class PortalService {
       discountAmount: p.discountAmount,
       price: p.price,
       discounts: presentPricing(p.pricing),
+      takenRanges: p.takenRanges,
+      firstFreeDate: p.firstFreeDate,
+      latestStartDate: latest,
+      credit: await this.credit(memberId, p.price),
     };
+  }
+
+  /** The sale a member may buy themselves (as the preview checks it), in sale-schema form. */
+  private saleInput(input: z.infer<typeof portalPreviewSchema>, extra: { useCredit?: boolean } = {}) {
+    return createSubscriptionSchema.parse({
+      planId: input.planId,
+      priceOptionId: input.priceOptionId,
+      promotionCode: input.promotionCode || undefined,
+      ...(input.startDate ? { startMode: 'CUSTOM', startDate: input.startDate } : { onOverlap: 'START_AFTER' }),
+      ...extra,
+    });
+  }
+
+  private async salePreview(memberId: string, input: z.infer<typeof portalPreviewSchema>) {
+    await this.assertPublic(input);
+    const today = gymToday();
+    const latest = addDays(today, MEMBER_START_AHEAD_DAYS);
+    const bad = (message: string) => new AppError('VALIDATION_FAILED', message, 400, { fieldErrors: { startDate: message } });
+    if (input.startDate && input.startDate < today) throw bad('Choose today or a later day');
+    if (input.startDate && input.startDate > latest) throw bad(`Choose a day within ${MEMBER_START_AHEAD_DAYS} days`);
+    const p = await this.subscriptions.preview(memberId, this.saleInput(input));
+    if (p.overlapsWith.length) {
+      const o = p.overlapsWith[0];
+      throw new AppError('OVERLAP', `These dates overlap your ${o.planName} (${o.startDate} → ${o.endDate}) — choose a start after it`, HttpStatus.CONFLICT, {
+        overlapsWith: p.overlapsWith,
+        firstFreeDate: p.firstFreeDate,
+        fieldErrors: { startDate: 'Overlaps another membership' },
+      });
+    }
+    return { p, latest };
+  }
+
+  /**
+   * The member's credit pays the whole membership: made at once (the money is already at the
+   * gym). What they already owe is settled first; all or nothing.
+   */
+  async renewWithCredit(memberId: string, input: z.infer<typeof portalCreditRenewSchema>) {
+    if (await this.saas.isPaused('member_page')) throw new AppError('CLAIMS_OFF', 'Online renewals are paused — please see the desk', HttpStatus.CONFLICT);
+    const { p } = await this.salePreview(memberId, input);
+    if (p.price === 0) throw new AppError('NOTHING_TO_PAY', 'This membership is free — ask at the desk', HttpStatus.CONFLICT);
+    if (p.price !== input.expectedPrice) {
+      throw new AppError('PRICE_CHANGED', `The price is now ${formatMoney(p.price, currentTenant().currency)}`, HttpStatus.CONFLICT, { price: p.price });
+    }
+    const short = async () => {
+      const credit = await this.credit(memberId, p.price);
+      return new AppError('CREDIT_NOT_ENOUGH', 'Your credit does not cover this membership', HttpStatus.CONFLICT, { credit });
+    };
+    if ((await this.credit(memberId, p.price)).toThis < p.price) throw await short();
+    try {
+      const sale = await this.subscriptions.create(memberId, this.saleInput(input, { useCredit: true }), { creditMustCover: true });
+      return {
+        membership: { id: sale.id, planName: sale.planName, priceOptionName: sale.priceOptionName, startDate: sale.startDate, endDate: sale.endDate, price: sale.price, amountPaid: sale.amountPaid, balance: sale.balance },
+        creditUsed: sale.creditUsed!,
+        creditLeft: (await this.credit(memberId, 0)).available,
+      };
+    } catch (e) {
+      if (e instanceof AppError && (e.getResponse() as { code?: string }).code === 'CREDIT_NOT_ENOUGH') throw await short();
+      throw e;
+    }
   }
 
   /** "I paid": recorded for staff to check and confirm. */
@@ -201,10 +296,17 @@ export class PortalService {
     }
 
     let expectedAmount: number | null = null;
+    let creditToUse: number | null = null;
     let planId: string | null = null;
     if (input.kind === 'RENEW') {
       const p = await this.preview(memberId, input);
       expectedAmount = p.price;
+      if (input.useCredit) {
+        if (p.credit.toThis <= 0) throw new AppError('NO_CREDIT', 'You have no credit to use on this membership', HttpStatus.CONFLICT, { fieldErrors: { useCredit: 'No credit' } });
+        if (p.credit.toThis >= p.price) throw new AppError('CREDIT_COVERS_ALL', 'Your credit covers this membership — no payment needed', HttpStatus.CONFLICT, { credit: p.credit });
+        creditToUse = p.credit.toThis;
+        expectedAmount = p.price - p.credit.toThis;
+      }
       planId = input.planId ?? (await this.prisma.db.planPriceOption.findUniqueOrThrow({ where: { id: input.priceOptionId! } })).planId;
     } else {
       const balance = (await memberBalances(this.prisma.db, currentTenant().id, [memberId])).get(memberId) ?? 0;
@@ -220,8 +322,10 @@ export class PortalService {
             kind: input.kind,
             planId,
             priceOptionId: input.priceOptionId ?? null,
+            startDate: input.kind === 'RENEW' && input.startDate ? toDbDate(input.startDate) : null,
             promotionCode: input.promotionCode || null,
             expectedAmount,
+            creditToUse,
             amount: input.amount,
             method: input.method,
             reference: input.reference,
@@ -237,6 +341,13 @@ export class PortalService {
         );
         return row;
       });
+      // Staff who can confirm it get a notification in the GymPin app (never fails the claim).
+      const t = currentTenant();
+      void this.push.notifyStaff(t.id, 'payments.record', (l) => ({
+        title: STAFF_PUSH[l].claimTitle(m.fullName),
+        body: STAFF_PUSH[l].claimBody(formatMoney(input.amount, t.currency), STAFF_PUSH[l].methods[input.method]),
+        data: { kind: 'claim.new', tenantId: t.id, memberId, claimId: c.id },
+      }));
       return this.presentClaim(c, await this.planNames([c.planId]));
     } catch (e) {
       if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
@@ -253,5 +364,18 @@ export class PortalService {
     if (c.status !== 'PENDING') throw new AppError('CLAIM_DECIDED', 'The gym already handled this payment', HttpStatus.CONFLICT);
     const u = await this.prisma.db.paymentClaim.update({ where: { id: claimId }, data: { status: 'CANCELLED' } });
     return this.presentClaim(u, await this.planNames([u.planId]));
+  }
+
+  /** What the gym sent this member (app, WhatsApp, SMS) in the last 90 days, newest first. */
+  async messages(memberId: string) {
+    const rows = await this.prisma.db.outboundMessage.findMany({
+      // Handed to the provider (sentAt) counts: without delivery callbacks (no PUBLIC_API_URL) a
+      // WhatsApp/SMS stays QUEUED even after Twilio took it.
+      where: { memberId, status: { notIn: ['SKIPPED', 'FAILED'] }, sentAt: { not: null }, createdAt: { gte: new Date(Date.now() - 90 * 86_400_000) } },
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+      select: { id: true, channel: true, kind: true, body: true, sentAt: true, createdAt: true },
+    });
+    return rows;
   }
 }

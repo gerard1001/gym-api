@@ -297,6 +297,8 @@ enum TaskRepeat {
 enum MessageChannel {
   WHATSAPP
   SMS
+  /// App notification (GymPin app). Free; falls back to WhatsApp/SMS when it can't be delivered.
+  PUSH
 }
 
 /// UTILITY = about the member's own membership (reminders, receipts); MARKETING = offers (opt-in only).
@@ -351,6 +353,16 @@ model Tenant {
   timezone         String       @default("Africa/Kigali")
   status           TenantStatus @default(ACTIVE)
   statusReason     String?
+  statusChangedAt  DateTime?    @db.Timestamptz(3)
+  /// A stop the platform admin scheduled (owner warned): becomes `status` at pendingStatusAt.
+  pendingStatus    TenantStatus?
+  pendingStatusAt  DateTime?    @db.Timestamptz(3)
+  pendingReason    String?
+  /// Permanent deletion scheduled by the platform admin (archived gyms only); cancellable until then.
+  deleteAt         DateTime?    @db.Timestamptz(3)
+  deletionReason   String?
+  /// Deleted: only the name and GymPin's own billing records remain.
+  deletedAt        DateTime?    @db.Timestamptz(3)
   renewalMode      RenewalMode  @default(AFTER_CURRENT)
   expiringSoonDays Int          @default(7)
   memberSeq        Int          @default(0)
@@ -370,6 +382,11 @@ model Tenant {
   longitude          Decimal? @db.Decimal(10, 7)
   /// Legacy free-text hours; structured hours live in branch_operating_hours.
   openingHours       String?
+  /// Gym page: amenity keys (GYM_AMENITIES), activities / specialties, social links, brand colour.
+  amenities          String[] @default([])
+  activities         String[] @default([])
+  socialLinks        Json?
+  brandColor         String?  @db.VarChar(7)
   showPricesPublicly Boolean  @default(true)
 
   // Check-in at the door. WARN lets them in with a warning; BLOCK needs attendance.override.
@@ -379,6 +396,10 @@ model Tenant {
   checkInOutsideHours DoorPolicy @default(WARN)
   /// Minutes before opening that already count as open.
   checkInGraceMinutes Int        @default(15)
+  /// Members with the GymPin app get automatic messages as app notifications (free) instead of WhatsApp/SMS.
+  pushFirst           Boolean    @default(true)
+  /// en | rw | fr | sw: members without their own language get messages in this one.
+  defaultLanguage     String     @default("en") @db.VarChar(5)
   /// How members can pay the gym directly (MoMo code / numbers, bank, note) — shown on the member page.
   paymentDetails      Json?
   createdAt           DateTime   @default(now()) @db.Timestamptz(3)
@@ -433,6 +454,12 @@ model Tenant {
   messageTemplates      MessageTemplate[]
   reminderRules         ReminderRule[]
   memberAccessLinks     MemberAccessLink[]
+  galleryImages         GymImage[]
+  posts                 GymPost[]
+  events                GymEvent[]
+  slugAliases           TenantSlugAlias[]
+  eventSignups          EventSignup[]
+  postReports           GymPostReport[]
   saasSubscription      TenantSaasSubscription?
   saasInvoices          SaasInvoice[]
   saasPayments          SaasPayment[]
@@ -454,6 +481,8 @@ model User {
   emailVerifiedAt DateTime?  @db.Timestamptz(3)
   phoneVerifiedAt DateTime?  @db.Timestamptz(3)
   lastLoginAt     DateTime?  @db.Timestamptz(3)
+  /// Staff language for emails, app notifications and PDFs (en | rw | fr | sw); null = the gym's default language (English outside a gym).
+  language        String?    @db.VarChar(5)
   createdAt       DateTime   @default(now()) @db.Timestamptz(3)
   updatedAt       DateTime   @updatedAt @db.Timestamptz(3)
 
@@ -493,16 +522,16 @@ model StaffMembership {
 }
 
 model Invitation {
-  id          String    @id @default(uuid()) @db.Uuid
-  tenantId    String    @db.Uuid
-  email       String
-  role        StaffRole
-  branchId    String?   @db.Uuid
-  tokenHash   String    @unique
-  invitedById String    @db.Uuid
-  expiresAt   DateTime  @db.Timestamptz(3)
-  acceptedAt  DateTime? @db.Timestamptz(3)
-  revokedAt   DateTime? @db.Timestamptz(3)
+  id            String    @id @default(uuid()) @db.Uuid
+  tenantId      String    @db.Uuid
+  email         String
+  role          StaffRole
+  branchId      String?   @db.Uuid
+  tokenHash     String    @unique
+  invitedById   String    @db.Uuid
+  expiresAt     DateTime  @db.Timestamptz(3)
+  acceptedAt    DateTime? @db.Timestamptz(3)
+  revokedAt     DateTime? @db.Timestamptz(3)
   /// New accounts prove they own the invited email with a 6-digit code (hash of invitation id + code).
   codeHash      String?
   codeExpiresAt DateTime? @db.Timestamptz(3)
@@ -510,8 +539,8 @@ model Invitation {
   /// Codes sent for this invitation, and wrong tries for the current code.
   codeSends     Int       @default(0)
   codeAttempts  Int       @default(0)
-  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
-  updatedAt   DateTime  @default(now()) @updatedAt @db.Timestamptz(3)
+  createdAt     DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime  @default(now()) @updatedAt @db.Timestamptz(3)
 
   tenant Tenant  @relation(fields: [tenantId], references: [id])
   branch Branch? @relation(fields: [branchId], references: [id])
@@ -535,6 +564,8 @@ model Session {
 
   user   User    @relation(fields: [userId], references: [id])
   tenant Tenant? @relation(fields: [tenantId], references: [id])
+
+  pushDevices PushDevice[]
 
   @@index([userId])
   @@map("sessions")
@@ -566,6 +597,8 @@ model Member {
   lastVisitAt           DateTime?          @db.Timestamptz(3)
   mergedIntoId          String?            @db.Uuid
   createdById           String?            @db.Uuid
+  /// en | rw | fr | sw; null = the gym's default language.
+  language              String?            @db.VarChar(5)
   createdAt             DateTime           @default(now()) @db.Timestamptz(3)
   updatedAt             DateTime           @updatedAt @db.Timestamptz(3)
 
@@ -1075,6 +1108,7 @@ model Branch {
   expenses      Expense[]
   equipment     Equipment[]
   tasks         Task[]
+  events        GymEvent[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, name])
@@ -1130,6 +1164,11 @@ model StaffProfile {
   emergencyContactName  String?
   emergencyContactPhone String?
   notes                 String?
+  /// Shown on the public gym page (trainers section) when showOnPage.
+  showOnPage            Boolean   @default(false)
+  publicBio             String?   @db.VarChar(500)
+  specialties           String[]  @default([])
+  photoPath             String?
   createdAt             DateTime  @default(now()) @db.Timestamptz(3)
   updatedAt             DateTime  @updatedAt @db.Timestamptz(3)
 
@@ -1430,6 +1469,10 @@ model AttendanceRecord {
   voidedAt       DateTime?        @db.Timestamptz(3)
   voidedById     String?          @db.Uuid
   voidReason     String?
+  /// Scanned while the door was offline: the staff app's own id for the scan (no double upload).
+  offlineId      String?          @db.Uuid
+  /// When an offline scan reached the server (checkedInAt is when it was scanned).
+  syncedAt       DateTime?        @db.Timestamptz(3)
   createdAt      DateTime         @default(now()) @db.Timestamptz(3)
 
   tenant       Tenant        @relation(fields: [tenantId], references: [id])
@@ -1437,6 +1480,7 @@ model AttendanceRecord {
   subscription Subscription? @relation(fields: [subscriptionId], references: [id])
   branch       Branch?       @relation(fields: [branchId], references: [id])
 
+  @@unique([tenantId, offlineId])
   @@index([tenantId, checkedInAt])
   @@index([tenantId, memberId, checkedInAt])
   @@index([subscriptionId])
@@ -1909,13 +1953,15 @@ model MessageTemplate {
   whatsappContentSid String?        @db.VarChar(64)
   /// Placeholder per WhatsApp variable, in order: ["firstName", "validUntil"] → {"1": …, "2": …}.
   whatsappVariables  Json?
+  /// en | rw | fr | sw: the same message can have one text per language.
+  language           String         @default("en") @db.VarChar(5)
   updatedById        String?        @db.Uuid
   createdAt          DateTime       @default(now()) @db.Timestamptz(3)
   updatedAt          DateTime       @updatedAt @db.Timestamptz(3)
 
   tenant Tenant @relation(fields: [tenantId], references: [id])
 
-  @@unique([tenantId, key, name])
+  @@unique([tenantId, key, name, language])
   @@index([tenantId, key])
   @@map("message_templates")
 }
@@ -1988,8 +2034,12 @@ model PaymentClaim {
   kind           String             @db.VarChar(20)
   planId         String?            @db.Uuid
   priceOptionId  String?            @db.Uuid
-  /// What it cost when the member claimed (for staff to compare).
+  /// RENEW: the start date the member chose (null = after their current membership).
+  startDate      DateTime?          @db.Date
+  /// What it cost when the member claimed (for staff to compare); with creditToUse, what was left to pay.
   expectedAmount Int?
+  /// RENEW paid partly from credit: the credit it would use when claimed (re-applied at confirm). Null = no credit.
+  creditToUse    Int?
   /// What the member says they paid.
   amount         Int
   method         PaymentMethod
@@ -2089,33 +2139,33 @@ model TenantSaasSubscription {
 
 /// An invoice from GymPin to a gym.
 model SaasInvoice {
-  id           String    @id @default(uuid()) @db.Uuid
-  tenantId     String    @db.Uuid
-  number       String    @unique @db.VarChar(30)
-  planId       String    @db.Uuid
-  interval     String    @db.VarChar(10)
+  id             String    @id @default(uuid()) @db.Uuid
+  tenantId       String    @db.Uuid
+  number         String    @unique @db.VarChar(30)
+  planId         String    @db.Uuid
+  interval       String    @db.VarChar(10)
   /// RENEWAL (next period) | UPGRADE (difference for the rest of the period) | MANUAL
-  kind         String    @db.VarChar(20)
-  description  String
-  periodStart  DateTime  @db.Date
-  periodEnd    DateTime  @db.Date
-  subtotal     Int
+  kind           String    @db.VarChar(20)
+  description    String
+  periodStart    DateTime  @db.Date
+  periodEnd      DateTime  @db.Date
+  subtotal       Int
   /// The gym's lasting discount (discountPercent) on this invoice.
-  discountAmount Int     @default(0)
+  discountAmount Int       @default(0)
   /// Credit used from the gym's balance.
-  creditApplied Int      @default(0)
-  vatRate      Decimal   @default(0) @db.Decimal(5, 2)
-  vatAmount    Int       @default(0)
-  total        Int
-  amountPaid   Int       @default(0)
+  creditApplied  Int       @default(0)
+  vatRate        Decimal   @default(0) @db.Decimal(5, 2)
+  vatAmount      Int       @default(0)
+  total          Int
+  amountPaid     Int       @default(0)
   /// OPEN | PAID | VOID
-  status       String    @db.VarChar(10)
-  issuedOn     DateTime  @db.Date
-  dueOn        DateTime  @db.Date
-  paidAt       DateTime? @db.Timestamptz(3)
-  voidReason   String?
-  createdAt    DateTime  @default(now()) @db.Timestamptz(3)
-  updatedAt    DateTime  @updatedAt @db.Timestamptz(3)
+  status         String    @db.VarChar(10)
+  issuedOn       DateTime  @db.Date
+  dueOn          DateTime  @db.Date
+  paidAt         DateTime? @db.Timestamptz(3)
+  voidReason     String?
+  createdAt      DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime  @updatedAt @db.Timestamptz(3)
 
   tenant   Tenant        @relation(fields: [tenantId], references: [id])
   plan     SaasPlan      @relation(fields: [planId], references: [id])
@@ -2128,22 +2178,22 @@ model SaasInvoice {
 
 /// Money a gym paid GymPin: reported by the gym ("we paid", PENDING) or recorded by a platform admin.
 model SaasPayment {
-  id           String    @id @default(uuid()) @db.Uuid
-  tenantId     String    @db.Uuid
-  invoiceId    String    @db.Uuid
+  id           String        @id @default(uuid()) @db.Uuid
+  tenantId     String        @db.Uuid
+  invoiceId    String        @db.Uuid
   amount       Int
   method       PaymentMethod
-  reference    String?   @db.VarChar(120)
-  payerPhone   String?   @db.VarChar(20)
-  paidAt       DateTime  @db.Timestamptz(3)
+  reference    String?       @db.VarChar(120)
+  payerPhone   String?       @db.VarChar(20)
+  paidAt       DateTime      @db.Timestamptz(3)
   note         String?
   /// PENDING | CONFIRMED | REJECTED
-  status       String    @db.VarChar(10)
-  reportedById String?   @db.Uuid
-  decidedById  String?   @db.Uuid
-  decidedAt    DateTime? @db.Timestamptz(3)
+  status       String        @db.VarChar(10)
+  reportedById String?       @db.Uuid
+  decidedById  String?       @db.Uuid
+  decidedAt    DateTime?     @db.Timestamptz(3)
   rejectReason String?
-  createdAt    DateTime  @default(now()) @db.Timestamptz(3)
+  createdAt    DateTime      @default(now()) @db.Timestamptz(3)
 
   tenant  Tenant      @relation(fields: [tenantId], references: [id])
   invoice SaasInvoice @relation(fields: [invoiceId], references: [id])
@@ -2173,4 +2223,225 @@ model PlatformSetting {
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
 
   @@map("platform_settings")
+}
+
+// ---------- Gym page: gallery & posts ----------
+
+/// A photo in the gym's public gallery.
+model GymImage {
+  id        String   @id @default(uuid()) @db.Uuid
+  tenantId  String   @db.Uuid
+  path      String
+  caption   String?  @db.VarChar(160)
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@index([tenantId, sortOrder])
+  @@map("gym_images")
+}
+
+/// An announcement on the gym page (public) or the member page (members only).
+model GymPost {
+  id           String    @id @default(uuid()) @db.Uuid
+  tenantId     String    @db.Uuid
+  title        String    @db.VarChar(160)
+  /// Rich text: clean HTML from the allowlist in shared/rich-text (always sanitized on save).
+  content      String    @default("")
+  /// The article's cover photo (cards and the top of the post).
+  coverPath    String?
+  /// More photos shown with the post.
+  imagePaths   String[]  @default([])
+  /// Photos placed inside the content (<img data-image="name">); removed when the content drops them.
+  inlineImagePaths String[] @default([])
+  /// PUBLIC | MEMBERS
+  visibility   String    @default("PUBLIC") @db.VarChar(10)
+  pinned       Boolean   @default(false)
+  /// Shown from this moment (null = draft, not published).
+  publishAt    DateTime? @db.Timestamptz(3)
+  /// Hidden after this moment (e.g. "Closed Saturday" after Saturday).
+  expiresAt    DateTime? @db.Timestamptz(3)
+  authorId     String?   @db.Uuid
+  /// Taken down by a platform admin (reason shown to the gym).
+  hiddenAt     DateTime? @db.Timestamptz(3)
+  hiddenReason String?
+  createdAt    DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime  @updatedAt @db.Timestamptz(3)
+
+  tenant  Tenant          @relation(fields: [tenantId], references: [id])
+  reports GymPostReport[]
+
+  @@index([tenantId, publishAt])
+  @@map("gym_posts")
+}
+
+/// A visitor reported a post (platform admins review).
+model GymPostReport {
+  id         String    @id @default(uuid()) @db.Uuid
+  tenantId   String    @db.Uuid
+  postId     String    @db.Uuid
+  reason     String    @db.VarChar(500)
+  ip         String?   @db.VarChar(64)
+  resolvedAt DateTime? @db.Timestamptz(3)
+  createdAt  DateTime  @default(now()) @db.Timestamptz(3)
+
+  tenant Tenant  @relation(fields: [tenantId], references: [id])
+  post   GymPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@index([resolvedAt, createdAt])
+  @@map("gym_post_reports")
+}
+
+// ---------- Events (open days, hikes, competitions) ----------
+
+/// An event on the gym page / member page that people can sign up for.
+model GymEvent {
+  id             String    @id @default(uuid()) @db.Uuid
+  tenantId       String    @db.Uuid
+  title          String    @db.VarChar(160)
+  /// Plain text (line breaks kept); never HTML.
+  description    String
+  /// Free text place ("Mount Kigali, meet at the gate") and/or a branch.
+  location       String?   @db.VarChar(200)
+  branchId       String?   @db.Uuid
+  startsAt       DateTime  @db.Timestamptz(3)
+  endsAt         DateTime  @db.Timestamptz(3)
+  coverPath      String?
+  /// People (sign-ups + their guests); null = no limit.
+  capacity       Int?
+  /// Shown only ("pay at the gym"); 0 = free.
+  price          Int       @default(0)
+  /// After this moment no more sign-ups (default: when it starts).
+  signupDeadline DateTime? @db.Timestamptz(3)
+  /// Guests a person may bring (0 = just themselves).
+  maxGuests      Int       @default(0)
+  /// PUBLIC (gym page + member page) | MEMBERS (member page only)
+  visibility     String    @default("PUBLIC") @db.VarChar(10)
+  /// DRAFT | PUBLISHED | CANCELLED
+  status         String    @default("DRAFT") @db.VarChar(10)
+  cancelReason   String?
+  createdById    String?   @db.Uuid
+  createdAt      DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime  @updatedAt @db.Timestamptz(3)
+
+  tenant  Tenant        @relation(fields: [tenantId], references: [id])
+  branch  Branch?       @relation(fields: [branchId], references: [id])
+  signups EventSignup[]
+
+  @@index([tenantId, status, startsAt])
+  @@map("gym_events")
+}
+
+/// Someone signed up for an event (a visitor, a member, or added by staff).
+model EventSignup {
+  id          String    @id @default(uuid()) @db.Uuid
+  tenantId    String    @db.Uuid
+  eventId     String    @db.Uuid
+  /// Linked when the person is a member (signed up from the member page, or same phone).
+  memberId    String?   @db.Uuid
+  name        String    @db.VarChar(150)
+  phone       String    @db.VarChar(20)
+  email       String?   @db.VarChar(200)
+  /// Extra people they bring.
+  guests      Int       @default(0)
+  note        String?   @db.VarChar(500)
+  /// Language of their emails (en | rw | fr | sw): the page's language when they signed up; null = the member's, else the gym's default.
+  language    String?   @db.VarChar(5)
+  /// CONFIRMED | WAITLISTED | CANCELLED | ATTENDED | NO_SHOW
+  status      String    @db.VarChar(12)
+  /// PUBLIC | MEMBER | STAFF
+  source      String    @db.VarChar(10)
+  /// Visitors cancel with a private link (hash of its token).
+  cancelHash  String?   @unique @db.VarChar(64)
+  cancelledAt DateTime? @db.Timestamptz(3)
+  ip          String?   @db.VarChar(64)
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime  @updatedAt @db.Timestamptz(3)
+
+  tenant Tenant   @relation(fields: [tenantId], references: [id])
+  event  GymEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@index([eventId, status, createdAt])
+  @@map("event_signups")
+}
+
+/// A gym's earlier page address: it keeps working (the page answers with the current slug).
+model TenantSlugAlias {
+  slug      String   @id @db.VarChar(80)
+  tenantId  String   @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@map("tenant_slug_aliases")
+}
+
+// ---------- Member login (phone + code) — for the app and the web ----------
+// Keyed by phone, not by gym: one person may be a member at several gyms with the same number.
+
+/// A one-time login code sent to a phone (only its hash is stored).
+model MemberLoginCode {
+  id         String    @id @default(uuid()) @db.Uuid
+  phone      String    @db.VarChar(20)
+  codeHash   String    @db.VarChar(64)
+  /// SMS | WHATSAPP
+  channel    String    @db.VarChar(10)
+  expiresAt  DateTime  @db.Timestamptz(3)
+  attempts   Int       @default(0)
+  consumedAt DateTime? @db.Timestamptz(3)
+  ip         String?   @db.VarChar(64)
+  createdAt  DateTime  @default(now()) @db.Timestamptz(3)
+
+  @@index([phone, createdAt])
+  @@map("member_login_codes")
+}
+
+/// A signed-in device of a member (phone app or browser).
+model MemberSession {
+  id               String    @id @default(uuid()) @db.Uuid
+  tokenHash        String    @unique @db.VarChar(64)
+  phone            String    @db.VarChar(20)
+  /// The membership (gym) shown by default.
+  selectedMemberId String?   @db.Uuid
+  deviceName       String?   @db.VarChar(120)
+  /// ios | android | web
+  platform         String?   @db.VarChar(10)
+  ip               String?   @db.VarChar(64)
+  userAgent        String?   @db.VarChar(300)
+  createdAt        DateTime  @default(now()) @db.Timestamptz(3)
+  lastUsedAt       DateTime  @default(now()) @db.Timestamptz(3)
+  expiresAt        DateTime  @db.Timestamptz(3)
+  revokedAt        DateTime? @db.Timestamptz(3)
+
+  pushDevices PushDevice[]
+
+  @@index([phone])
+  @@map("member_sessions")
+}
+
+/// A phone that receives app notifications (Expo push token). Belongs to one signed-in session
+/// (member or staff), so signing out or revoking the session stops notifications to it.
+model PushDevice {
+  id              String    @id @default(uuid()) @db.Uuid
+  /// ExponentPushToken[…]
+  token           String    @unique @db.VarChar(200)
+  /// ios | android
+  platform        String    @db.VarChar(10)
+  memberSessionId String?   @db.Uuid
+  sessionId       String?   @db.Uuid
+  /// Set when Expo says the app was uninstalled / notifications turned off (DeviceNotRegistered).
+  disabledAt      DateTime? @db.Timestamptz(3)
+  lastError       String?   @db.VarChar(200)
+  lastSentAt      DateTime? @db.Timestamptz(3)
+  createdAt       DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime  @updatedAt @db.Timestamptz(3)
+
+  memberSession MemberSession? @relation(fields: [memberSessionId], references: [id], onDelete: Cascade)
+  session       Session?       @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([memberSessionId])
+  @@index([sessionId])
+  @@map("push_devices")
 }

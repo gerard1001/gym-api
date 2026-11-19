@@ -20,6 +20,8 @@ import { BranchesService } from '../branches/branches.service';
 import { MailService } from '../mail/mail.service';
 import { inviteCode, staffInvitation, staffJoined } from '../mail/emails';
 import { maskEmail } from '../mail/mail.service';
+import { gymBrand } from '../mail/brand';
+import { staffLanguage, tenantLanguage } from '../mail/language';
 import { randomInt, timingSafeEqual } from 'node:crypto';
 import { Logger } from '@nestjs/common';
 import { fromDbDate, toDbDate } from '../common/db-dates';
@@ -145,7 +147,7 @@ export class StaffService {
     const mail = await this.mail.send({
       to: { email: invitation.email },
       category: 'staff-invitation',
-      ...staffInvitation({ gymName: tenant.name, inviterName: ctx().userName ?? null, role: invitation.role, branchName: branch?.name ?? null, url: inviteUrl, expiresAt: invitation.expiresAt, hasAccount: !!user }),
+      ...staffInvitation({ language: await this.inviteeLanguage(user, tenant.id), brand: await gymBrand(this.prisma.system, tenant.id), gymName: tenant.name, inviterName: ctx().userName ?? null, role: invitation.role, branchName: branch?.name ?? null, url: inviteUrl, expiresAt: invitation.expiresAt, hasAccount: !!user }),
     });
     return {
       id: invitation.id,
@@ -298,7 +300,9 @@ export class StaffService {
     });
     if (!count) throw new AppError('CODE_RECENTLY_SENT', 'A code was just sent — check your email', HttpStatus.TOO_MANY_REQUESTS, { retryAfterSeconds: CODE_RESEND_SECONDS });
     if (process.env.NODE_ENV !== 'production') this.logger.log(`[dev only] invitation code for ${inv.email}: ${code}`);
-    const sent = await this.mail.send({ to: { email: inv.email }, category: 'invite-code', ...inviteCode(inv.tenant.name, code, CODE_TTL_MINUTES) });
+    const invitee = await this.prisma.system.user.findUnique({ where: { email: inv.email }, select: { id: true, language: true } });
+    const language = await this.inviteeLanguage(invitee, inv.tenantId);
+    const sent = await this.mail.send({ to: { email: inv.email }, category: 'invite-code', ...inviteCode(inv.tenant.name, code, CODE_TTL_MINUTES, language) });
     if (!sent.sent && this.mail.enabled) {
       // Let them try again straight away.
       await this.prisma.system.invitation.update({ where: { id: inv.id }, data: { codeSentAt: null, codeSends: { decrement: 1 } } });
@@ -324,21 +328,26 @@ export class StaffService {
     });
   }
 
+  /** An invitee with an account gets their own language; someone new gets the gym's. */
+  private inviteeLanguage(user: { id: string; language: string | null } | null, tenantId: string) {
+    return user ? staffLanguage(this.prisma.system, user, tenantId) : tenantLanguage(this.prisma.system, tenantId);
+  }
+
   /** Tell the owners and the inviter that someone joined (never fails the join). */
   private async notifyJoined(inv: { tenantId: string; invitedById: string; role: string; branchId: string | null; tenant: { name: string } }, joined: { id: string; fullName: string; email: string }) {
     try {
       const [owners, inviter, branch] = await Promise.all([
-        this.prisma.system.staffMembership.findMany({ where: { tenantId: inv.tenantId, role: 'OWNER', status: 'ACTIVE' }, include: { user: { select: { id: true, email: true, fullName: true } } } }),
-        this.prisma.system.user.findUnique({ where: { id: inv.invitedById }, select: { id: true, email: true, fullName: true } }),
+        this.prisma.system.staffMembership.findMany({ where: { tenantId: inv.tenantId, role: 'OWNER', status: 'ACTIVE' }, include: { user: { select: { id: true, email: true, fullName: true, language: true } } } }),
+        this.prisma.system.user.findUnique({ where: { id: inv.invitedById }, select: { id: true, email: true, fullName: true, language: true } }),
         inv.branchId ? this.prisma.system.branch.findUnique({ where: { id: inv.branchId }, select: { name: true } }) : null,
       ]);
-      const to = new Map<string, { email: string; fullName: string }>();
+      const to = new Map<string, { id: string; email: string; fullName: string; language: string | null }>();
       for (const u of [...owners.map((o) => o.user), ...(inviter ? [inviter] : [])]) if (u.id !== joined.id) to.set(u.id, u);
       for (const u of to.values()) {
         await this.mail.send({
           to: { email: u.email, name: u.fullName },
           category: 'staff-joined',
-          ...staffJoined({ recipientName: u.fullName, gymName: inv.tenant.name, name: joined.fullName, email: joined.email, role: inv.role, branchName: branch?.name ?? null, staffUrl: `${config.webOrigin}/staff` }),
+          ...staffJoined({ language: await staffLanguage(this.prisma.system, u, inv.tenantId), recipientName: u.fullName, gymName: inv.tenant.name, name: joined.fullName, email: joined.email, role: inv.role, branchName: branch?.name ?? null, staffUrl: `${config.webOrigin}/staff` }),
         });
       }
     } catch (e) {

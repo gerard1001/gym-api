@@ -7,9 +7,12 @@
  * (src/common/response-contract.ts), so a change on either side fails the backend typecheck.
  */
 import type { CalendarDate } from './dates';
+import type { Language } from './languages';
+import type { ContactTopic } from './schemas';
 import type {
   ReminderTrigger,
   MessageChannel,
+  OutboundChannel,
   MessagePurpose,
   MessageStatus,
   TaskPriority,
@@ -68,6 +71,7 @@ import type {
 import type { Permission, StaffRole } from './permissions';
 import type { OverlapResolution, RevenueGrouping } from './schemas';
 import type { TemplateKey, TemplatePlaceholder } from './message-templates';
+import type { EventSignupStatus, EventStatus, GymAmenity, PostVisibility } from './gym-page';
 import type { SaasArea, SaasBillingMode, SaasFeature, SaasFreeAccess, SaasInterval, SaasLimit, SaasRestrictions, SaasStatus } from './saas';
 
 /** ISO 8601 timestamp, e.g. "2026-11-11T08:30:00.000Z". */
@@ -125,6 +129,8 @@ export interface MeResponse {
     emailVerifiedAt: IsoDateTime | null;
     phoneVerifiedAt: IsoDateTime | null;
     isPlatformAdmin: boolean;
+    /** Language of GymPin's emails to them; null = English. */
+    language: Language | null;
   };
   /** The gym this session works in; null when signed in without one. */
   tenant: {
@@ -149,6 +155,72 @@ export interface MeResponse {
   gymPlan: GymPlanSummary | null;
   /** Gyms the user can switch to; `permissions` is a count. */
   gyms: { id: string; name: string; role: StaffRole; permissions: number }[];
+  /**
+   * Gyms they work at that GymPin stopped (SUSPENDED) or archived (DEACTIVATED), so the app can say
+   * why instead of "no gyms". Deleted gyms are left out. since: null for gyms stopped before 2026-12.
+   */
+  unavailableGyms: { id: string; name: string; status: 'SUSPENDED' | 'DEACTIVATED'; reason: string | null; since: IsoDateTime | null }[];
+}
+
+/** GET /admin/stats (platform admin overview). Gym counts per status; a status with no gyms is absent. */
+export interface AdminStats {
+  gyms: Partial<Record<TenantStatus, number>>;
+  newGymsLast30Days: number;
+  /** Not archived, across all gyms. */
+  members: number;
+  /** Active staff memberships across all gyms. */
+  staff: number;
+  /** Completed payments recorded in the last 30 days, across all gyms. */
+  paymentsLast30Days: number;
+}
+
+/** A message from the public contact form (GET /admin/messages, PATCH /admin/messages/:id). */
+export interface AdminContactMessage {
+  id: string;
+  name: string;
+  email: string;
+  phone: string | null;
+  gymName: string | null;
+  topic: ContactTopic;
+  message: string;
+  status: 'NEW' | 'HANDLED';
+  handledAt: IsoDateTime | null;
+  createdAt: IsoDateTime;
+}
+
+/** GET /admin/messages?status=NEW|HANDLED: newest first, at most 200; unread counts all NEW ones. */
+export interface AdminContactMessageList {
+  items: AdminContactMessage[];
+  unread: number;
+}
+
+/** A gym's state as the platform admin manages it (PATCH /admin/tenants/:id and the calls below). */
+export interface AdminGymLifecycle {
+  id: string;
+  name: string;
+  status: TenantStatus;
+  statusReason: string | null;
+  statusChangedAt: IsoDateTime | null;
+  /** A planned stop (owner warned): becomes `status` at pendingStatusAt. */
+  pendingStatus: TenantStatus | null;
+  pendingStatusAt: IsoDateTime | null;
+  pendingReason: string | null;
+  /** Permanent deletion is scheduled for this moment (archived gyms; cancellable until then). */
+  deleteAt: IsoDateTime | null;
+  deletionReason: string | null;
+  /** Deleted: only the name (and GymPin's billing records) remain. */
+  deletedAt: IsoDateTime | null;
+}
+
+/** GET /admin/tenants?status */
+export interface AdminGymRow extends AdminGymLifecycle {
+  email: string;
+  phone: string;
+  currency: string;
+  timezone: string;
+  createdAt: IsoDateTime;
+  owner: { fullName: string; email: string } | null;
+  counts: { members: number; staff: number; payments: number };
 }
 
 /** GET /auth/sessions */
@@ -198,6 +270,12 @@ export interface TenantSettings {
   checkInOutsideHours: DoorPolicy;
   /** Minutes before opening that already count as open. Default 15. */
   checkInGraceMinutes: number;
+  /** Automatic messages go as app notifications to members with the GymPin app. Default true. */
+  pushFirst: boolean;
+  /** Members without their own language get messages in this one. Default en. */
+  defaultLanguage: Language;
+  /** GymPin plans to suspend (SUSPENDED) or close (DEACTIVATED) the gym at `at`: show a banner to staff. */
+  plannedStop: { status: 'SUSPENDED' | 'DEACTIVATED'; at: IsoDateTime; reason: string | null } | null;
   /** How members pay the gym directly (member page); null = not set. */
   paymentDetails: GymPaymentDetails | null;
   logoUrl: string | null;
@@ -301,9 +379,92 @@ export interface PublicGymDetail extends Coordinates {
   openingHours: string | null;
   currency: string;
   logoUrl: string | null;
+  coverUrl: string | null;
+  /** Accent colour for the page (null = GymPin default). */
+  brandColor: string | null;
+  /** GYM_AMENITIES keys; GYM_AMENITY_LABELS has the names. */
+  amenities: GymAmenity[];
+  /** Activities / specialties tags. */
+  activities: string[];
+  socialLinks: GymSocialLinks;
+  gallery: { url: string; caption: string | null }[];
+  trainers: { name: string; jobTitle: string | null; bio: string | null; specialties: string[]; photoUrl: string | null }[];
+  /** Classes in the next 7 days. */
+  timetable: PublicClassSession[];
+  /** Latest 3 public posts (pinned first). */
+  posts: PublicGymPostCard[];
+  postsTotal: number;
+  /** Next 3 public events. */
+  events: PublicGymEvent[];
   /** Empty when the gym hides prices. */
   plans: PublicPlan[];
   showPrices: boolean;
+}
+
+export interface GymSocialLinks {
+  instagram?: string | null;
+  facebook?: string | null;
+  tiktok?: string | null;
+  x?: string | null;
+  youtube?: string | null;
+  website?: string | null;
+  /** WhatsApp number (E.164) visitors can message. */
+  whatsapp?: string | null;
+}
+
+export interface PublicClassSession {
+  className: string;
+  color: string | null;
+  startsAt: IsoDateTime;
+  endsAt: IsoDateTime;
+  trainerName: string | null;
+  branchName: string | null;
+  /** null = no limit. */
+  spotsLeft: number | null;
+}
+
+/** A post on a card (lists): title, excerpt and cover, no content. Open it for the article. */
+export interface PublicGymPostCard {
+  id: string;
+  title: string;
+  /** About 200 characters of plain text, cut at a word. */
+  excerpt: string;
+  cover: { name: string; url: string } | null;
+  visibility: PostVisibility;
+  pinned: boolean;
+  publishAt: IsoDateTime | null;
+  expiresAt: IsoDateTime | null;
+  createdAt: IsoDateTime;
+}
+
+/**
+ * A whole post (GET /public/gyms/:slug/posts/:id, GET /portal/posts/:id). content is clean HTML,
+ * safe to render as is: p, br, h2, h3, strong, em, u, s, a (target="_blank",
+ * rel="noopener noreferrer nofollow"), ul, ol, li, blockquote, hr; images as
+ * <img src="…" data-image="name" alt="…" loading="lazy"> (src made for this reader); videos as
+ * <div data-youtube-video="" data-video="youtube:ID"><iframe src="https://www.youtube-nocookie.com/embed/ID" …></iframe></div>
+ * (or data-vimeo-video / vimeo:ID with player.vimeo.com). text is plain text without images or videos.
+ */
+export interface PublicGymPost extends PublicGymPostCard {
+  content: string;
+  text: string;
+  /** More photos shown with the article (up to 4). */
+  images: { name: string; url: string }[];
+}
+
+/** POST /page/posts/:id/inline-images: put <img data-image="{name}" alt="…"> in the content. */
+export interface PostInlineImage {
+  name: string;
+  /** Show it in the editor now (on load, content images carry their own src). */
+  url: string;
+}
+
+/** GET /public/gyms/:slug/posts?page */
+export interface PublicGymPosts {
+  items: PublicGymPostCard[];
+  total: number;
+  page: number;
+  pageSize: number;
 }
 
 /** GET /public/gyms/:slug/promotions */
@@ -452,6 +613,8 @@ export interface MemberDetail {
   address: string | null;
   emergencyContactName: string | null;
   emergencyContactPhone: string | null;
+  /** Language of their messages; null = the gym's default. */
+  language: Language | null;
   photoUrl: string | null;
   registrationDate: CalendarDate;
   registrationSource: RegistrationSource;
@@ -669,7 +832,7 @@ export interface InvoicePaid {
 
 /** GET /invoices/:id/document: ready-to-print invoice; `*Label` fields are formatted money ("RWF 30,000"). */
 export interface InvoiceDocument {
-  gym: { name: string; address: string | null; phone: string; email: string; logoUrl: string | null };
+  gym: { name: string; address: string | null; phone: string; email: string; logoUrl: string | null; brandColor: string | null };
   /** Null while DRAFT (print as "Draft"). */
   invoiceNumber: string | null;
   state: InvoiceState;
@@ -1313,6 +1476,14 @@ export interface SalePricing {
   notApplied: (PricingLineSource & { reason: DiscountSkipReason; message: string })[];
 }
 
+/** A membership's dates, for showing which days are already covered. */
+export interface TakenRange {
+  id: string;
+  planName: string;
+  startDate: CalendarDate;
+  endDate: CalendarDate;
+}
+
 /** POST /members/:memberId/subscriptions/preview */
 export interface SubscriptionPreview {
   kind: SubscriptionKind;
@@ -1366,16 +1537,54 @@ export interface SubscriptionPreview {
   stacked: boolean;
   hasUpcoming: boolean;
   currentValidUntil: CalendarDate | null;
+  /**
+   * The member's memberships that are not over yet (current and coming), oldest first. A date
+   * picker greys these days out; a start inside a gap is fine as long as the whole new range fits.
+   */
+  takenRanges: TakenRange[];
+  /** The day after everything already sold (or today): a start date that never overlaps. */
+  firstFreeDate: CalendarDate;
   payer: 'MEMBER' | 'ACCOUNT';
   billingAccount: { id: string; name: string; payerType: PayerType } | null;
   memberGroupId: string | null;
   branchId: string | null;
+  /**
+   * The payer's credit and what `useCredit: true` would do with it: what they already owe is
+   * settled first, then this membership. Show "Use credit" only when `available > 0`.
+   */
+  credit: SaleCreditOutlook;
 }
 
-/** POST /members/:memberId/subscriptions. `payment` is set when the sale included one. */
+export interface SaleCreditOutlook {
+  /** Usable credit (money kept for a pending refund is left out). */
+  available: number;
+  /** What the payer owes on their other memberships. */
+  alreadyOwed: number;
+  /** Credit that would go to `alreadyOwed`. */
+  toAlreadyOwed: number;
+  /** Credit that would go to this membership; the rest of its price is paid at the desk. */
+  toThis: number;
+  /** Credit still left after the sale. */
+  left: number;
+}
+
+/** What `useCredit` did with the payer's credit. */
+export interface SaleCreditUsed {
+  amount: number;
+  onThisMembership: number;
+  onAlreadyOwed: number;
+  /** Receipt the credit came from, and the membership it now pays for. */
+  allocations: { receiptNumber: string; subscriptionId: string; planName: string; amount: number }[];
+}
+
+/**
+ * POST /members/:memberId/subscriptions. `payment` is set when the sale included one;
+ * `creditUsed` when it was sent with `useCredit: true` (null otherwise, or for a free membership).
+ */
 export interface SubscriptionCreated extends SubscriptionSummary {
   discounts: SalePricing;
   payment: PaymentDetail | null;
+  creditUsed: SaleCreditUsed | null;
 }
 
 // ---------- Front desk: payments ----------
@@ -1387,7 +1596,8 @@ export interface PaymentCreated extends PaymentDetail {
 
 /** GET /payments/:id/receipt: ready-to-print text; labels are already formatted in the gym's currency. */
 export interface PaymentReceipt {
-  gym: { name: string; address: string | null; phone: string; email: string; logoUrl: string | null };
+  /** brandColor: the gym's accent for the printed receipt (null = default). */
+  gym: { name: string; address: string | null; phone: string; email: string; logoUrl: string | null; brandColor: string | null };
   receiptNumber: string;
   status: PaymentRecordStatus;
   paidAt: IsoDateTime;
@@ -1673,6 +1883,8 @@ export interface AttendanceReport {
   byHour: { hour: number; visits: number }[];
   /** Monday first. */
   byWeekday: { day: string; visits: number }[];
+  /** Busy times: visits per weekday (1 = Monday … 7 = Sunday) and hour (gym time); only non-zero cells. */
+  heatmap: { weekday: number; hour: number; visits: number }[];
 }
 
 /** GET /reports/inactive-members?days=14 (members.view): covered today, no visit for `days` days or never. */
@@ -1746,6 +1958,8 @@ export interface ClassTimetable {
 /** POST /classes/:id/sessions */
 export interface ClassSessionsCreated {
   created: number;
+  /** Already on the timetable (same class, day and time), not created again. */
+  skipped: number;
   sessions: ClassSession[];
 }
 
@@ -2078,7 +2292,10 @@ export interface MessagingStatus {
   /** Images can be sent on WhatsApp (show "Send QR code on WhatsApp"). Needs PUBLIC_API_URL with Twilio. */
   images: boolean;
   dailyLimit: number;
+  /** WhatsApp + SMS sent today (app notifications are free and not counted). */
   sentToday: number;
+  /** App notifications: "expo", or "log" (only written to the server log). */
+  push: { provider: 'expo' | 'log'; pushFirst: boolean; membersWithApp: number };
 }
 
 /** GET / PUT /members/:id/consents — always both channels. */
@@ -2096,7 +2313,8 @@ export interface MemberConsent {
 export interface OutboundMessage {
   id: string;
   member: MemberRef | null;
-  channel: MessageChannel;
+  /** PUSH = GymPin app notification (`to` is the member's phone). */
+  channel: OutboundChannel;
   purpose: MessagePurpose;
   to: string;
   body: string | null;
@@ -2162,6 +2380,8 @@ export interface MessageTemplate {
   whatsappContentSid: string | null;
   /** Placeholder for each WhatsApp variable in order ({{1}}, {{2}}…). */
   whatsappVariables: TemplatePlaceholder[] | null;
+  /** The language of this text (built-ins: the one listed; custom: one entry per name and language). */
+  language: Language;
   description: string | null;
   /** Built-ins: changed by the gym (DELETE /message-templates/:key resets to defaultBody). */
   isCustomized: boolean;
@@ -2172,7 +2392,9 @@ export interface MessageTemplate {
 
 /** GET /message-templates; also PUT / DELETE /message-templates/:key. */
 export interface MessageTemplateList {
-  /** Always all 8, in a fixed order. */
+  /** The language the built-ins are shown in (?language=, default the gym's). */
+  language: Language;
+  /** Always all built-ins, in a fixed order. */
   builtins: MessageTemplate[];
   custom: MessageTemplate[];
 }
@@ -2262,9 +2484,13 @@ export interface PortalClaim {
   id: string;
   kind: 'RENEW' | 'BALANCE';
   planName: string | null;
+  /** RENEW: the start date they chose; null = after their current membership. */
+  startDate: CalendarDate | null;
   amount: number;
-  /** What it cost when they sent it. */
+  /** What it cost when they sent it (with creditToUse: what was left to pay). */
   expectedAmount: number | null;
+  /** Part paid from their credit (applied when the gym confirms); null = none. */
+  creditToUse: number | null;
   method: PaymentMethod;
   /** Transaction ID; null for a plain transfer to a number. */
   reference: string | null;
@@ -2282,13 +2508,19 @@ export interface PortalClaim {
  * Errors: 404 LINK_INVALID / LINK_EXPIRED ("Ask the gym for a new one").
  */
 export interface PortalMe {
-  gym: { name: string; phone: string; email: string; address: string | null; currency: string };
+  /** logoUrl / coverUrl are signed links valid about an hour (refetch /portal/me to renew). brandColor: accent for the page. */
+  gym: { name: string; phone: string; email: string; address: string | null; currency: string; logoUrl: string | null; coverUrl: string | null; brandColor: string | null };
   member: { fullName: string; memberNumber: string; phone: string; archived: boolean };
   membership: { status: MembershipStatus; validUntil: CalendarDate | null; daysLeft: number | null; currentPlan: string | null };
   /** Latest 5 (not cancelled). */
   memberships: { planName: string; priceOptionName: string | null; startDate: CalendarDate; endDate: CalendarDate; state: SubscriptionState; price: number; amountPaid: number; balance: number }[];
   /** Owed on their own memberships. */
   balance: number;
+  /**
+   * Money the gym holds for them (overpaid, a cancelled membership…), used on their next
+   * membership after what they owe. Credit kept for a refund waiting for approval is left out.
+   */
+  credit: { available: number };
   /** Latest 5. */
   payments: { receiptNumber: string; amount: number; method: PaymentMethod; paidAt: IsoDateTime; paidOn: CalendarDate }[];
   /** Latest 10 "I paid" claims. */
@@ -2310,9 +2542,12 @@ export interface PortalPlan {
 }
 
 /**
- * POST /portal/preview {planId | priceOptionId, promotionCode?}: price and dates as the desk would
- * sell it today (starts after the current membership). 400 PLAN_NOT_AVAILABLE for non-public plans;
- * PROMOTION_CODE_INVALID for an unknown code (discounts.notApplied says why a code does not apply).
+ * POST /portal/preview {planId | priceOptionId, promotionCode?, startDate?}: price and dates.
+ * Without startDate it starts after their current membership. With one (today … latestStartDate)
+ * the whole range must be free, else 409 OVERLAP { overlapsWith, firstFreeDate }; a day before
+ * today or too far ahead is 400 VALIDATION_FAILED (fieldErrors.startDate). Send the same startDate
+ * with POST /portal/claims. 400 PLAN_NOT_AVAILABLE for non-public plans; PROMOTION_CODE_INVALID
+ * for an unknown code (discounts.notApplied says why a code does not apply).
  */
 export interface PortalPreview {
   planName: string;
@@ -2324,6 +2559,30 @@ export interface PortalPreview {
   /** What to pay. */
   price: number;
   discounts: SalePricing;
+  /** Their memberships not over yet (current and coming): grey these days out in the date picker. */
+  takenRanges: TakenRange[];
+  /** The day after everything they have (or today): always free. */
+  firstFreeDate: CalendarDate;
+  /** Last day they may choose as a start (today + 90 days). */
+  latestStartDate: CalendarDate;
+  /**
+   * Their credit and what using it would do (what they already owe is settled first).
+   * toThis === price: POST /portal/renew-with-credit, nothing to pay. 0 < toThis < price:
+   * POST /portal/claims with useCredit: true and amount = price − toThis.
+   */
+  credit: SaleCreditOutlook;
+}
+
+/**
+ * POST /portal/renew-with-credit. 409 CREDIT_NOT_ENOUGH { credit: SaleCreditOutlook } when the
+ * credit no longer covers it (nothing saved), PRICE_CHANGED { price }, NOTHING_TO_PAY (free plan),
+ * CLAIMS_OFF; plus the preview's errors (OVERLAP, PLAN_NOT_AVAILABLE, …).
+ */
+export interface PortalCreditRenewal {
+  membership: { id: string; planName: string; priceOptionName: string | null; startDate: CalendarDate; endDate: CalendarDate; price: number; amountPaid: number; balance: number };
+  creditUsed: SaleCreditUsed;
+  /** Credit still left after it. */
+  creditLeft: number;
 }
 
 /**
@@ -2337,8 +2596,16 @@ export interface PaymentClaim {
   planId: string | null;
   priceOptionId: string | null;
   planName: string | null;
+  /** RENEW: the start date the member chose; null = after their current membership. Confirm can change it (startDate). */
+  startDate: CalendarDate | null;
   promotionCode: string | null;
   expectedAmount: number | null;
+  /**
+   * RENEW partly paid from credit: the credit it would use when the member sent it ("10,000 from
+   * credit + 5,000 MoMo"). Confirming applies their credit then (what they already owe first);
+   * the payment pays the rest. Null = no credit.
+   */
+  creditToUse: number | null;
   amount: number;
   mismatch: boolean;
   method: PaymentMethod;
@@ -2614,4 +2881,456 @@ export interface SaasModeResult {
   previous: SaasBillingMode;
   /** Gyms that started a fresh trial (when turned ON). */
   gymsStarted: number;
+}
+
+// ---------- Calendars & live displays ----------
+
+/** A day on the member calendar. */
+export type MemberDayState = 'COVERED' | 'FROZEN' | 'NONE';
+
+/**
+ * GET /members/:id/calendar?from&to (members.view). One entry per day (month grid or a year
+ * heatmap), the memberships behind them, and what happened (visits, classes, payments).
+ */
+export interface MemberCalendar {
+  from: CalendarDate;
+  to: CalendarDate;
+  today: CalendarDate;
+  member: { id: string; fullName: string; registrationDate: CalendarDate };
+  /** Memberships overlapping the range (not cancelled), oldest first. colorIndex: stable per membership for colouring. */
+  memberships: {
+    id: string;
+    colorIndex: number;
+    planName: string;
+    priceOptionName: string | null;
+    pricingKind: PricingKind;
+    state: SubscriptionState;
+    startDate: CalendarDate;
+    endDate: CalendarDate;
+    price: number;
+    amountPaid: number;
+    balance: number;
+    visitLimit: number | null;
+    visitsUsed: number;
+    visitsLeft: number | null;
+  }[];
+  freezes: { id: string; subscriptionId: string; startDate: CalendarDate; endDate: CalendarDate | null; reason: string | null; status: 'ACTIVE' | 'ENDED' }[];
+  days: {
+    date: CalendarDate;
+    /** COVERED by a membership, FROZEN (paused), or NONE. */
+    state: MemberDayState;
+    /** Memberships covering the day (usually one). */
+    membershipIds: string[];
+    /** A covering membership still has money owing. */
+    owing: boolean;
+    /** Allowed check-ins / refused attempts / class bookings that day. */
+    visits: number;
+    refused: number;
+    classes: number;
+    /** Money received that day. */
+    paid: number;
+  }[];
+  visits: { id: string; checkedInAt: IsoDateTime; date: CalendarDate; allowed: boolean; status: string; message: string; branchName: string | null; method: AttendanceMethod }[];
+  /** Class bookings: `id` is the booking, `sessionId` its session (for Came / No-show / Cancel). */
+  classes: { id: string; sessionId: string; date: CalendarDate; startsAt: IsoDateTime; className: string; color: string | null; status: BookingStatus }[];
+  payments: { id: string; date: CalendarDate; paidAt: IsoDateTime; amount: number; method: PaymentMethod; receiptNumber: string }[];
+  summary: {
+    coveredDays: number;
+    frozenDays: number;
+    /** Days since joining (in range) with no membership. */
+    uncoveredDays: number;
+    visits: number;
+    /** Days with at least one visit. */
+    visitDays: number;
+    refused: number;
+    paid: number;
+    /** Last day covered without a gap from today (queued renewals count); null if not covered today. */
+    coveredUntil: CalendarDate | null;
+    /** Days from today until coveredUntil (0 = last day today); null if not covered. */
+    daysLeft: number | null;
+  };
+}
+
+/**
+ * GET /calendar/renewals?from&to&branchId (members.view): who is due when. expectedAmount and
+ * price are null without payments.view.
+ */
+export interface RenewalsCalendar {
+  from: CalendarDate;
+  to: CalendarDate;
+  days: { date: CalendarDate; ending: number; renewed: number; notRenewed: number; expectedAmount: number | null }[];
+  /** Every membership ending in the range, by end date. */
+  items: {
+    subscriptionId: string;
+    endDate: CalendarDate;
+    member: MemberRef & { phone: string };
+    planName: string;
+    price: number | null;
+    /** The member already has a membership after this one. */
+    renewed: boolean;
+    /** Still owing on this membership. */
+    balance: number | null;
+  }[];
+  totals: { ending: number; renewed: number; notRenewed: number; expectedAmount: number | null };
+}
+
+/** GET /attendance/now?hours=2&branchId (members.view): who is in the gym now (checked in, not checked out). */
+export interface AttendanceNow {
+  hours: number;
+  total: number;
+  byBranch: { branchId: string | null; branchName: string | null; count: number }[];
+  items: { attendanceId: string; member: MemberRef & { photoUrl: string | null }; checkedInAt: IsoDateTime; minutesIn: number; branchName: string | null; status: string }[];
+}
+
+/**
+ * GET /search?q (at least 2 characters): the top-bar search. Members are ranked by relevance
+ * (fuzzy names, member number, phone in any format, email). A section is null when the caller
+ * cannot see it (members.view / payments.view).
+ */
+export interface GlobalSearch {
+  q: string;
+  /** Up to 6, best first. */
+  members: MemberListItem[] | null;
+  /** Receipt number or transaction ID; newest first. */
+  payments:
+    | {
+        id: string;
+        receiptNumber: string;
+        reference: string | null;
+        amount: number;
+        method: PaymentMethod;
+        status: PaymentRecordStatus;
+        paidAt: IsoDateTime;
+        payer: { kind: 'MEMBER' | 'ACCOUNT'; id: string; name: string } | null;
+      }[]
+    | null;
+  invoices: { id: string; invoiceNumber: string | null; status: InvoiceStatus; total: number; payerName: string | null }[] | null;
+  groups: { id: string; name: string; groupType: GroupType }[] | null;
+  /** Billing accounts (companies, group organisers). */
+  payers: { id: string; name: string; payerType: PayerType }[] | null;
+}
+
+// ---------- Gym page (editor) ----------
+
+/** GET /page (page.manage): everything the "My gym page" editor shows. Image URLs are staff URLs (/api/files/…). */
+export interface GymPageEditor {
+  slug: string;
+  isListed: boolean;
+  publicUrl: string;
+  /** Earlier addresses that still lead to the page (newest first). */
+  oldAddresses: string[];
+  logoUrl: string | null;
+  coverUrl: string | null;
+  amenities: GymAmenity[];
+  activities: string[];
+  socialLinks: GymSocialLinks;
+  brandColor: string | null;
+  gallery: { id: string; url: string; caption: string | null; sortOrder: number }[];
+  /** Every active staff member, with their page card. */
+  trainers: { staffId: string; name: string; role: StaffRole; jobTitle: string | null; showOnPage: boolean; publicBio: string | null; specialties: string[]; photoUrl: string | null }[];
+  posts: { published: number; scheduled: number; drafts: number; hidden: number };
+}
+
+/** DRAFT (no publishAt) · SCHEDULED (publishAt later) · PUBLISHED · EXPIRED (expiresAt passed) · HIDDEN (taken down by GymPin). */
+export type GymPostStatus = 'DRAFT' | 'SCHEDULED' | 'PUBLISHED' | 'EXPIRED' | 'HIDDEN';
+
+/** A post card for staff (GET /page/posts) and members (GET /portal/posts). */
+export interface GymPostCard extends PublicGymPostCard {
+  status: GymPostStatus;
+  /** Why GymPin took it down (HIDDEN). */
+  hiddenReason: string | null;
+  updatedAt: IsoDateTime;
+}
+
+/** A whole post in the editor (GET/POST/PATCH /page/posts…) and for a member (GET /portal/posts/:id). */
+export interface GymPostInfo extends PublicGymPost {
+  status: GymPostStatus;
+  /** Why GymPin took it down (HIDDEN). */
+  hiddenReason: string | null;
+  updatedAt: IsoDateTime;
+}
+
+/** GET /page/posts?status */
+export interface GymPostList {
+  items: GymPostCard[];
+  total: number;
+}
+
+/** GET /admin/post-reports (platform admin): reported posts. */
+export interface GymPostReportInfo {
+  id: string;
+  reason: string;
+  createdAt: IsoDateTime;
+  resolvedAt: IsoDateTime | null;
+  gym: { id: string; name: string; slug: string };
+  post: GymPostInfo;
+}
+
+// ---------- Events ----------
+
+/** An event as visitors and members see it. Plain-text description: render line breaks, never HTML. */
+export interface PublicGymEvent {
+  id: string;
+  title: string;
+  description: string;
+  location: string | null;
+  branchName: string | null;
+  startsAt: IsoDateTime;
+  endsAt: IsoDateTime;
+  coverUrl: string | null;
+  /** 0 = free; otherwise "pay at the gym". */
+  price: number;
+  capacity: number | null;
+  /** null = no limit. */
+  spotsLeft: number | null;
+  /** New sign-ups go on the waitlist. */
+  full: boolean;
+  /** Published and before the deadline. */
+  signupOpen: boolean;
+  signupDeadline: IsoDateTime;
+  /** Guests each person may bring. */
+  maxGuests: number;
+  visibility: PostVisibility;
+}
+
+/** GET /public/gyms/:slug/events/:id */
+export interface PublicGymEventDetail extends PublicGymEvent {
+  /** Show "Cancelled" instead of the sign-up form. */
+  cancelled: boolean;
+}
+
+/**
+ * POST /public/gyms/:slug/events/:id/signups: CONFIRMED (a place) or WAITLISTED. cancelUrl is the
+ * private "I can't come" link (also emailed when an email was given). Errors: 409 ALREADY_SIGNED_UP,
+ * SIGNUP_CLOSED, EVENT_CANCELLED; 400 TOO_MANY_GUESTS; 404 for drafts / members-only events.
+ */
+export interface PublicEventSignupResult {
+  status: 'CONFIRMED' | 'WAITLISTED';
+  cancelUrl: string | null;
+  event: PublicGymEvent;
+}
+
+/** POST /public/events/cancel {token}: 404 LINK_INVALID when used or unknown; 409 EVENT_STARTED. */
+export interface EventSignupCancelled {
+  cancelled: true;
+  event: { title: string; startsAt: IsoDateTime };
+}
+
+/** GET /portal/events: upcoming events for the member, with their own sign-up. */
+export interface MemberGymEvent extends PublicGymEvent {
+  mySignup: { id: string; status: EventSignupStatus; guests: number } | null;
+}
+
+/** GET /page/events (page.manage). */
+export interface GymEventInfo extends PublicGymEvent {
+  branchId: string | null;
+  status: EventStatus;
+  cancelReason: string | null;
+  /** People holding a place (sign-ups + guests). */
+  people: number;
+  signups: { confirmed: number; waitlisted: number; attended: number; noShow: number; cancelled: number };
+  createdAt: IsoDateTime;
+  updatedAt: IsoDateTime;
+}
+
+export interface EventSignupInfo {
+  id: string;
+  name: string;
+  phone: string;
+  email: string | null;
+  guests: number;
+  note: string | null;
+  status: EventSignupStatus;
+  /** PUBLIC = a visitor from the gym page (a possible new member), MEMBER = from the member page, STAFF = added by staff. */
+  source: 'PUBLIC' | 'MEMBER' | 'STAFF';
+  /** Linked member (same phone or the member page). */
+  member: { id: string; fullName: string; memberNumber: string } | null;
+  createdAt: IsoDateTime;
+}
+
+/** GET /page/events/:id (and every staff action on an event). */
+export interface GymEventDetail extends GymEventInfo {
+  /** Oldest first (= waitlist order). */
+  signupList: EventSignupInfo[];
+}
+
+/** GET /page/slug/check?slug=… */
+export interface PageSlugCheck {
+  slug: string;
+  available: boolean;
+  /** Why not (format, reserved, taken, already yours). */
+  reason: string | null;
+}
+
+// ---------- Member login (app + web) ----------
+
+/** One gym where the signed-in phone is a member. */
+export interface MemberMembership {
+  memberId: string;
+  fullName: string;
+  memberNumber: string;
+  /** logoUrl: PNG; brandColor only when readable with white text. */
+  gym: { id: string; name: string; slug: string; logoUrl: string | null; brandColor: string | null };
+  membership: { status: MembershipStatus; validUntil: CalendarDate | null; daysLeft: number | null; currentPlan: string | null };
+}
+
+/**
+ * POST /member-auth/code {phone, channel SMS|WHATSAPP}: the same answer whether or not the number
+ * is a member anywhere. 429 CODE_RECENTLY_SENT (retryAfterSeconds) / TOO_MANY_CODES (5 per hour).
+ */
+export interface MemberCodeSent {
+  /** "+250 7** *** 456" */
+  sentTo: string;
+  channel: 'SMS' | 'WHATSAPP';
+  expiresAt: IsoDateTime;
+  resendAfterSeconds: number;
+}
+
+/**
+ * POST /member-auth/verify {phone, code, deviceName?, platform?}. Apps send `X-Client: mobile` and
+ * get `token` (send it as `Authorization: Bearer gpm_…`); browsers get an httpOnly cookie.
+ * 400 CODE_WRONG (attemptsLeft) / CODE_EXPIRED; 403 NO_MEMBERSHIP.
+ */
+export interface MemberLogin {
+  token?: string;
+  tokenType?: 'Bearer';
+  sessionId: string;
+  expiresAt: IsoDateTime;
+  selectedMemberId: string | null;
+  memberships: MemberMembership[];
+}
+
+/**
+ * GET /member-auth/me. Every /portal/* endpoint works signed in (no X-Member-Link): send
+ * X-Member-Id to pick the gym when there are several (else the selected one is used);
+ * 401 MEMBER_UNAUTHENTICATED, 403 MEMBER_REQUIRED (memberships listed).
+ */
+export interface MemberMe {
+  phone: string;
+  /** The member's language (from their gyms; null = none set, each gym's default applies). */
+  language: Language | null;
+  selectedMemberId: string | null;
+  sessionId: string;
+  expiresAt: IsoDateTime;
+  memberships: MemberMembership[];
+}
+
+/**
+ * GET /member-auth/cards: this device's membership cards (one per gym). The app stores them and
+ * shows a QR code that changes every `stepSeconds`, made offline:
+ *   step = floor((Date.now() + (serverTime - time of fetch)) / 1000 / stepSeconds)
+ *   mac  = base64url(HMAC-SHA256(base64url-decode(secret), `${prefix}.${step}`)).slice(0, macLength)
+ *   QR   = `${prefix}.${step}.${mac}`
+ * The door scans it into POST /attendance/check-in {qr}. 404 QR_EXPIRED = older than ~1 minute
+ * (a screenshot); QR_INVALID = signed out, another gym, or not a GymPin code. Refetch when
+ * online to update the status shown on the card; the secret only changes with a new sign-in.
+ */
+export interface MemberCards {
+  serverTime: IsoDateTime;
+  format: string;
+  stepSeconds: number;
+  macLength: 16;
+  /** Cards stop working when this device signs out or the sign-in ends. */
+  validUntil: IsoDateTime;
+  cards: (MemberMembership & { prefix: string; secret: string })[];
+}
+
+/** GET /member-auth/sessions: the member's signed-in devices. */
+export interface MemberDevice {
+  id: string;
+  current: boolean;
+  deviceName: string | null;
+  platform: 'ios' | 'android' | 'web' | null;
+  createdAt: IsoDateTime;
+  lastUsedAt: IsoDateTime;
+}
+
+// ---------- Push notifications ----------
+
+/**
+ * POST /member-auth/push-device or /auth/push-device {token, platform}: this signed-in device
+ * gets app notifications. Registering the same token again moves it to the current session.
+ * DELETE (same paths) stops them for this session. Signing out stops them too.
+ */
+export interface PushDeviceRegistered {
+  id: string;
+  platform: 'ios' | 'android';
+  createdAt: IsoDateTime;
+}
+
+/**
+ * The `data` an app notification carries, so the app opens the right gym and screen.
+ * Members: kind reminder.* / claim.* / manual; staff: claim.new.
+ */
+export interface PushData {
+  kind: string;
+  tenantId: string;
+  memberId?: string;
+  messageId?: string;
+  claimId?: string;
+}
+
+/** GET /portal/messages: what the gym sent this member (app, WhatsApp, SMS), newest first, 90 days. */
+export interface PortalMessage {
+  id: string;
+  channel: OutboundChannel;
+  kind: string;
+  body: string | null;
+  sentAt: IsoDateTime | null;
+  createdAt: IsoDateTime;
+}
+
+// ---------- Door offline (staff app) ----------
+
+/**
+ * GET /attendance/door-list: everything the staff app needs to run the door without internet.
+ * Refresh whenever online (e.g. every 15 minutes and on opening the door screen); statuses are
+ * as of `today` and ignore opening hours. App cards (GPA1.<session>.<member id>…): the member id
+ * is the 3rd dot-separated part, base64url of the 16 uuid bytes. Printed cards (GP1-…): look up
+ * sha256 hex of the scanned text in `printedCards`.
+ */
+export interface DoorList {
+  generatedAt: IsoDateTime;
+  today: CalendarDate;
+  policies: { expired: DoorPolicy; owing: DoorPolicy };
+  members: DoorListMember[];
+  printedCards: { codeHash: string; memberId: string }[];
+}
+
+export interface DoorListMember {
+  id: string;
+  memberNumber: string;
+  fullName: string;
+  photoUrl: string | null;
+  branchId: string | null;
+  /** What the door says today under the gym's rules (opening hours not included). */
+  status: DoorStatus;
+  allowed: boolean;
+  warning: boolean;
+  blocked: boolean;
+  message: string;
+  validUntil: CalendarDate | null;
+}
+
+/**
+ * Per scan of POST /attendance/offline-sync. RECORDED = visit saved at scannedAt;
+ * ALREADY_SYNCED = this id was uploaded before (safe to retry); DUPLICATE_VISIT = a visit is
+ * already recorded within 10 minutes (e.g. checked in online too); INVALID_CODE = the code did
+ * not verify for that time (forged, expired screenshot, signed-out phone): nothing recorded;
+ * TOO_OLD = more than 72 hours ago, or in the future; NOT_FOUND / ARCHIVED = no such member.
+ */
+export interface OfflineScanResult {
+  id: string;
+  result: 'RECORDED' | 'ALREADY_SYNCED' | 'DUPLICATE_VISIT' | 'INVALID_CODE' | 'TOO_OLD' | 'NOT_FOUND' | 'ARCHIVED';
+  message: string;
+  attendanceId: string | null;
+  member: { id: string; fullName: string; memberNumber: string } | null;
+}
+
+/** POST /attendance/offline-sync. Remove RECORDED / ALREADY_SYNCED / DUPLICATE_VISIT from the queue; show the others to staff. */
+export interface OfflineSyncResult {
+  recorded: number;
+  /** Scans that were let in but could not be recorded (worth a look). */
+  problems: number;
+  results: OfflineScanResult[];
 }

@@ -155,7 +155,7 @@ export class InvoicesService {
       ? { name: inv.billingAccount.name, contactName: inv.billingAccount.contactName, phone: inv.billingAccount.contactPhone, email: inv.billingAccount.contactEmail, address: inv.billingAccount.address }
       : { name: inv.member!.fullName, contactName: null, phone: inv.member!.phone, email: inv.member!.email, address: inv.member!.address };
     return {
-      gym: { name: t.name, address: t.address, phone: t.phone, email: t.email, logoUrl: t.logoPath ? `/api/files/${t.logoPath}` : null },
+      gym: { name: t.name, address: t.address, phone: t.phone, email: t.email, logoUrl: t.logoPath ? `/api/files/${t.logoPath}` : null, brandColor: t.brandColor },
       invoiceNumber: inv.invoiceNumber,
       state: inv.state,
       issuedOn: inv.issuedAt ? inv.issuedAt.toISOString() : null,

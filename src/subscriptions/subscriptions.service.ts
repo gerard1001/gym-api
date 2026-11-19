@@ -24,7 +24,7 @@ import { ACTIVE_FREEZES, presentFreeze, presentSubscription, summarize, type Sub
 import { DiscountsService } from '../discounts/discounts.service';
 import { presentPricing, priceWithDiscounts, type Candidate } from '../discounts/pricing';
 import { PaymentsService } from '../payments/payments.service';
-import { LedgerService } from '../payments/ledger.service';
+import { LedgerService, type Payer } from '../payments/ledger.service';
 import { InvoicesService } from '../invoices/invoices.service';
 
 type CreateInput = z.infer<typeof createSubscriptionSchema>;
@@ -244,6 +244,13 @@ export class SubscriptionsService {
       stacked: onOverlap === 'STACK' && hits.length > 0,
       hasUpcoming,
       currentValidUntil: summary.validUntil,
+      /** Memberships not over yet (current and coming), oldest first: dates a new one cannot use. */
+      takenRanges: live
+        .filter((s) => fromDbDate(s.endDate) >= today)
+        .map((s) => ({ id: s.id, planName: s.planName, startDate: fromDbDate(s.startDate), endDate: fromDbDate(s.endDate) }))
+        .sort((a, b) => a.startDate.localeCompare(b.startDate)),
+      /** The day after everything already sold (or today): a start that never overlaps. */
+      firstFreeDate: latestEnd && latestEnd >= today ? addDays(latestEnd, 1) : today,
     };
   }
 
@@ -282,10 +289,12 @@ export class SubscriptionsService {
     return { member, ...sale, account, memberGroupId, branchId, ...c };
   }
 
-  presentPreview(p: Awaited<ReturnType<SubscriptionsService['preview']>>) {
+  async presentPreview(p: Awaited<ReturnType<SubscriptionsService['preview']>>) {
     const { member, plan, option, account, pricing, ...rest } = p;
+    const credit = await this.payments.creditOutlook(account ? { billingAccountId: account.id } : { memberId: member.id }, p.price);
     return {
       ...rest,
+      credit,
       discounts: presentPricing(pricing),
       planName: plan.name,
       priceOption: { id: option.id, label: option.label, pricingKind: option.pricingKind },
@@ -451,7 +460,11 @@ export class SubscriptionsService {
     return sub;
   }
 
-  async create(memberId: string, input: CreateInput) {
+  /**
+   * `creditMustCover`: the sale is paid from credit alone (a member renewing in the app); if, after
+   * what they already owe, their credit no longer covers the whole price, nothing is saved (409).
+   */
+  async create(memberId: string, input: CreateInput, opts: { creditMustCover?: boolean } = {}) {
     const p = await this.preview(memberId, input);
     this.assertOverrideAllowed(p.overridden, input.priceOverrideReason);
     this.assertStartNotTooOld(input, p.startDate);
@@ -463,7 +476,9 @@ export class SubscriptionsService {
       });
     }
     this.assertOverlapHandled(p);
-    const { sub, paymentId } = await this.prisma.db.$transaction(async (tx) => {
+    const payer: Payer = p.account ? { billingAccountId: p.account.id } : { memberId: p.member.id };
+    const payerName = p.account?.name ?? p.member.fullName;
+    const { sub, paymentId, creditUsed } = await this.prisma.db.$transaction(async (tx) => {
       await this.applyReplacements(tx, p.member, p, p);
       const sub = await this.insert(tx, p.member, p, p, {
         account: p.account,
@@ -473,14 +488,19 @@ export class SubscriptionsService {
         discountReason: input.discountReason,
         stackReason: p.stacked ? input.overlapReason : null,
       });
-      // Money taken at the desk with the sale: whoever pays for the membership pays it; anything
-      // above the price is kept as their credit.
+      // Credit first: what the payer already owed is settled before this membership.
+      const creditUsed = input.useCredit && sub.price > 0 ? await this.useCredit(tx, payer, payerName, sub.id) : null;
+      if (opts.creditMustCover && sub.price > 0 && (creditUsed?.onThisMembership ?? 0) < sub.price) {
+        throw new AppError('CREDIT_NOT_ENOUGH', 'Your credit no longer covers this membership', HttpStatus.CONFLICT);
+      }
+      // Money taken at the desk with the sale: whoever pays for the membership pays what it still
+      // owes; anything above that is kept as their credit.
       const pay = input.payment;
       const paymentId = pay
         ? await this.payments.recordInTx(
             tx,
             {
-              payer: p.account ? { billingAccountId: p.account.id } : { memberId: p.member.id },
+              payer,
               amount: pay.amount,
               method: pay.method,
               methodOther: pay.methodOther,
@@ -488,14 +508,43 @@ export class SubscriptionsService {
               notes: pay.notes,
               branchId: p.branchId,
             },
-            sub.price > 0 ? { mode: 'list', list: [{ subscriptionId: sub.id, amount: Math.min(pay.amount, sub.price) }] } : { mode: 'none' },
-            p.account?.name ?? p.member.fullName,
+            sub.price > 0 ? { mode: 'subscription', subscriptionId: sub.id } : { mode: 'none' },
+            payerName,
           )
         : null;
-      return { sub: paymentId ? await tx.subscription.findUniqueOrThrow({ where: { id: sub.id } }) : sub, paymentId };
+      return { sub: paymentId || creditUsed ? await tx.subscription.findUniqueOrThrow({ where: { id: sub.id } }) : sub, paymentId, creditUsed };
     });
     const payment = paymentId ? await this.payments.get(paymentId) : null;
-    return { ...presentSubscription(sub, gymToday()), discounts: presentPricing(p.pricing), payment };
+    return { ...presentSubscription(sub, gymToday()), discounts: presentPricing(p.pricing), payment, creditUsed };
+  }
+
+  /** Spends the payer's credit: older debts first, then the new membership `newId`. */
+  private async useCredit(tx: ScopedTx, payer: Payer, payerName: string, newId: string) {
+    const done = await this.ledger.autoAllocate(tx, payer, undefined, newId);
+    const sum = (xs: typeof done) => xs.reduce((s, a) => s + a.amount, 0);
+    const onThis = sum(done.filter((a) => a.subscriptionId === newId));
+    const total = sum(done);
+    if (total > 0) {
+      const currency = currentTenant().currency;
+      await this.audit.log(
+        {
+          action: 'payment.credit_applied',
+          entityType: payer.billingAccountId ? 'BillingAccount' : 'Member',
+          entityId: payer.billingAccountId ?? payer.memberId,
+          summary:
+            `Applied ${formatMoney(total, currency)} of ${payerName}'s credit with a sale: ${formatMoney(onThis, currency)} to the new membership` +
+            (total > onThis ? `, ${formatMoney(total - onThis, currency)} to what was already owed` : ''),
+          after: { allocations: done },
+        },
+        tx,
+      );
+    }
+    return {
+      amount: total,
+      onThisMembership: onThis,
+      onAlreadyOwed: total - onThis,
+      allocations: done.map(({ receiptNumber, subscriptionId, planName, amount }) => ({ receiptNumber, subscriptionId, planName, amount })),
+    };
   }
 
   // ---------- Group sales ----------

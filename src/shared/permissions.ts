@@ -31,6 +31,7 @@ export const PERMISSIONS = [
   'classes.book',
   'staff.manage',
   'settings.manage',
+  'page.manage',
   'reports.view',
   'audit.view',
 ] as const;
@@ -98,6 +99,7 @@ export const PERMISSION_LABELS: Record<Permission, string> = {
   'settings.manage': 'Change gym settings',
   'reports.view': 'View revenue figures & reports',
   'audit.view': 'View audit log',
+  'page.manage': 'Edit the gym page: photos, posts, amenities',
 };
 
 /**

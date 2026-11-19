@@ -278,7 +278,7 @@ export class ExpensesService {
     const e = await this.load(id);
     if (e.status === 'VOID') throw new AppError('EXPENSE_VOID', 'This expense was voided', HttpStatus.CONFLICT);
     if (!this.manager && e.status !== 'DRAFT') throw new ForbiddenException({ code: 'FORBIDDEN', message: 'Only a manager can change an approved expense' });
-    const path = await this.storage.saveImage(currentTenant().id, file);
+    const path = await this.storage.saveImage(currentTenant().id, file, 'document');
     const u = await this.prisma.db.expense.update({ where: { id }, data: { receiptPath: path }, include: FULL });
     if (e.receiptPath) await this.storage.remove(e.receiptPath);
     return this.presentOne(u);

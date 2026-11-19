@@ -7,6 +7,7 @@ import {
   type changePasswordSchema,
   type loginSchema,
   type registerGymSchema,
+  type Language,
   type updateProfileSchema,
 } from '../shared';
 import { PrismaService } from '../prisma/prisma.service';
@@ -15,6 +16,7 @@ import { ctx } from '../common/request-context';
 import { AuditService, diff } from '../audit/audit.service';
 import { MailService } from '../mail/mail.service';
 import { passwordChanged } from '../mail/emails';
+import { staffLanguage } from '../mail/language';
 import { AuthTokensService } from './auth-tokens.service';
 import { SessionService } from './session.service';
 import { SaasService } from '../saas/saas.service';
@@ -69,12 +71,13 @@ export class AuthService {
           email: input.gymEmail,
           currency: input.currency,
           timezone: input.timezone,
+          ...(input.language ? { defaultLanguage: input.language } : {}),
         },
       });
       const user =
         existing ??
         (await tx.user.create({
-          data: { email: input.ownerEmail, fullName: input.ownerName, passwordHash: passwordHash! },
+          data: { email: input.ownerEmail, fullName: input.ownerName, passwordHash: passwordHash!, language: input.language ?? null },
         }));
       // Every gym starts with one branch; hours, staff and (later) members hang off it.
       const branch = await tx.branch.create({
@@ -93,7 +96,7 @@ export class AuthService {
       return { user, tenant };
     });
     // Welcome + confirm the address (not awaited: sign-up stays fast; sending never throws).
-    if (!result.user.emailVerifiedAt) void this.tokens.issue('EMAIL_VERIFY', result.user, { isNewGym: true }).catch(() => undefined);
+    if (!result.user.emailVerifiedAt) void this.tokens.issue('EMAIL_VERIFY', result.user, { isNewGym: true, tenantId: result.tenant.id }).catch(() => undefined);
     return result;
   }
 
@@ -139,6 +142,12 @@ export class AuthService {
       include: { tenant: { select: { id: true, name: true, logoPath: true } } },
       orderBy: { createdAt: 'asc' },
     });
+    // Gyms they work at that GymPin stopped or archived (not deleted): say why instead of "no gyms".
+    const unavailable = await this.prisma.system.staffMembership.findMany({
+      where: { userId: user.id, status: 'ACTIVE', tenant: { status: { not: 'ACTIVE' }, deletedAt: null } },
+      select: { tenant: { select: { id: true, name: true, status: true, statusReason: true, statusChangedAt: true } } },
+      orderBy: { createdAt: 'asc' },
+    });
     const tenant = c.tenant
       ? await this.prisma.system.tenant.findUniqueOrThrow({ where: { id: c.tenant.id } })
       : null;
@@ -156,6 +165,7 @@ export class AuthService {
         emailVerifiedAt: user.emailVerifiedAt,
         phoneVerifiedAt: user.phoneVerifiedAt,
         isPlatformAdmin: user.isPlatformAdmin,
+        language: user.language as Language | null,
       },
       tenant: tenant && {
         id: tenant.id,
@@ -188,6 +198,13 @@ export class AuthService {
         name: m.tenant.name,
         role: m.role,
         permissions: effectivePermissions(m.role, m.grants, m.revokes).length,
+      })),
+      unavailableGyms: unavailable.map(({ tenant: g }) => ({
+        id: g.id,
+        name: g.name,
+        status: g.status as 'SUSPENDED' | 'DEACTIVATED',
+        reason: g.statusReason,
+        since: g.statusChangedAt,
       })),
     };
   }
@@ -239,15 +256,16 @@ export class AuthService {
       await tx.user.update({ where: { id: user.id }, data: { passwordHash } });
       await this.audit.log({ tenantId: null, action: 'user.password_changed', entityType: 'User', entityId: user.id, summary: 'Changed password' }, tx);
     });
-    void this.mail.send({ to: { email: user.email, name: user.fullName }, category: 'password-changed', ...passwordChanged(user.fullName, 'changed') });
+    const language = await staffLanguage(this.prisma.system, user, c.tenant?.id);
+    void this.mail.send({ to: { email: user.email, name: user.fullName }, category: 'password-changed', ...passwordChanged(user.fullName, 'changed', language) });
     // Sign out other devices; keep this session.
     await this.sessions.revokeAllForUser(user.id, c.sessionId);
   }
 
   /** Always succeeds from the caller's point of view, so it cannot be used to discover accounts. */
-  async requestPasswordReset(email: string) {
+  async requestPasswordReset(email: string, pageLanguage?: Language) {
     const user = await this.prisma.system.user.findUnique({ where: { email } });
-    if (user && user.status !== 'SUSPENDED') await this.tokens.issue('PASSWORD_RESET', user);
+    if (user && user.status !== 'SUSPENDED') await this.tokens.issue('PASSWORD_RESET', user, { pageLanguage });
   }
 
   async resetPassword(token: string, password: string) {
@@ -267,7 +285,7 @@ export class AuthService {
       return u;
     });
     await this.sessions.revokeAllForUser(user.id);
-    void this.mail.send({ to: { email: user.email, name: user.fullName }, category: 'password-changed', ...passwordChanged(user.fullName, 'reset') });
+    void this.mail.send({ to: { email: user.email, name: user.fullName }, category: 'password-changed', ...passwordChanged(user.fullName, 'reset', await staffLanguage(this.prisma.system, user)) });
   }
 
   async requestEmailVerification() {

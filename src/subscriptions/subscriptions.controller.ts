@@ -8,6 +8,7 @@ import {
   extendSubscriptionSchema,
   membershipOverlapQuerySchema,
   reasonSchema,
+  unfreezeDaysSchema,
 } from '../shared';
 import { RequirePermissions } from '../common/decorators';
 import { ZodPipe } from '../common/zod.pipe';
@@ -100,6 +101,18 @@ export class SubscriptionsController {
     @Body(new ZodPipe(endFreezeSchema)) body: z.infer<typeof endFreezeSchema>,
   ) {
     return this.freezes.end(id, freezeId, body);
+  }
+
+  /** Unfreeze some days (shortens, splits or removes the freeze). */
+  @Post('subscriptions/:id/freezes/:freezeId/unfreeze-days')
+  @HttpCode(200)
+  @RequirePermissions('subscriptions.adjust')
+  unfreezeDays(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('freezeId', ParseUUIDPipe) freezeId: string,
+    @Body(new ZodPipe(unfreezeDaysSchema)) body: z.infer<typeof unfreezeDaysSchema>,
+  ) {
+    return this.freezes.unfreezeDays(id, freezeId, body);
   }
 
   @Post('subscriptions/:id/freezes/:freezeId/cancel')

@@ -238,6 +238,10 @@ export type TaskRepeat = (typeof TASK_REPEATS)[number];
 
 export const MESSAGE_CHANNELS = ['WHATSAPP', 'SMS'] as const;
 export type MessageChannel = (typeof MESSAGE_CHANNELS)[number];
+/** Channels a sent message can have: the two above, plus PUSH (GymPin app notification, chosen automatically). */
+export const OUTBOUND_CHANNELS = ['WHATSAPP', 'SMS', 'PUSH'] as const;
+export type OutboundChannel = (typeof OUTBOUND_CHANNELS)[number];
+export const PUSH_PLATFORMS = ['ios', 'android'] as const;
 /** UTILITY = about their own membership (allowed unless they opted out); MARKETING = offers (opt-in only). */
 export const MESSAGE_PURPOSES = ['UTILITY', 'MARKETING'] as const;
 export type MessagePurpose = (typeof MESSAGE_PURPOSES)[number];

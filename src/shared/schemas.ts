@@ -1,10 +1,15 @@
 import { z } from 'zod';
 import { SAAS_AREAS, SAAS_BILLING_MODES, SAAS_FEATURES, SAAS_INTERVALS, SAAS_PAYMENT_METHODS, SAAS_STATUSES } from './saas';
+import { GYM_AMENITIES, POST_VISIBILITIES } from './gym-page';
+import { LANGUAGES } from './languages';
+import { plainToRichText, RICH_TEXT_MAX, richTextToPlain, sanitizeRichText } from './rich-text';
 import { ASSIGNABLE_ROLES, PERMISSIONS } from './permissions';
 import {
   CLASS_STATUSES,
   REMINDER_TRIGGERS,
   MESSAGE_CHANNELS,
+  OUTBOUND_CHANNELS,
+  PUSH_PLATFORMS,
   MESSAGE_PURPOSES,
   MESSAGE_STATUSES,
   TASK_PRIORITIES,
@@ -120,6 +125,8 @@ export const registerGymSchema = z.object({
   ownerName: trimmed(120).min(2, 'Your name is required'),
   ownerEmail: email,
   password,
+  /** The sign-up page's language: the gym's default language and (new account) the owner's. */
+  language: z.enum(LANGUAGES).optional(),
 });
 export type RegisterGymInput = z.input<typeof registerGymSchema>;
 
@@ -186,6 +193,10 @@ export const updateTenantSchema = z
     checkInOutsideHours: z.enum(DOOR_POLICIES),
     /** Minutes before opening that already count as open (0–180). */
     checkInGraceMinutes: z.number().int().min(0).max(180),
+    /** Members with the GymPin app get automatic messages as app notifications (free); WhatsApp/SMS when that fails. */
+    pushFirst: z.boolean(),
+    /** Members without their own language get messages in this one. */
+    defaultLanguage: z.enum(LANGUAGES),
     /** How members pay the gym directly; shown on the member page. null removes it. */
     paymentDetails: gymPaymentDetailsSchema.nullable(),
   })
@@ -207,9 +218,26 @@ export const updateStaffSchema = z
   })
   .partial();
 
+/**
+ * PATCH /admin/tenants/:id. ACTIVE restores the gym (cancels a planned stop or deletion).
+ * SUSPENDED (stopped for now) / DEACTIVATED (archived): now, or at `at` (≤ 90 days; the owner is
+ * warned at once and staff see it coming). notifyOwner: email the owners (default true).
+ */
 export const adminUpdateTenantSchema = z.object({
   status: z.enum(TENANT_STATUSES),
   reason: trimmed(500).min(3, 'Give a reason'),
+  at: z.string().datetime({ offset: true }).nullable().optional(),
+  notifyOwner: z.boolean().default(true),
+});
+/** POST /admin/tenants/:id/deletion: archived gyms only; deleted 30 days later unless cancelled. */
+export const adminScheduleDeletionSchema = z.object({
+  /** The gym's name, typed by the admin. */
+  confirmName: z.string().trim().min(1, 'Type the gym’s name').max(200),
+  reason: trimmed(500).min(3, 'Give a reason'),
+  notifyOwner: z.boolean().default(true),
+});
+export const adminTenantListQuerySchema = z.object({
+  status: z.enum(['all', 'ACTIVE', 'SUSPENDED', 'DEACTIVATED', 'planned', 'deleting', 'deleted']).default('all'),
 });
 
 // ---------- Plans ----------
@@ -287,6 +315,8 @@ const memberFields = {
   notes: optionalText(2000),
   /** Home branch. Omit on create to use the creator's branch (or the gym's only branch). */
   branchId: z.string().uuid().nullable().optional(),
+  /** Language for their messages; null = the gym's default. */
+  language: z.enum(LANGUAGES).nullable().optional(),
 };
 
 export const createMemberSchema = z.object({
@@ -390,6 +420,11 @@ export const createSubscriptionSchema = z
     /** Money taken at the desk now. Paid by whoever pays for the membership; above the price is kept as credit. */
     payment: salePaymentSchema.optional(),
     /**
+     * Pay from the payer's credit first. Credit settles what they already owe (oldest first),
+     * then this membership; `payment` (if any) pays what is still owed on it.
+     */
+    useCredit: z.boolean().default(false),
+    /**
      * What to do when the dates overlap another membership (a sale that overlaps fails with
      * 409 OVERLAP until one is chosen): START_AFTER moves the start to after them; REPLACE ends
      * them the day before this one starts (upgrades); STACK keeps both (needs a reason).
@@ -454,6 +489,20 @@ export const createFreezeSchema = z.object({
   endDate: calendarDate.nullable().optional(),
   reason: trimmed(500).min(3, 'Give a reason'),
 });
+/**
+ * POST /subscriptions/:id/freezes/:freezeId/unfreeze-days: the member is NOT frozen on these days
+ * (e.g. they came in). Shortens the freeze at either end, splits it in two when the days are in the
+ * middle, or removes it when every day is unfrozen. The membership end moves back accordingly.
+ */
+export const unfreezeDaysSchema = z
+  .object({
+    from: calendarDate,
+    /** Last day to unfreeze (default: just `from`). */
+    to: calendarDate.optional(),
+    reason: trimmed(500).min(3, 'Give a reason'),
+  })
+  .refine((v) => !v.to || v.to >= v.from, { path: ['to'], message: 'Must be on or after the first day' });
+
 export const endFreezeSchema = z.object({
   /** Day the member is back (default today). The freeze covers the days before it. */
   returnDate: calendarDate.optional(),
@@ -1063,13 +1112,19 @@ const whatsappTemplate = {
 };
 
 /** PUT /message-templates/:key — edit a built-in message. */
-export const updateBuiltinTemplateSchema = z.object({ body: templateBody.optional(), isActive: z.boolean().optional(), ...whatsappTemplate });
+/** PUT /message-templates/:key — the text for one language; isActive switches the message on/off in every language. */
+export const updateBuiltinTemplateSchema = z.object({ language: z.enum(LANGUAGES).default('en'), body: templateBody.optional(), isActive: z.boolean().optional(), ...whatsappTemplate });
+
+/** ?language= on GET /message-templates and DELETE /message-templates/:key. */
+export const templateLanguageQuerySchema = z.object({ language: z.enum(LANGUAGES).optional() });
 
 /** POST /message-templates — a gym's own template. */
 export const customTemplateSchema = z.object({
   name: trimmed(120).min(2, 'Name the template'),
   body: templateBody,
   purpose: z.enum(MESSAGE_PURPOSES).default('UTILITY'),
+  /** The same name in another language = that language's text of this template. */
+  language: z.enum(LANGUAGES).default('en'),
   ...whatsappTemplate,
 });
 export const updateCustomTemplateSchema = z.object({
@@ -1077,6 +1132,7 @@ export const updateCustomTemplateSchema = z.object({
   body: templateBody,
   purpose: z.enum(MESSAGE_PURPOSES),
   isActive: z.boolean(),
+  language: z.enum(LANGUAGES),
   ...whatsappTemplate,
 }).partial();
 
@@ -1129,6 +1185,8 @@ export const templatePreviewSchema = z.object({
   templateKey: z.enum(TEMPLATE_KEYS).optional(),
   templateName: z.string().trim().max(120).optional(),
   memberId: z.string().uuid().optional(),
+  /** Default: the member's language (with memberId), else the gym's. */
+  language: z.enum(LANGUAGES).optional(),
 });
 
 /** POST /messaging/test (settings.manage): send to any number to check the setup. */
@@ -1145,7 +1203,7 @@ export const messageListQuerySchema = z.object({
   from: calendarDate.optional(),
   to: calendarDate.optional(),
   memberId: z.string().uuid().optional(),
-  channel: z.enum(MESSAGE_CHANNELS).optional(),
+  channel: z.enum(OUTBOUND_CHANNELS).optional(),
   status: z.enum(MESSAGE_STATUSES).optional(),
   kind: z.string().trim().max(80).optional(),
   page: z.coerce.number().int().min(1).default(1),
@@ -1160,11 +1218,31 @@ export const CLAIM_METHODS = ['MTN_MOMO', 'AIRTEL_MONEY', 'BANK_TRANSFER'] as co
 export const sendMemberPageLinkSchema = z.object({ channel: z.enum(MESSAGE_CHANNELS).default('WHATSAPP') });
 
 /** POST /portal/preview — what a renewal would cost and when it would run. */
+/** How far ahead a member may start a membership they pay for from the app / member page. */
+export const MEMBER_START_AHEAD_DAYS = 90;
+
 export const portalPreviewSchema = z
   .object({
     planId: z.string().uuid().optional(),
     priceOptionId: z.string().uuid().optional(),
     promotionCode: z.string().trim().max(40).optional(),
+    /** Start on this day (today … +90 days, must not overlap another membership); omit = after the current one. */
+    startDate: calendarDate.optional(),
+  })
+  .refine((v) => v.planId || v.priceOptionId, { message: 'Choose a plan', path: ['planId'] });
+
+/**
+ * POST /portal/renew-with-credit — the member's credit covers the whole price (preview
+ * credit.toThis === price): the membership is made at once, no payment and no staff check.
+ * `expectedPrice` is the preview's price; a different price now is 409 PRICE_CHANGED.
+ */
+export const portalCreditRenewSchema = z
+  .object({
+    planId: z.string().uuid().optional(),
+    priceOptionId: z.string().uuid().optional(),
+    promotionCode: z.string().trim().max(40).optional(),
+    startDate: calendarDate.optional(),
+    expectedPrice: z.number().int().min(0),
   })
   .refine((v) => v.planId || v.priceOptionId, { message: 'Choose a plan', path: ['planId'] });
 
@@ -1180,6 +1258,8 @@ export const portalClaimSchema = z
     planId: z.string().uuid().optional(),
     priceOptionId: z.string().uuid().optional(),
     promotionCode: z.string().trim().max(40).optional(),
+    /** RENEW: start on this day (as in the preview); omit = after the current membership. */
+    startDate: calendarDate.optional(),
     amount: z.number().int().min(1, 'Enter the amount you paid'),
     method: z.enum(CLAIM_METHODS),
     /** Transaction ID (TxId / TransactionId) from the payment message, when it has one. */
@@ -1198,8 +1278,14 @@ export const portalClaimSchema = z
     /** When they paid, with the time from the payment message (within the last 30 days). */
     paidAt: z.string({ required_error: 'Enter when you paid' }).datetime({ offset: true, message: 'Enter the date and time from your payment message' }),
     note: optionalText(500),
+    /**
+     * RENEW: part is paid from their credit (preview credit.toThis), `amount` is the rest. The
+     * credit is applied when staff confirm (what they already owe is settled first).
+     */
+    useCredit: z.boolean().default(false),
   })
   .superRefine((v, ctx) => {
+    if (v.useCredit && v.kind !== 'RENEW') ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['useCredit'], message: 'Credit is used on a membership' });
     if (v.kind === 'RENEW' && !v.planId && !v.priceOptionId) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['planId'], message: 'Choose a plan' });
     if (v.kind === 'BALANCE' && (v.planId || v.priceOptionId)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['planId'], message: 'A balance payment has no plan' });
     if (!v.reference && !v.payerPhone) {
@@ -1221,6 +1307,8 @@ export const confirmClaimSchema = z.object({
   reference: z.string().trim().max(120).optional().nullable().transform((v) => v || null),
   /** Tell the member by WhatsApp / SMS (default true). */
   notify: z.boolean().default(true),
+  /** RENEW: start the membership on another day than the member chose (e.g. that date is now taken). */
+  startDate: calendarDate.optional(),
 });
 
 /** POST /payment-claims/:id/reject */
@@ -1255,13 +1343,19 @@ export const updateGymClassSchema = z
   .partial();
 
 /**
- * POST /classes/:id/sessions: one session, or weekly ones with `repeat`. Times are gym time.
- * Capacity, length and branch default to the class's.
+ * POST /classes/:id/sessions. Which days: `date` (one day), `date` + `repeat` (these weekdays until
+ * a date), or `dates` (hand-picked days). At what time: `startTime`, or several `startTimes` (e.g.
+ * 06:00 and 18:00 each day). Times are gym time; capacity, length and branch default to the
+ * class's. Up to 100 sessions at once; a session already at that class, day and time is skipped.
  */
 export const createClassSessionsSchema = z
   .object({
-    date: calendarDate,
-    startTime: timeOfDay,
+    date: calendarDate.optional(),
+    /** Hand-picked days (instead of date / repeat). */
+    dates: z.array(calendarDate).min(1).max(100).transform((d) => [...new Set(d)].sort()).optional(),
+    startTime: timeOfDay.optional(),
+    /** Several times each day (instead of startTime). */
+    startTimes: z.array(timeOfDay).min(1).max(6).transform((t) => [...new Set(t)].sort()).optional(),
     durationMinutes: z.number().int().min(5).max(1440).optional(),
     capacity: z.number().int().min(1).max(1000).nullable().optional(),
     /** Staff member leading it (a staff id from GET /staff). */
@@ -1277,8 +1371,14 @@ export const createClassSessionsSchema = z
       .optional(),
   })
   .superRefine((v, ctx) => {
-    if (v.repeat && v.repeat.until < v.date) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['repeat', 'until'], message: 'Must be on or after the first date' });
+    if (!v.date && !v.dates) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['date'], message: 'Choose a day' });
+    if (v.dates && (v.date || v.repeat)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['dates'], message: 'Use dates, or date with repeat — not both' });
+    if (!v.startTime && !v.startTimes) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['startTime'], message: 'Choose a time' });
+    if (v.repeat && v.date && v.repeat.until < v.date) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['repeat', 'until'], message: 'Must be on or after the first date' });
   });
+
+/** POST /class-sessions/:id/bookings/:bookingId/attend. override: let them in although the door rules refuse (attendance.override). */
+export const attendBookingSchema = z.object({ override: z.object({ reason: trimmed(500).min(3, 'Give a reason') }).optional() });
 
 export const updateClassSessionSchema = z
   .object({
@@ -1355,6 +1455,7 @@ export const auditListQuerySchema = z.object({
 
 // ---------- Public site ----------
 export const CONTACT_TOPICS = ['GENERAL', 'GYM_SIGNUP', 'SUPPORT', 'PARTNERSHIP'] as const;
+export type ContactTopic = (typeof CONTACT_TOPICS)[number];
 export const CONTACT_TOPIC_LABELS: Record<(typeof CONTACT_TOPICS)[number], string> = {
   GENERAL: 'General question',
   GYM_SIGNUP: 'I want to bring my gym',
@@ -1396,6 +1497,8 @@ export const updateProfileSchema = z
   .object({
     fullName: trimmed(120).min(2, 'Your name is required'),
     phone: optionalPhone,
+    /** Language of the emails GymPin sends you; null = English. */
+    language: z.enum(LANGUAGES).nullable(),
   })
   .partial();
 
@@ -1404,7 +1507,8 @@ export const changePasswordSchema = z.object({
   newPassword: password,
 });
 
-export const forgotPasswordSchema = z.object({ email });
+/** language: the page's, for the email when the account has none of its own. */
+export const forgotPasswordSchema = z.object({ email, language: z.enum(LANGUAGES).optional() });
 
 export const resetPasswordSchema = z.object({
   token: z.string().trim().min(10).max(200),
@@ -1748,4 +1852,275 @@ export const saasDealSchema = z.object({
   freeForever: z.boolean(),
   discountPercent: z.number().int().min(0).max(100).default(0),
   note: optionalText(300),
+});
+
+// ---------- Calendars & live displays ----------
+/** GET /members/:id/calendar: default the current month (gym time); at most 400 days (a year heatmap). */
+export const memberCalendarQuerySchema = z
+  .object({ from: calendarDate.optional(), to: calendarDate.optional() })
+  .refine((v) => !v.from || !v.to || v.from <= v.to, { path: ['to'], message: 'Must be on or after the start' });
+
+/** GET /calendar/renewals: memberships ending per day; default the next 30 days; at most 92 days. */
+export const renewalsCalendarQuerySchema = z
+  .object({ from: calendarDate.optional(), to: calendarDate.optional(), branchId: z.string().uuid().optional() })
+  .refine((v) => !v.from || !v.to || v.from <= v.to, { path: ['to'], message: 'Must be on or after the start' });
+
+/**
+ * POST /attendance/manual (attendance.override): a visit that happened but was not recorded
+ * (paper log during a blackout, forgot to scan). Up to 60 days back; never counted twice.
+ */
+/** One scan made while the door was offline (staff app queue). Send `qr` or `memberId`. */
+export const offlineScanSchema = z
+  .object({
+    /** The app's own id for this scan (uuid): uploading it twice records it once. */
+    id: z.string().uuid(),
+    qr: z.string().trim().min(8).max(200).optional(),
+    /** Picked from the door list by name. */
+    memberId: z.string().uuid().optional(),
+    /** When it was scanned (the phone's time). */
+    scannedAt: z.string().datetime({ offset: true }),
+    branchId: z.string().uuid().optional(),
+    /** What the staff member did at the door. */
+    letIn: z.boolean().default(true),
+  })
+  .refine((x) => !!x.qr !== !!x.memberId, { message: 'Send qr or memberId', path: ['qr'] });
+
+/** POST /attendance/offline-sync */
+export const offlineSyncSchema = z.object({ scans: z.array(offlineScanSchema).min(1).max(500) });
+
+export const addPastVisitSchema = z.object({
+  memberId: z.string().uuid(),
+  /** When they came (date and time). */
+  checkedInAt: z.string().datetime({ offset: true, message: 'Enter the date and time of the visit' }),
+  branchId: z.string().uuid().optional(),
+  reason: trimmed(500).min(3, 'Say why it is added later, e.g. "Power cut, from the paper list"'),
+});
+
+/** GET /attendance/now: checked in within the last `hours` and not checked out. */
+export const attendanceNowQuerySchema = z.object({
+  hours: z.coerce.number().min(0.5).max(12).default(2),
+  branchId: z.string().uuid().optional(),
+});
+
+/**
+ * GET /members/print.pdf: a printable member list (for the door during power or internet cuts).
+ * which: covered = active, expiring soon, frozen or starting soon (default); expiring; expired; all.
+ * ticks: empty boxes per member for a paper check-in log (0–7).
+ */
+export const memberPrintQuerySchema = z.object({
+  which: z.enum(['covered', 'expiring', 'expired', 'all']).default('covered'),
+  branchId: z.string().uuid().optional(),
+  sort: z.enum(['name', 'number', 'validUntil']).default('name'),
+  ticks: z.coerce.number().int().min(0).max(7).default(0),
+  /** A4 portrait when the columns fit, else landscape (auto); or force one (a wide list then gets smaller text). */
+  orientation: z.enum(['auto', 'portrait', 'landscape']).default('auto'),
+  /** Language of the list; default: the staff member's own, else the gym's. */
+  language: z.enum(LANGUAGES).optional(),
+});
+
+/** GET /search?q: the top-bar search (at least 2 characters). */
+export const globalSearchQuerySchema = z.object({ q: z.string().trim().min(2, 'Type at least 2 characters').max(100) });
+
+// ---------- Gym page ----------
+const httpsUrl = z
+  .string()
+  .trim()
+  .max(300)
+  .url('Enter a full link, e.g. https://instagram.com/yourgym')
+  .refine((u) => /^https?:\/\//i.test(u), 'Use a link starting with https://');
+
+/** PATCH /page (page.manage): what the gym page shows besides the profile. */
+export const gymPageSchema = z
+  .object({
+    amenities: z.array(z.enum(GYM_AMENITIES)).max(GYM_AMENITIES.length).transform((a) => [...new Set(a)]),
+    /** Activities / specialties as short tags, e.g. "Boxing", "Zumba", "Powerlifting". */
+    activities: z
+      .array(trimmed(40).min(2))
+      .max(12, 'At most 12')
+      .transform((a) => [...new Map(a.map((x) => [x.toLowerCase(), x])).values()]),
+    socialLinks: z
+      .object({
+        instagram: httpsUrl.nullable(),
+        facebook: httpsUrl.nullable(),
+        tiktok: httpsUrl.nullable(),
+        x: httpsUrl.nullable(),
+        youtube: httpsUrl.nullable(),
+        website: httpsUrl.nullable(),
+        /** A WhatsApp number visitors can message. */
+        whatsapp: optionalPhone,
+      })
+      .partial(),
+    /** Accent colour for the gym page and member page, e.g. #fd6b22. */
+    brandColor: z.string().regex(/^#[0-9a-fA-F]{6}$/, 'Use a colour like #fd6b22').nullable(),
+  })
+  .partial();
+
+export const galleryImageSchema = z.object({ caption: optionalText(160) });
+/** PUT /page/gallery/order: every image id, in the new order. */
+export const galleryOrderSchema = z.object({ ids: z.array(z.string().uuid()).min(1).max(100) });
+
+/** Rich text from the editor (HTML): cleaned to the allowlist; it must say something. */
+const postContent = z
+  .string()
+  .max(RICH_TEXT_MAX, `At most ${RICH_TEXT_MAX.toLocaleString('en-US')} characters`)
+  .transform(sanitizeRichText)
+  .refine((html) => richTextToPlain(html).length > 0, 'Write something');
+/** Earlier apps sent plain text as `body`: it becomes paragraphs. */
+const legacyBody = trimmed(5000).min(1, 'Write something');
+
+/**
+ * POST /page/posts, PATCH /page/posts/:id. content: HTML from the editor (p, br, h2, h3, strong,
+ * em, u, s, a, ul, ol, li, blockquote, hr; anything else is removed, links get target/rel). The
+ * response's content is the cleaned HTML. publishAt: when it appears (null = draft; a future time
+ * schedules it). expiresAt: when it disappears.
+ */
+export const gymPostSchema = z
+  .object({
+    title: trimmed(160).min(2, 'Give the post a title'),
+    content: postContent.optional(),
+    /** @deprecated Plain text; send content. */
+    body: legacyBody.optional(),
+    visibility: z.enum(POST_VISIBILITIES).default('PUBLIC'),
+    pinned: z.boolean().default(false),
+    publishAt: z.string().datetime({ offset: true }).nullable().default(null),
+    expiresAt: z.string().datetime({ offset: true }).nullable().default(null),
+  })
+  .refine((v) => v.content !== undefined || v.body !== undefined, { path: ['content'], message: 'Write something' })
+  .refine((v) => !v.publishAt || !v.expiresAt || v.expiresAt > v.publishAt, { path: ['expiresAt'], message: 'Must be after it is published' })
+  .transform(({ body, content, ...v }) => ({ ...v, content: content ?? plainToRichText(body!) }));
+export const updateGymPostSchema = z
+  .object({
+    title: trimmed(160).min(2),
+    content: postContent,
+    /** @deprecated Plain text; send content. */
+    body: legacyBody,
+    visibility: z.enum(POST_VISIBILITIES),
+    pinned: z.boolean(),
+    publishAt: z.string().datetime({ offset: true }).nullable(),
+    expiresAt: z.string().datetime({ offset: true }).nullable(),
+  })
+  .partial();
+export const gymPostListQuerySchema = z.object({
+  status: z.enum(['all', 'published', 'scheduled', 'draft', 'expired', 'hidden']).default('all'),
+});
+
+/** POST /public/gyms/:slug/posts/:id/report */
+export const reportPostSchema = z.object({ reason: trimmed(500).min(5, 'Tell us what is wrong with this post') });
+
+/** PATCH /staff/:id/page-profile: the trainer card on the gym page. */
+export const staffPageProfileSchema = z
+  .object({
+    showOnPage: z.boolean(),
+    publicBio: optionalText(500),
+    specialties: z.array(trimmed(40).min(2)).max(8),
+  })
+  .partial();
+/** POST /admin/posts/:id/hide */
+export const hidePostSchema = z.object({ reason: trimmed(300).min(3, 'Give the gym a reason') });
+
+// ---------- Events ----------
+const eventFields = {
+  title: trimmed(160).min(2, 'Give the event a name'),
+  description: trimmed(5000).min(1, 'Describe the event'),
+  location: optionalText(200),
+  branchId: z.string().uuid().nullable().optional(),
+  startsAt: z.string().datetime({ offset: true }),
+  endsAt: z.string().datetime({ offset: true }),
+  /** People in total (sign-ups + guests); null = no limit. */
+  capacity: z.number().int().min(1).max(10000).nullable().optional(),
+  /** Shown only ("pay at the gym"); 0 = free. */
+  price: money.default(0),
+  /** No sign-ups after this (default: when it starts). */
+  signupDeadline: z.string().datetime({ offset: true }).nullable().optional(),
+  /** Guests each person may bring. */
+  maxGuests: z.number().int().min(0).max(10).default(0),
+  visibility: z.enum(POST_VISIBILITIES).default('PUBLIC'),
+};
+const eventTimes = (v: { startsAt?: string; endsAt?: string; signupDeadline?: string | null }, ctx: z.RefinementCtx) => {
+  if (v.startsAt && v.endsAt && v.endsAt <= v.startsAt) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['endsAt'], message: 'Must be after the start' });
+  if (v.signupDeadline && v.endsAt && v.signupDeadline > v.endsAt) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['signupDeadline'], message: 'Must be before the event ends' });
+};
+
+/** POST /page/events: DRAFT (default) or PUBLISHED straight away. */
+export const gymEventSchema = z
+  .object({ ...eventFields, status: z.enum(['DRAFT', 'PUBLISHED']).default('DRAFT') })
+  .superRefine(eventTimes);
+/** PATCH /page/events/:id (status DRAFT → PUBLISHED publishes; cancel with /cancel). */
+export const updateGymEventSchema = z
+  .object({ ...eventFields, status: z.enum(['DRAFT', 'PUBLISHED']) })
+  .partial()
+  .superRefine(eventTimes);
+export const eventListQuerySchema = z.object({ when: z.enum(['upcoming', 'past', 'all']).default('upcoming') });
+export const cancelEventSchema = z.object({ reason: trimmed(300).min(3, 'Tell people why') });
+
+/** POST /public/gyms/:slug/events/:id/signups: a visitor signs up. */
+export const eventSignupSchema = z.object({
+  name: trimmed(150).min(2, 'Your name is required'),
+  phone: phoneSchema,
+  email: optionalEmail,
+  guests: z.number().int().min(0).max(10).default(0),
+  note: optionalText(500),
+  /** The page's language, for their emails. */
+  language: z.enum(LANGUAGES).optional(),
+  /** Leave empty: a hidden field that only spam bots fill in. */
+  website: z.string().max(200).optional(),
+});
+/** POST /portal/events/:id/signup (member page). */
+export const memberEventSignupSchema = z.object({ guests: z.number().int().min(0).max(10).default(0), note: optionalText(500) });
+/** POST /page/events/:id/signups (staff): a member, or a name + phone. force: past capacity / deadline. */
+export const staffEventSignupSchema = z
+  .object({
+    memberId: z.string().uuid().optional(),
+    name: trimmed(150).min(2).optional(),
+    phone: phoneSchema.optional(),
+    email: optionalEmail,
+    guests: z.number().int().min(0).max(10).default(0),
+    note: optionalText(500),
+    force: z.boolean().default(false),
+  })
+  .refine((v) => v.memberId || (v.name && v.phone), { path: ['memberId'], message: 'Choose a member, or enter a name and phone' });
+/** POST /public/events/cancel: a visitor cancels with the link from their email. */
+export const cancelEventSignupSchema = z.object({ token: z.string().trim().min(20).max(100) });
+
+/** The gym page address (gympin.app/gyms/<slug>): 3–40 lowercase letters, digits and single hyphens. */
+export const pageSlug = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .min(3, 'At least 3 characters')
+  .max(40, 'At most 40 characters')
+  .regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, 'Use lowercase letters, numbers and single hyphens (e.g. kacyiru-wellness)');
+/** PUT /page/slug */
+export const pageSlugSchema = z.object({ slug: pageSlug });
+
+// ---------- Member login (app + web) ----------
+/** POST /member-auth/code: send a 6-digit login code (SMS by default). */
+export const memberCodeRequestSchema = z.object({
+  phone: phoneSchema,
+  channel: z.enum(['SMS', 'WHATSAPP']).default('SMS'),
+});
+/** POST /member-auth/verify */
+export const memberVerifySchema = z.object({
+  phone: phoneSchema,
+  code: z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit code'),
+  /** e.g. "Aline's iPhone" (shown in the list of signed-in devices). */
+  deviceName: optionalText(120),
+  platform: z.enum(['ios', 'android', 'web']).optional(),
+  /** The app's / page's language: set on the member's gyms that don't have one yet. */
+  language: z.enum(LANGUAGES).optional(),
+});
+/** POST /member-auth/select: which gym (membership) to show by default. */
+export const memberSelectSchema = z.object({ memberId: z.string().uuid() });
+
+/** PATCH /member-auth/me: the member's language, for every gym they belong to. */
+export const memberLanguageSchema = z.object({ language: z.enum(LANGUAGES) });
+
+/** POST /member-auth/push-device and /auth/push-device: the app's Expo push token. */
+export const pushDeviceSchema = z.object({
+  token: z
+    .string()
+    .trim()
+    .max(200)
+    .regex(/^Expo(nent)?PushToken\[[^\]]{10,}\]$/, 'Not an Expo push token'),
+  platform: z.enum(PUSH_PLATFORMS),
 });

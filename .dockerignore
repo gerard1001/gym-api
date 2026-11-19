@@ -1,0 +1,16 @@
+node_modules
+dist
+.test-dist
+.scratch
+.scratch-dist
+uploads
+backups
+.env
+.env.*
+!.env.example
+.git
+.github
+deploy
+postman
+*.log
+.DS_Store

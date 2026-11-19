@@ -7,6 +7,7 @@ import {
   diffDays,
   type CalendarDate,
   type classSessionsQuerySchema,
+  type attendBookingSchema,
   type createClassSessionsSchema,
   type gymClassSchema,
   type updateClassSessionSchema,
@@ -103,9 +104,24 @@ export class ClassesService {
     if (input.branchId) await this.branches.assertBranch(input.branchId);
     const { before, after, changed } = diff(c, input as Partial<GymClass>);
     if (!changed.length) return this.presentClass(c);
+    const archiving = input.status === 'ARCHIVED' && c.status !== 'ARCHIVED';
     const row = await this.prisma.db.$transaction(async (tx) => {
       const u = await tx.gymClass.update({ where: { id }, data: input });
-      await this.audit.log({ action: 'class.updated', entityType: 'GymClass', entityId: id, summary: `Updated class "${u.name}" (${changed.join(', ')})`, before, after }, tx);
+      // An archived class has no more sessions: cancel the upcoming ones and their bookings.
+      let cancelled = 0;
+      if (archiving) {
+        const upcoming = await tx.classSession.findMany({ where: { classId: id, status: 'SCHEDULED', startsAt: { gte: new Date() } }, select: { id: true } });
+        cancelled = upcoming.length;
+        if (cancelled) {
+          const ids = upcoming.map((s) => s.id);
+          await tx.classSession.updateMany({ where: { id: { in: ids } }, data: { status: 'CANCELLED', cancelReason: 'Class archived' } });
+          await tx.classBooking.updateMany({ where: { sessionId: { in: ids }, status: { in: ['BOOKED', 'WAITLISTED'] } }, data: { status: 'CANCELLED', cancelledAt: new Date() } });
+        }
+      }
+      await this.audit.log(
+        { action: 'class.updated', entityType: 'GymClass', entityId: id, summary: `Updated class "${u.name}" (${changed.join(', ')})${cancelled ? `; ${cancelled} upcoming session${cancelled === 1 ? '' : 's'} cancelled` : ''}`, before, after },
+        tx,
+      );
       return u;
     });
     return this.presentClass(row);
@@ -170,19 +186,26 @@ export class ClassesService {
     const tz = currentTenant().timezone;
     const minutes = input.durationMinutes ?? c.defaultDurationMinutes;
     const dates: CalendarDate[] = [];
-    if (input.repeat) {
-      for (let d = input.date; d <= input.repeat.until; d = addDays(d, 1)) {
+    if (input.dates) dates.push(...input.dates);
+    else if (input.repeat) {
+      for (let d = input.date!; d <= input.repeat.until; d = addDays(d, 1)) {
         const dow = ((new Date(`${d}T00:00:00Z`).getUTCDay() + 6) % 7) + 1; // 1 = Monday
         if (input.repeat.weekdays.includes(dow)) dates.push(d);
         if (dates.length > MAX_SESSIONS) break;
       }
-    } else dates.push(input.date);
+    } else dates.push(input.date!);
     if (!dates.length) throw new AppError('NO_SESSIONS', 'No dates match those weekdays', HttpStatus.BAD_REQUEST, { fieldErrors: { repeat: 'No matching dates' } });
-    if (dates.length > MAX_SESSIONS) {
+    const times = input.startTimes ?? [input.startTime!];
+    if (dates.length * times.length > MAX_SESSIONS) {
       throw new AppError('TOO_MANY_SESSIONS', `At most ${MAX_SESSIONS} sessions at once`, HttpStatus.BAD_REQUEST, { fieldErrors: { repeat: 'Too many sessions' } });
     }
-    const rows = dates.map((d) => {
-      const startsAt = zonedDateTime(d, input.startTime, tz);
+    // Skip any that already exist (same class, day and time), so adding more days twice is harmless.
+    const wanted = dates.flatMap((d) => times.map((time) => zonedDateTime(d, time, tz)));
+    const existing = await this.prisma.db.classSession.findMany({ where: { classId, status: 'SCHEDULED', startsAt: { in: wanted } }, select: { startsAt: true } });
+    const taken = new Set(existing.map((e) => e.startsAt.getTime()));
+    const starts = wanted.filter((w) => !taken.has(w.getTime()));
+    if (!starts.length) throw new AppError('SESSIONS_EXIST', 'These sessions are already on the timetable', HttpStatus.CONFLICT);
+    const rows = starts.map((startsAt) => {
       return {
         tenantId: currentTenant().id,
         classId,
@@ -202,7 +225,7 @@ export class ClassesService {
           action: 'class.sessions_created',
           entityType: 'GymClass',
           entityId: classId,
-          summary: `Scheduled ${rows.length} session${rows.length === 1 ? '' : 's'} of "${c.name}" at ${input.startTime} (${dates[0]}${dates.length > 1 ? ` → ${dates.at(-1)}` : ''})`,
+          summary: `Scheduled ${rows.length} session${rows.length === 1 ? '' : 's'} of "${c.name}" at ${times.join(', ')} (${dates[0]}${dates.length > 1 ? ` → ${dates.at(-1)}, ${dates.length} days` : ''})`,
         },
         tx,
       );
@@ -213,7 +236,7 @@ export class ClassesService {
       });
     });
     const trainers = await this.staffNames(created.map((s) => s.trainerId));
-    return { created: created.length, sessions: created.map((s) => this.presentSession(s, trainers)) };
+    return { created: created.length, skipped: wanted.length - starts.length, sessions: created.map((s) => this.presentSession(s, trainers)) };
   }
 
   /** The timetable: sessions in a period (default the next 7 days), soonest first. */
@@ -231,7 +254,8 @@ export class ClassesService {
     }
     const where: Prisma.ClassSessionWhereInput = {
       startsAt: { gte: zonedDayStart(from, tz), lt: zonedDayStart(addDays(to, 1), tz) },
-      ...(q.includeCancelled ? {} : { status: 'SCHEDULED' }),
+      // Cancelled sessions and archived classes only on request.
+      ...(q.includeCancelled ? {} : { status: 'SCHEDULED', class: { status: 'ACTIVE' } }),
       ...(q.classId ? { classId: q.classId } : {}),
       ...(q.branchId ? { branchId: q.branchId } : {}),
       ...(trainerId ? { trainerId } : {}),
@@ -347,6 +371,7 @@ export class ClassesService {
   async book(sessionId: string, memberId: string) {
     const s = await this.loadSession(sessionId);
     if (s.status === 'CANCELLED') throw new AppError('SESSION_CANCELLED', 'This session was cancelled', HttpStatus.CONFLICT);
+    if (s.class.status !== 'ACTIVE') throw new AppError('CLASS_ARCHIVED', `"${s.class.name}" is archived`, HttpStatus.CONFLICT);
     if (s.endsAt < new Date()) throw new AppError('SESSION_OVER', 'This session is already over', HttpStatus.CONFLICT);
     const member = await this.prisma.db.member.findUnique({ where: { id: memberId } });
     if (!member || member.mergedIntoId) throw notFound('Member');
@@ -409,12 +434,13 @@ export class ClassesService {
    * now under the gym's rules (a visit-pack visit is used); when the rules refuse, the booking is
    * left as it is and the door answer is returned so staff can act.
    */
-  async attend(sessionId: string, bookingId: string) {
+  async attend(sessionId: string, bookingId: string, input: z.infer<typeof attendBookingSchema> = {}) {
     const b = await this.loadBooking(sessionId, bookingId);
     if (b.status === 'CANCELLED' || b.status === 'WAITLISTED') {
       throw new AppError('NOT_BOOKED', b.status === 'WAITLISTED' ? 'This member is on the waitlist, not booked' : 'This booking was cancelled', HttpStatus.CONFLICT);
     }
     if (b.status === 'ATTENDED') return { booking: this.presentBooking(b), checkIn: null };
+    if (b.session.status === 'CANCELLED') throw new AppError('SESSION_CANCELLED', 'This session was cancelled', HttpStatus.CONFLICT);
     const tz = currentTenant().timezone;
     const day = dateInTimezone(b.session.startsAt, tz);
     const already = await this.prisma.db.attendanceRecord.findFirst({
@@ -424,7 +450,8 @@ export class ClassesService {
     let checkIn: Awaited<ReturnType<AttendanceService['checkIn']>> | null = null;
     let attendanceId = already?.id ?? null;
     if (!already) {
-      checkIn = await this.attendance.checkIn({ memberId: b.memberId, branchId: b.session.branchId ?? undefined, method: 'MANUAL' });
+      // Not let in yet today: check them in now (the door rules apply; staff may override).
+      checkIn = await this.attendance.checkIn({ memberId: b.memberId, branchId: b.session.branchId ?? undefined, method: 'MANUAL', ...(input.override ? { override: input.override } : {}) });
       if (checkIn.outcome === 'REFUSED') return { booking: this.presentBooking(b), checkIn };
       attendanceId = checkIn.record.id;
     }
