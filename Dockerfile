@@ -1,9 +1,20 @@
-# GymPin API. Built by CI (.github/workflows/deploy.yml) and run by deploy/docker-compose.yml.
-FROM node:22-bookworm-slim AS build
+# GymPin API. Built by CI (.github/workflows/deploy.yml), pushed to GHCR, pulled by the server.
+FROM node:22-bookworm-slim AS base
 WORKDIR /app
 RUN npm install -g pnpm@11.5.2
-# Prisma's config reads DATABASE_URL even to generate the client; a placeholder (build stage only).
+# Prisma's config reads DATABASE_URL even to generate the client; a placeholder (build only).
 ENV DATABASE_URL=postgresql://build:build@localhost:5432/build
+
+# Production dependencies only (the Prisma CLI is one: it runs `migrate deploy` on each release).
+# This layer only changes with the lockfile, so servers rarely download it again.
+FROM base AS deps
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+RUN pnpm install --frozen-lockfile --prod
+COPY prisma ./prisma
+COPY prisma.config.ts ./
+RUN pnpm exec prisma generate
+
+FROM base AS build
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY . .
@@ -12,10 +23,9 @@ RUN pnpm build
 FROM node:22-bookworm-slim
 ENV NODE_ENV=production PORT=4000
 WORKDIR /app
-# Dev dependencies stay: the Prisma CLI runs `migrate deploy` before each release.
-COPY --from=build --chown=node:node /app/package.json /app/prisma.config.ts ./
-COPY --from=build --chown=node:node /app/node_modules ./node_modules
-COPY --from=build --chown=node:node /app/prisma ./prisma
+COPY --from=deps --chown=node:node /app/node_modules ./node_modules
+COPY --chown=node:node package.json prisma.config.ts ./
+COPY --chown=node:node prisma ./prisma
 COPY --from=build --chown=node:node /app/dist ./dist
 USER node
 EXPOSE 4000
