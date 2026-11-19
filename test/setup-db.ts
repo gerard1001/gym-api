@@ -21,7 +21,7 @@ async function main() {
   if (!exists.rowCount) await a.query(`CREATE DATABASE "${name.replace(/"/g, '')}"`);
   await a.end();
 
-  execFileSync('npx', ['prisma', 'migrate', 'deploy'], { stdio: ['ignore', 'ignore', 'inherit'], env: { ...process.env, DATABASE_URL: testDatabaseUrl() } });
+  execFileSync('npx', ['prisma', 'migrate', 'deploy'], { stdio: ['ignore', 'ignore', 'inherit'], env: { ...process.env, DATABASE_URL: testDatabaseUrl(), DIRECT_URL: testDatabaseUrl() } });
 
   const c = new Client({ connectionString: url.toString() });
   await c.connect();
