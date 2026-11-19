@@ -1,0 +1,84 @@
+# Tests every push; then dev_2 deploys to staging and master to production.
+# Each GitHub environment (Settings → Environments: "staging", "production") holds:
+#   secrets DEPLOY_HOST (server IP or name), DEPLOY_SSH_KEY (private key whose public half is in
+#   /home/deploy/.ssh/authorized_keys), DEPLOY_KNOWN_HOSTS (output of `ssh-keyscan -t ed25519 HOST`).
+# An environment without DEPLOY_HOST is skipped, so master does nothing until production exists.
+name: Test and deploy
+
+on:
+  push:
+    branches: [dev_2, master]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: api-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/gym_rw?schema=public
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec prisma generate
+      - run: pnpm typecheck
+      - run: pnpm test
+
+  deploy:
+    if: github.event_name != 'pull_request'
+    needs: test
+    runs-on: ubuntu-24.04
+    environment: ${{ github.ref_name == 'master' && 'production' || 'staging' }}
+    steps:
+      - name: Check this environment is set up
+        id: ready
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+        run: |
+          if [ -z "$HOST" ]; then
+            echo "::notice::No DEPLOY_HOST secret in this environment yet: skipping the deploy."
+            echo go=false >> "$GITHUB_OUTPUT"
+          else
+            echo go=true >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v5
+        if: steps.ready.outputs.go == 'true'
+
+      - name: Build the image
+        if: steps.ready.outputs.go == 'true'
+        run: |
+          tag=${GITHUB_SHA::12}
+          docker build -t "gym-api:$tag" .
+          docker save "gym-api:$tag" | gzip > api.tar.gz
+
+      - name: Release on the server
+        if: steps.ready.outputs.go == 'true'
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519 && chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          tag=${GITHUB_SHA::12}
+          scp deploy/docker-compose.yml deploy/Caddyfile deploy/deploy.sh "deploy@$HOST:/opt/gympin/"
+          scp api.tar.gz "deploy@$HOST:/opt/gympin/incoming/api-$tag.tar.gz"
+          ssh "deploy@$HOST" "chmod +x /opt/gympin/deploy.sh && /opt/gympin/deploy.sh api $tag"

@@ -14,7 +14,7 @@ pnpm start:dev              # http://localhost:4000/api (restarts on changes)
 Demo accounts after seeding: `owner@demo.rw` / `demo12345`, `reception@demo.rw` / `demo12345`,
 `admin@gym.rw` / `admin12345` (platform admin; override with `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD`).
 
-Production: `pnpm build && pnpm prisma:deploy && pnpm start:prod`. Set `COOKIE_SECURE=true` behind HTTPS.
+Production: `pnpm build && pnpm prisma:deploy && pnpm start:prod`. Set `COOKIE_SECURE=true` behind HTTPS. Servers (Docker + Caddy, CI deploys): see [deploy/README.md](deploy/README.md).
 Schedule `scripts/backup.sh` (pg_dump) nightly.
 
 ## Layout

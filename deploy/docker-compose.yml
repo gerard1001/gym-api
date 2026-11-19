@@ -1,0 +1,42 @@
+# One server = one environment (staging or production). Lives in /opt/gympin on the server;
+# CI copies this file there on every API deploy. Settings: api.env, web.env and .env (SITE_DOMAIN).
+name: gympin
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports: ['80:80', '443:443', '443:443/udp']
+    environment:
+      SITE_DOMAIN: ${SITE_DOMAIN:?set SITE_DOMAIN in /opt/gympin/.env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data # HTTPS certificates: keep this volume
+      - caddy_config:/config
+
+  api:
+    image: gym-api:current
+    restart: unless-stopped
+    env_file: api.env
+    environment:
+      NODE_ENV: production
+      PORT: '4000'
+      TRUST_PROXY: '1' # Caddy is the only proxy in front of the API
+    expose: ['4000']
+
+  web:
+    image: gym-web:current
+    restart: unless-stopped
+    env_file: web.env
+    environment:
+      NODE_ENV: production
+      PORT: '3100'
+      HOSTNAME: 0.0.0.0
+      API_URL: http://api:4000 # server components call the API inside the Docker network
+    expose: ['3100']
+
+volumes:
+  caddy_data:
+  caddy_config:
+
+# Docker's default json logs grow forever; server-setup.sh caps them (10 MB x 3 per container).
