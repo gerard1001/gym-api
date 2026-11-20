@@ -1,18 +1,21 @@
 #!/usr/bin/env node
 /**
- * Fills the dev database with 10 realistic demo gyms through the real API, so every membership,
- * payment, balance, receipt and report follows the app's own rules.
+ * Fills a database with 15 realistic demo gyms through the real API, so every membership, payment,
+ * balance, receipt and report follows the app's own rules.
  *
- *   API=http://localhost:4055/api node scripts/seed-demo-gyms.mjs
+ *   API=http://localhost:4055/api SEED_DATABASE_URL=postgresql://…/that-db node scripts/seed-demo-gyms.mjs
  *
- * Run it against a server started with REMINDERS_ENABLED=false, no Twilio credentials and no
- * Mailjet key (MAILJET_API_KEY=), so no real messages or emails go out (the .test addresses would
- * bounce and hurt the sender's reputation). Every staff password is ruta1001. Gyms whose owner email already exists
- * are skipped, so it is safe to re-run. Check-in history (past days) is written straight to the
- * database at the end, because the API only checks people in "now".
+ * Run it against a server started with REMINDERS_ENABLED=false, DISABLE_RATE_LIMIT=true, no Twilio
+ * credentials and no Mailjet key, so no messages or emails go out. Logins are simple to type:
+ * owner@iron.test, admin@iron.test, desk@iron.test, coach@iron.test (one domain per gym: see
+ * GYMS[].key); every password is ruta1001. Gyms whose owner email already exists are skipped, so
+ * it is safe to re-run. SEED_DATABASE_URL (the API's own database) is written directly for two
+ * things the API can't do here: the emailed staff-invitation codes, and check-in history for past
+ * days (the API only checks people in "now"). Gyms and branches get approximate map
+ * coordinates (neighbourhood centres) to adjust in the app.
  */
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 
 const API = process.env.API ?? 'http://localhost:4055/api';
 const PASSWORD = 'ruta1001';
@@ -192,136 +195,267 @@ const person = () => {
   return { fullName: `${pick(female ? FIRST_F : FIRST_M)} ${pick(LAST)}`, gender: female ? 'FEMALE' : 'MALE' };
 };
 
-// ---------- the 10 gyms ----------
+// ---------- the 15 gyms ----------
+// key = the email domain (owner@<key>.test). Coordinates are approximate: neighbourhood centres.
 const GYMS = [
   {
+    key: 'iron',
     slug: 'nyarutarama-iron',
     name: 'Nyarutarama Iron Club',
     city: 'Kigali',
     district: 'Gasabo',
     address: 'KG 9 Ave, Nyarutarama',
+    lat: -1.9395,
+    lng: 30.102,
     tier: 1.6,
     members: 85,
     branches: [
-      { name: 'Nyarutarama', district: 'Gasabo' },
-      { name: 'Kibagabaga', district: 'Gasabo' },
+      { name: 'Nyarutarama', district: 'Gasabo', lat: -1.9395, lng: 30.102 },
+      { name: 'Kibagabaga', district: 'Gasabo', lat: -1.9305, lng: 30.113 },
     ],
     tagline: 'Premium strength & conditioning',
     claims: true,
   },
   {
+    key: 'studio',
     slug: 'kimihurura-studio',
     name: 'Kimihurura Fitness Studio',
     city: 'Kigali',
     district: 'Gasabo',
     address: 'KG 7 Ave, Kimihurura',
+    lat: -1.9525,
+    lng: 30.0905,
     tier: 1.3,
     members: 55,
-    branches: [{ name: 'Kimihurura', district: 'Gasabo' }],
+    branches: [
+      { name: 'Kimihurura', district: 'Gasabo', lat: -1.9525, lng: 30.0905 },
+    ],
     tagline: 'Classes, coaching and a calm studio',
     claims: true,
   },
   {
+    key: 'strong',
     slug: 'remera-strong',
     name: 'Remera Strong House',
     city: 'Kigali',
     district: 'Gasabo',
     address: 'KG 11 Ave, Remera',
+    lat: -1.959,
+    lng: 30.113,
     tier: 1.0,
     members: 80,
     branches: [
-      { name: 'Remera', district: 'Gasabo' },
-      { name: 'Kisimenti', district: 'Gasabo' },
+      { name: 'Remera', district: 'Gasabo', lat: -1.959, lng: 30.113 },
+      { name: 'Kisimenti', district: 'Gasabo', lat: -1.9545, lng: 30.106 },
     ],
     tagline: 'Free weights, racks and powerlifting',
     claims: false,
   },
   {
+    key: 'wellness',
     slug: 'kacyiru-wellness',
     name: 'Kacyiru Wellness Centre',
     city: 'Kigali',
     district: 'Gasabo',
     address: 'KG 3 Ave, Kacyiru',
+    lat: -1.9435,
+    lng: 30.0845,
     tier: 1.2,
     members: 50,
-    branches: [{ name: 'Kacyiru', district: 'Gasabo' }],
+    branches: [
+      { name: 'Kacyiru', district: 'Gasabo', lat: -1.9435, lng: 30.0845 },
+    ],
     tagline: 'Fitness, sauna and wellbeing',
     claims: true,
   },
   {
+    key: 'muscle',
     slug: 'gisozi-muscle',
     name: 'Gisozi Muscle Yard',
     city: 'Kigali',
     district: 'Gasabo',
     address: 'KG 14 Ave, Gisozi',
+    lat: -1.9235,
+    lng: 30.064,
     tier: 0.7,
     members: 60,
-    branches: [{ name: 'Gisozi', district: 'Gasabo' }],
+    branches: [
+      { name: 'Gisozi', district: 'Gasabo', lat: -1.9235, lng: 30.064 },
+    ],
     tagline: 'Affordable training for everyone',
     claims: false,
   },
   {
+    key: 'highland',
     slug: 'musanze-highland',
     name: 'Musanze Highland Gym',
     city: 'Musanze',
     district: 'Musanze',
     address: 'Main road, Musanze town',
+    lat: -1.4995,
+    lng: 29.6345,
     tier: 0.8,
     members: 45,
-    branches: [{ name: 'Musanze town', district: 'Musanze' }],
+    branches: [
+      { name: 'Musanze town', district: 'Musanze', lat: -1.4995, lng: 29.6345 },
+    ],
     tagline: 'Altitude training near the volcanoes',
     claims: true,
   },
   {
+    key: 'campus',
     slug: 'huye-campus',
     name: 'Huye Campus Fitness',
     city: 'Huye',
     district: 'Huye',
     address: 'Near the university, Huye',
+    lat: -2.612,
+    lng: 29.7395,
     tier: 0.6,
     members: 70,
-    branches: [{ name: 'Huye', district: 'Huye' }],
+    branches: [
+      { name: 'Huye', district: 'Huye', lat: -2.612, lng: 29.7395 },
+    ],
     tagline: 'Student-friendly gym and classes',
     claims: false,
   },
   {
+    key: 'lakeside',
     slug: 'rubavu-lakeside',
     name: 'Rubavu Lakeside Gym',
     city: 'Rubavu',
     district: 'Rubavu',
     address: 'Lake Kivu shore road, Gisenyi',
+    lat: -1.701,
+    lng: 29.256,
     tier: 0.9,
     members: 40,
-    branches: [{ name: 'Gisenyi', district: 'Rubavu' }],
+    branches: [
+      { name: 'Gisenyi', district: 'Rubavu', lat: -1.701, lng: 29.256 },
+    ],
     tagline: 'Train by the lake',
     claims: true,
   },
   {
+    key: 'family',
     slug: 'kicukiro-family',
     name: 'Kicukiro Family Fitness',
     city: 'Kigali',
     district: 'Kicukiro',
     address: 'KK 15 Rd, Kicukiro centre',
+    lat: -1.976,
+    lng: 30.1045,
     tier: 0.9,
     members: 90,
     branches: [
-      { name: 'Kicukiro centre', district: 'Kicukiro' },
-      { name: 'Kanombe', district: 'Kicukiro' },
-      { name: 'Gikondo', district: 'Kicukiro' },
+      { name: 'Kicukiro centre', district: 'Kicukiro', lat: -1.976, lng: 30.1045 },
+      { name: 'Kanombe', district: 'Kicukiro', lat: -1.969, lng: 30.15 },
+      { name: 'Gikondo', district: 'Kicukiro', lat: -1.976, lng: 30.074 },
     ],
     tagline: 'Fitness for the whole family',
     claims: true,
   },
   {
+    key: 'boxing',
     slug: 'nyamirambo-boxing',
     name: 'Nyamirambo Boxing & Fitness',
     city: 'Kigali',
     district: 'Nyarugenge',
     address: 'KN 2 Ave, Nyamirambo',
+    lat: -1.981,
+    lng: 30.044,
     tier: 0.75,
     members: 55,
-    branches: [{ name: 'Nyamirambo', district: 'Nyarugenge' }],
+    branches: [
+      { name: 'Nyamirambo', district: 'Nyarugenge', lat: -1.981, lng: 30.044 },
+    ],
     tagline: 'Boxing, conditioning and community',
+    claims: false,
+  },
+  {
+    key: 'power',
+    slug: 'kimironko-power',
+    name: 'Kimironko Power Gym',
+    city: 'Kigali',
+    district: 'Gasabo',
+    address: 'KG 136 St, near Kimironko market',
+    lat: -1.9365,
+    lng: 30.1265,
+    tier: 0.85,
+    members: 65,
+    branches: [
+      { name: 'Kimironko', district: 'Gasabo', lat: -1.9365, lng: 30.1265 },
+    ],
+    tagline: 'Strength and cardio by the market',
+    claims: true,
+  },
+  {
+    key: 'downtown',
+    slug: 'downtown-kigali-fit',
+    name: 'Downtown Kigali Fitness',
+    city: 'Kigali',
+    district: 'Nyarugenge',
+    address: 'KN 4 Ave, city centre',
+    lat: -1.9475,
+    lng: 30.059,
+    tier: 1.4,
+    members: 60,
+    branches: [
+      { name: 'City centre', district: 'Nyarugenge', lat: -1.9475, lng: 30.059 },
+      { name: 'Kiyovu', district: 'Nyarugenge', lat: -1.9535, lng: 30.064 },
+    ],
+    tagline: 'Lunch-break workouts in the city centre',
+    claims: true,
+  },
+  {
+    key: 'heights',
+    slug: 'gacuriro-heights',
+    name: 'Gacuriro Heights Club',
+    city: 'Kigali',
+    district: 'Gasabo',
+    address: 'KG 380 St, Gacuriro',
+    lat: -1.917,
+    lng: 30.095,
+    tier: 1.5,
+    members: 45,
+    branches: [
+      { name: 'Gacuriro', district: 'Gasabo', lat: -1.917, lng: 30.095 },
+    ],
+    tagline: 'Pool, gym and personal training',
+    claims: false,
+  },
+  {
+    key: 'rwamagana',
+    slug: 'rwamagana-fit-hub',
+    name: 'Rwamagana Fit Hub',
+    city: 'Rwamagana',
+    district: 'Rwamagana',
+    address: 'Main road, Rwamagana town',
+    lat: -1.9485,
+    lng: 30.4345,
+    tier: 0.6,
+    members: 35,
+    branches: [
+      { name: 'Rwamagana', district: 'Rwamagana', lat: -1.9485, lng: 30.4345 },
+    ],
+    tagline: 'The friendly gym of the East',
+    claims: true,
+  },
+  {
+    key: 'muhanga',
+    slug: 'muhanga-active',
+    name: 'Muhanga Active Gym',
+    city: 'Muhanga',
+    district: 'Muhanga',
+    address: 'Near Gitarama market, Muhanga',
+    lat: -2.0845,
+    lng: 29.7555,
+    tier: 0.65,
+    members: 40,
+    branches: [
+      { name: 'Muhanga', district: 'Muhanga', lat: -2.0845, lng: 29.7555 },
+    ],
+    tagline: 'Get active, stay strong',
     claims: false,
   },
 ];
@@ -340,7 +474,7 @@ const ref = (method) =>
           : undefined;
 
 async function seedGym(g, index) {
-  const email = (local) => `${local}@${g.slug}.test`;
+  const email = (local) => `${local}@${g.key}.test`;
   const ownerP = person();
   const ownerEmail = email('owner');
   let reg;
@@ -370,6 +504,8 @@ async function seedGym(g, index) {
     city: g.city,
     district: g.district,
     countryCode: 'RW',
+    latitude: g.lat,
+    longitude: g.lng,
     openingHours: 'Mon–Fri 05:30–22:00\nSat 07:00–19:00\nSun 08:00–14:00',
     showPricesPublicly: true,
     checkInWhenExpired: pick(['WARN', 'BLOCK']),
@@ -393,10 +529,10 @@ async function seedGym(g, index) {
 
   // Branches: "Main" is created with the gym; rename it and add the others.
   const main = items(await api(OWN, 'GET', '/branches'))[0];
-  await soft(OWN, 'PATCH', `/branches/${main.id}`, { name: g.branches[0].name, district: g.branches[0].district, address: g.address });
+  await soft(OWN, 'PATCH', `/branches/${main.id}`, { name: g.branches[0].name, district: g.branches[0].district, address: g.address, latitude: g.branches[0].lat, longitude: g.branches[0].lng });
   const branches = [main.id];
   for (const b of g.branches.slice(1)) {
-    const r = await soft(OWN, 'POST', '/branches', { name: b.name, district: b.district, address: `${b.name}, ${g.city}`, phone: phone() });
+    const r = await soft(OWN, 'POST', '/branches', { name: b.name, district: b.district, address: `${b.name}, ${g.city}`, phone: phone(), latitude: b.lat, longitude: b.lng });
     if (r) branches.push(r.id);
   }
   const hours = {
@@ -421,13 +557,21 @@ async function seedGym(g, index) {
   const multi = branches.length > 1;
 
   // Staff (all with password ruta1001).
+  const roleCount = {};
   const invite = async (role, branchId) => {
     const p = person();
-    const local = `${p.fullName.split(' ')[0].toLowerCase()}.${role.toLowerCase().slice(0, 5)}${role === 'ADMIN' ? '' : int(1, 9)}`;
+    // admin@, desk@, desk2@, coach@, coach2@ … (easy to type when trying the app)
+    const base = { ADMIN: 'admin', RECEPTIONIST: 'desk', TRAINER: 'coach' }[role];
+    const n = (roleCount[base] = (roleCount[base] ?? 0) + 1);
+    const local = n === 1 ? base : `${base}${n}`;
     const inv = await soft(OWN, 'POST', '/staff/invitations', { email: email(local), role, branchId: branchId ?? null });
     if (!inv) return null;
     const token = inv.inviteUrl.split('/').pop();
-    const acc = await soft(null, 'POST', `/invitations/${token}/accept`, { fullName: p.fullName, password: PASSWORD });
+    // New accounts confirm a code emailed to them: ask for one like the app does, then give that
+    // invitation a known code in the database (no inbox here) and accept with it.
+    if (!(await soft(null, 'POST', `/invitations/${token}/send-code`, {}))) return null;
+    setInviteCode(token);
+    const acc = await soft(null, 'POST', `/invitations/${token}/accept`, { fullName: p.fullName, password: PASSWORD, code: INVITE_CODE });
     if (!acc) return null;
     summary.logins.push({ role, name: p.fullName, email: email(local), branch: branchId ? g.branches[branches.indexOf(branchId)]?.name : undefined });
     return { token: acc.token, name: p.fullName, role, branchId };
@@ -917,10 +1061,21 @@ async function seedGym(g, index) {
   return summary;
 }
 
+// ---------- direct database access (SEED_DATABASE_URL) ----------
+function seedDb() {
+  const url = process.env.SEED_DATABASE_URL?.replace(/[?&]schema=[^&]*/, '');
+  if (!url) throw new Error('Set SEED_DATABASE_URL to the database of the API at $API');
+  return url;
+}
+const psql = (sql) => execFileSync('psql', [seedDb(), '-v', 'ON_ERROR_STOP=1', '-Atq', '-c', sql], { encoding: 'utf8' }).trim();
+const INVITE_CODE = '246810';
+function setInviteCode(token) {
+  const tokenHash = createHash('sha256').update(token).digest('hex');
+  psql(`UPDATE invitations SET "codeHash" = encode(sha256(convert_to('invite:' || id || ':${INVITE_CODE}', 'UTF8')), 'hex') WHERE "tokenHash" = '${tokenHash}'`);
+}
+
 // ---------- check-in history (past 60 days) ----------
 function backfillAttendance(tenantIds) {
-  const env = readFileSync(new URL('../.env', import.meta.url), 'utf8');
-  const url = env.match(/^DATABASE_URL="?([^"\n]+)"?/m)[1].replace(/[?&]schema=[^&]*/, '');
   const ids = tenantIds.map((t) => `'${t}'::uuid`).join(',');
   const sql = `
     SELECT setseed(0.42);
@@ -941,9 +1096,10 @@ function backfillAttendance(tenantIds) {
     FROM (SELECT "memberId", max("checkedInAt") last FROM attendance_records WHERE "tenantId" IN (${ids}) GROUP BY 1) x
     WHERE m.id = x."memberId" AND (m."lastVisitAt" IS NULL OR m."lastVisitAt" < x.last);
     SELECT count(*) FROM attendance_records WHERE "tenantId" IN (${ids});`;
-  return execFileSync('psql', [url, '-v', 'ON_ERROR_STOP=1', '-Atq', '-c', sql], { encoding: 'utf8' }).trim();
+  return psql(sql);
 }
 
+seedDb(); // fail early without SEED_DATABASE_URL
 const only = process.env.ONLY ? Number(process.env.ONLY) : null;
 const out = [];
 for (const [i, g] of GYMS.entries()) {
