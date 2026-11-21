@@ -210,6 +210,9 @@ export class GymLifecycleService implements OnModuleInit, OnModuleDestroy {
     try {
       // A background run (no request): audit entries are written as by the system.
       await requestContext.run({ permissions: new Set() }, () => this.runDueNow(now));
+    } catch (e) {
+      // Runs from a timer: an error here (e.g. the database is unreachable) must not stop the server.
+      this.log.error(`Gym lifecycle run failed: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
       this.running = false;
     }

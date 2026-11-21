@@ -11,6 +11,9 @@ export function createPrismaClient(): PrismaClient {
   const schema = new URL(url).searchParams.get('schema') ?? undefined;
   // Pin every connection to UTC. The adapter reads/writes timestamps assuming a UTC session; the
   // Postgres server here defaults to Africa/Kigali, which otherwise shifts every instant by 2 hours.
-  const adapter = new PrismaPg({ connectionString: url, options: '-c TimeZone=UTC' }, { schema });
+  // Connections this server may hold at once (node-postgres default 10). Supabase's session pooler
+  // allows ~15 per project in total, shared by every server: keep the sum of all servers under it.
+  const max = Number(process.env.DATABASE_POOL_MAX ?? 10);
+  const adapter = new PrismaPg({ connectionString: url, options: '-c TimeZone=UTC', max }, { schema });
   return new PrismaClient({ adapter });
 }
