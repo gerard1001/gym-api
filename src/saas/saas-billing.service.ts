@@ -196,10 +196,11 @@ export class SaasBillingService implements OnModuleInit, OnModuleDestroy {
 
   async runAll() {
     if (this.running) return;
-    // Nothing moves until GymPin starts charging (admin: billing mode ON).
-    if ((await this.saas.settings()).mode !== 'ON') return;
     this.running = true;
     try {
+      // Nothing moves until GymPin starts charging (admin: billing mode ON). Inside the try: this
+      // runs from a timer, and a database error must not stop the server.
+      if ((await this.saas.settings()).mode !== 'ON') return;
       await withLease(this.db, 'saas-billing', 30, async () => {
         const subs = await this.db.tenantSaasSubscription.findMany({ where: { tenant: { status: 'ACTIVE' } }, select: { tenantId: true } });
         for (const s of subs) {
