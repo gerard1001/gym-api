@@ -7,7 +7,7 @@ RUN npm install -g pnpm@11.5.2
 # Prisma's config reads DATABASE_URL even to generate the client; a placeholder (build only).
 ENV DATABASE_URL=postgresql://build:build@localhost:5432/build
 
-# Production dependencies only (the Prisma CLI is one: it runs `migrate deploy` on each release).
+# Production dependencies only (the Prisma CLI is one: it runs `migrate deploy` when the API starts).
 # This layer only changes with the lockfile, so servers rarely download it again.
 FROM base AS deps
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
@@ -37,4 +37,7 @@ USER node
 EXPOSE 4000
 HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=4 \
   CMD node -e "fetch('http://127.0.0.1:'+process.env.PORT+'/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
-CMD ["node", "dist/main"]
+# Applies pending migrations, then starts the API: a host that only starts the image (Render) never
+# runs new code against an old schema. Nothing pending = a quick check. A failed migration = the
+# container exits, so the new release never goes live and the previous one keeps serving.
+CMD ["sh", "-c", "./node_modules/.bin/prisma migrate deploy && exec node dist/main"]
