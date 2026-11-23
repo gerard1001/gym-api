@@ -5,6 +5,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { liveWhere, PageService, type SocialLinks } from '../page/page.service';
 import { GymEventsService } from '../gym-events/gym-events.service';
 import { signedMediaUrl } from '../files/signed-media';
+import { fileStem } from '../files/storage.service';
 import { toZonedIso } from '../common/tz';
 import { coords, hoursInclude, weekOf } from './directory-helpers';
 import { openStatus } from './open-status';
@@ -18,7 +19,8 @@ export interface GymMediaUrls {
 /** The public site's own routes (they only serve what a listed gym has published). */
 export const PUBLIC_MEDIA: GymMediaUrls = {
   image: (slug, path) => `/api/public/gyms/${slug}/images/${path.split('/')[1]}`,
-  logo: (slug) => `/api/public/gyms/${slug}/logo`,
+  // The logo's address stays the same when it is replaced: ?v= (the file name) makes each upload a new link.
+  logo: (slug, path) => `/api/public/gyms/${slug}/logo?v=${fileStem(path)}`,
 };
 
 /** Short-lived signed links: the page of a gym that is not public (yet), for GymPin's reviewers. */

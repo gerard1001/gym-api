@@ -81,6 +81,38 @@ describe('page address, QR code and gym branding', () => {
     expectStatus(await gym.owner.patch('/tenant', { isListed: true }), 200);
   });
 
+  it('a replaced logo gets a new public link; the current link is cached for good', async () => {
+    await listPublicly(t, gym);
+    const { slug } = expectStatus(await gym.owner.get('/tenant'), 200);
+    const stem = async () => (await t.prisma.system.tenant.findUniqueOrThrow({ where: { id: gym.tenantId } })).logoPath!.split('/')[1].split('.')[0];
+    const links = async () => {
+      const detail = expectStatus(await t.api.get(`/public/gyms/${slug}`), 200);
+      const card = expectStatus(await t.api.get(`/public/gyms?q=${encodeURIComponent(gym.name)}`), 200).items.find((x: any) => x.slug === slug);
+      return [detail.logoUrl, card.logoUrl];
+    };
+    const cache = async (link: string) => {
+      const res = await fetch(new URL(link, t.api.base));
+      assert.equal(res.status, 200);
+      return res.headers.get('cache-control');
+    };
+
+    expectStatus(await gym.owner.upload('/tenant/logo', await logoPng(), 'logo.png'), 201);
+    const first = await stem();
+    assert.deepEqual(await links(), Array(2).fill(`/api/public/gyms/${slug}/logo?v=${first}`), 'gym page and directory card');
+
+    const blue = await sharp({ create: { width: 300, height: 300, channels: 4, background: '#1d4ed8' } }).png().toBuffer();
+    expectStatus(await gym.owner.upload('/tenant/logo', blue, 'logo.png'), 201);
+    const second = await stem();
+    assert.notEqual(second, first);
+    const [now] = await links();
+    assert.equal(now, `/api/public/gyms/${slug}/logo?v=${second}`);
+
+    assert.equal(await cache(now), 'public, max-age=31536000, immutable');
+    // Old links still work (the current logo), but only for an hour.
+    assert.equal(await cache(`/api/public/gyms/${slug}/logo?v=${first}`), 'public, max-age=3600');
+    assert.equal(await cache(`/api/public/gyms/${slug}/logo`), 'public, max-age=3600');
+  });
+
   it('gym emails carry the gym’s logo, name and (readable) colour', () => {
     const brand = { name: 'Kacyiru Wellness', logoUrl: 'https://api.example.test/api/public/brand/x/logo.png?v=1', color: '#0e7c66' };
     const mail = eventSignup({

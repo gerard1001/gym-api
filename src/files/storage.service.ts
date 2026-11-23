@@ -22,6 +22,8 @@ function sniffImage(buf: Buffer): 'png' | 'jpg' | 'webp' | null {
 }
 
 export const FILE_NAME_RE = /^[0-9a-f-]{36}\.(png|jpg|webp)$/;
+/** "<tenantId>/<uuid>.webp" → "<uuid>": new with each upload, so it versions links to a replaceable file. */
+export const fileStem = (path: string) => path.split('/')[1]?.split('.')[0] ?? '';
 const TENANT_RE = /^[0-9a-f-]{36}$/;
 
 /**

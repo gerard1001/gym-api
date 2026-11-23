@@ -21,7 +21,7 @@ import { amenitiesMatching, boundingBox, coords, distanceKm, hoursInclude, liste
 import { Public } from '../common/decorators';
 import { ZodPipe } from '../common/zod.pipe';
 import { PrismaService } from '../prisma/prisma.service';
-import { FILE_NAME_RE, StorageService } from '../files/storage.service';
+import { FILE_NAME_RE, fileStem, StorageService } from '../files/storage.service';
 import { verifyMediaSignature } from '../files/signed-media';
 import sharp from 'sharp';
 import { liveWhere } from '../page/page.service';
@@ -129,7 +129,7 @@ export class PublicController {
       ...coords(t),
       distanceKm: distance == null ? null : Math.round(distance * 10) / 10,
       currency: t.currency,
-      logoUrl: t.logoPath ? `/api/public/gyms/${t.slug}/logo` : null,
+      logoUrl: t.logoPath ? PUBLIC_MEDIA.logo(t.slug, t.logoPath) : null,
       coverUrl: (() => {
         const path = t.coverImagePath ?? t.galleryImages[0]?.path;
         return path ? this.imageUrl(t.slug, path) : null;
@@ -265,8 +265,9 @@ export class PublicController {
       }));
   }
 
+  /** The gym's current logo. `v` (the file name, in the links this API hands out) only sets caching. */
   @Get('gyms/:slug/logo')
-  async logo(@Param('slug') slug: string, @Res() res: Response) {
+  async logo(@Param('slug') slug: string, @Query('v') v: unknown, @Res() res: Response) {
     const canonical = await this.canonicalSlug(slug);
     if (!canonical) throw new NotFoundException();
     const t = await this.prisma.system.tenant.findFirst({ where: { ...listed, slug: canonical }, select: { logoPath: true } });
@@ -276,7 +277,9 @@ export class PublicController {
     if (!buf) throw new NotFoundException();
     const ext = name.split('.').pop();
     res.setHeader('Content-Type', ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg');
-    res.setHeader('Cache-Control', 'public, max-age=3600');
+    // A link naming the current file never shows anything else (a new logo gets a new link): cache it
+    // for good. Links without `v`, or naming a replaced file, show whatever is current: an hour.
+    res.setHeader('Cache-Control', v === fileStem(t.logoPath) ? 'public, max-age=31536000, immutable' : 'public, max-age=3600');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.send(buf);
   }

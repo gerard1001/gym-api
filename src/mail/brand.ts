@@ -1,5 +1,6 @@
 import type { PrismaClient } from '@prisma/client';
 import { config } from '../common/config';
+import { fileStem } from '../files/storage.service';
 
 /** How a gym signs what it sends (emails, PDFs). */
 export interface GymBrand {
@@ -28,10 +29,9 @@ export function publicBase() {
 export async function gymBrand(prisma: PrismaClient, tenantId: string): Promise<GymBrand> {
   const t = await prisma.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { name: true, logoPath: true, brandColor: true } });
   // The file name changes with each upload, so a new logo is never hidden by a cached old one.
-  const version = t.logoPath?.split('/')[1]?.split('.')[0];
   return {
     name: t.name,
-    logoUrl: t.logoPath ? `${publicBase()}/api/public/brand/${tenantId}/logo.png?v=${version}` : null,
+    logoUrl: t.logoPath ? `${publicBase()}/api/public/brand/${tenantId}/logo.png?v=${fileStem(t.logoPath)}` : null,
     color: readableAccent(t.brandColor),
   };
 }
