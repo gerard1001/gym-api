@@ -14,6 +14,8 @@ import { CsrfGuard } from './common/csrf.guard';
 import { AllExceptionsFilter } from './common/exception.filter';
 import { AuthController } from './auth/auth.controller';
 import { AuthService } from './auth/auth.service';
+import { SupportService } from './auth/support.service';
+import { SupportController } from './auth/support.controller';
 import { SessionService } from './auth/session.service';
 import { AuthTokensService } from './auth/auth-tokens.service';
 import { BranchesController } from './branches/branches.controller';
@@ -88,6 +90,10 @@ import { AdminController } from './admin/admin.controller';
 import { GymLifecycleService } from './admin/gym-lifecycle.service';
 import { HealthController } from './health.controller';
 import { PublicController } from './public/public.controller';
+import { PublicDirectoryService } from './public/directory.service';
+import { GymDetailService } from './public/gym-detail.service';
+import { AdminListingsController } from './listings/listings.controller';
+import { ListingsService } from './listings/listings.service';
 
 @Module({
   imports: [
@@ -145,8 +151,13 @@ import { PublicController } from './public/public.controller';
     MemberPageLinkController,
     PaymentClaimsController,
     AdminController,
+    AdminListingsController,
+    SupportController,
   ],
   providers: [
+    PublicDirectoryService,
+    GymDetailService,
+    ListingsService,
     ReportsService,
     AttendanceService,
     MemberQrService,
@@ -163,6 +174,7 @@ import { PublicController } from './public/public.controller';
     PaymentClaimsService,
     AuthService,
     SessionService,
+    SupportService,
     AuthTokensService,
     BranchesService,
     StaffService,

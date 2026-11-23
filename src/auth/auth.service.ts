@@ -20,6 +20,7 @@ import { staffLanguage } from '../mail/language';
 import { AuthTokensService } from './auth-tokens.service';
 import { SessionService } from './session.service';
 import { SaasService } from '../saas/saas.service';
+import { SupportService } from './support.service';
 
 const BCRYPT_ROUNDS = 12;
 // Used to keep response time similar whether or not the email exists.
@@ -47,6 +48,7 @@ export class AuthService {
     private readonly sessions: SessionService,
     private readonly mail: MailService,
     private readonly saas: SaasService,
+    private readonly support: SupportService,
   ) {}
 
   /** Create a gym and its owner. An existing user (correct password) can register another gym. */
@@ -206,6 +208,7 @@ export class AuthService {
         reason: g.statusReason,
         since: g.statusChangedAt,
       })),
+      support: c.support ? { since: c.support.since, endsAt: c.support.endsAt, readOnly: c.support.readOnly } : null,
     };
   }
 
@@ -218,7 +221,11 @@ export class AuthService {
     if (!m || m.status !== 'ACTIVE' || m.tenant.status !== 'ACTIVE') {
       throw new ForbiddenException('You do not have access to that gym');
     }
-    await this.prisma.system.session.update({ where: { id: c.sessionId! }, data: { tenantId } });
+    // Switching to one of their own gyms ends a GymPin support visit.
+    await this.prisma.system.$transaction(async (tx) => {
+      await this.support.recordLeaving(tx);
+      await tx.session.update({ where: { id: c.sessionId! }, data: { tenantId, supportSince: null } });
+    });
   }
 
   // ---------- Self-service account ----------

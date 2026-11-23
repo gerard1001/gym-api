@@ -117,3 +117,13 @@ export function effectivePermissions(
   for (const r of revokes) set.delete(r as Permission);
   return PERMISSIONS.filter((p) => set.has(p));
 }
+
+/**
+ * GymPin support (a platform admin inside a gym, POST /admin/tenants/:id/enter) works with the
+ * owner's permissions except these: a whole member list leaving the gym is the gym's own call.
+ * Owner-only actions (changing the GymPin plan) stay with the owner too.
+ */
+export const SUPPORT_EXCLUDED_PERMISSIONS = ['members.export'] as const satisfies readonly Permission[];
+export const SUPPORT_PERMISSIONS: readonly Permission[] = PERMISSIONS.filter((p) => !(SUPPORT_EXCLUDED_PERMISSIONS as readonly string[]).includes(p));
+/** A support visit ends by itself this long after it started (enter again to continue). */
+export const SUPPORT_HOURS = 8;

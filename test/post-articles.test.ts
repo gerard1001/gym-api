@@ -1,7 +1,7 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import sharp from 'sharp';
-import { expectError, expectStatus, phone, registerGym, startApp, unique, type Gym, type TestApp } from './harness';
+import { expectError, expectStatus, listPublicly, phone, registerGym, startApp, unique, type Gym, type TestApp } from './harness';
 import { plainToRichText, renderRichText, richTextExcerpt, richTextToPlain, sanitizeRichText } from '../src/shared';
 
 describe('rich text: only the allowlist comes out', () => {
@@ -98,7 +98,7 @@ describe('posts as articles: cover, content, one-post pages', () => {
   before(async () => {
     t = await startApp();
     gym = await registerGym(t.api, `Article Gym ${unique()}`);
-    expectStatus(await gym.owner.patch('/tenant', { isListed: true }), 200);
+    await listPublicly(t, gym);
     slug = expectStatus(await gym.owner.get('/page'), 200).slug;
     const m = expectStatus(await gym.owner.post('/members', { fullName: 'Article Reader', phone: phone() }), 201);
     link = expectStatus(await gym.owner.post(`/members/${m.id}/page-link`, {}), 201).url.split('/').pop()!;

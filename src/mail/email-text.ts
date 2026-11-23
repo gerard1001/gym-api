@@ -86,6 +86,24 @@ export interface EmailText {
     button: string;
   };
 
+  /** GymPin's review of the gym for the public directory. */
+  listing: {
+    approvedSubject: (gym: string) => string;
+    approvedLine: (gym: string) => string;
+    /** Approved while the owner has listing switched off. */
+    approvedOff: string;
+    approvedButton: string;
+    rejectedSubject: (gym: string) => string;
+    rejectedLine: (gym: string) => string;
+    rejectedNext: string;
+    hiddenSubject: (gym: string) => string;
+    hiddenLine: (gym: string) => string;
+    hiddenKept: string;
+    restoredSubject: (gym: string) => string;
+    restoredLine: (gym: string) => string;
+    button: string;
+  };
+
   event: {
     guests: (n: number) => string;
     subjectWait: (title: string) => string;
@@ -276,6 +294,21 @@ const en: EmailText = {
     deleteContact: 'If this is a mistake, reply to this email before that date.',
     button: 'Open GymPin',
   },
+  listing: {
+    approvedSubject: (gym) => `${gym} is now in the GymPin directory`,
+    approvedLine: (gym) => `Good news: GymPin has approved ${gym}. People looking for a gym can now find your page in the directory.`,
+    approvedOff: 'Listing is switched off for now: turn on "List my gym in the directory" in your gym settings whenever you are ready.',
+    approvedButton: 'See your gym page',
+    rejectedSubject: (gym) => `${gym} is not in the GymPin directory yet`,
+    rejectedLine: (gym) => `We looked at the page of ${gym} and cannot list it in the directory yet.`,
+    rejectedNext: 'Fix the points above, then ask for a new review from "My gym page" in GymPin.',
+    hiddenSubject: (gym) => `${gym} has been taken off the GymPin directory`,
+    hiddenLine: (gym) => `GymPin has taken the page of ${gym} off the public directory.`,
+    hiddenKept: 'Nothing else changes: staff, members and payments work as usual.',
+    restoredSubject: (gym) => `${gym} is back in the GymPin directory`,
+    restoredLine: (gym) => `The page of ${gym} is in the public directory again.`,
+    button: 'Open my gym page',
+  },
   event: {
     guests: (n) => ` (you + ${n} guest${n === 1 ? '' : 's'})`,
     subjectWait: (title) => `You're on the waitlist: ${title}`,
@@ -465,6 +498,21 @@ const fr: EmailText = {
     deleteWhat: 'Ses membres, abonnements, paiements, photos, publications et historique seront effacés et ne pourront pas être récupérés.',
     deleteContact: 'S’il s’agit d’une erreur, répondez à cet e-mail avant cette date.',
     button: 'Ouvrir GymPin',
+  },
+  listing: {
+    approvedSubject: (gym) => `${gym} figure maintenant dans l’annuaire GymPin`,
+    approvedLine: (gym) => `Bonne nouvelle : GymPin a approuvé ${gym}. Les personnes qui cherchent une salle peuvent désormais trouver votre page dans l’annuaire.`,
+    approvedOff: 'L’affichage dans l’annuaire est désactivé pour le moment : activez-le dans les paramètres de votre salle quand vous serez prêt.',
+    approvedButton: 'Voir la page de la salle',
+    rejectedSubject: (gym) => `${gym} ne figure pas encore dans l’annuaire GymPin`,
+    rejectedLine: (gym) => `Nous avons examiné la page de ${gym} et ne pouvons pas encore l’afficher dans l’annuaire.`,
+    rejectedNext: 'Corrigez les points ci-dessus, puis demandez un nouvel examen depuis « Ma page de salle » dans GymPin.',
+    hiddenSubject: (gym) => `${gym} a été retirée de l’annuaire GymPin`,
+    hiddenLine: (gym) => `GymPin a retiré la page de ${gym} de l’annuaire public.`,
+    hiddenKept: 'Rien d’autre ne change : l’équipe, les membres et les paiements fonctionnent comme d’habitude.',
+    restoredSubject: (gym) => `${gym} est de retour dans l’annuaire GymPin`,
+    restoredLine: (gym) => `La page de ${gym} figure de nouveau dans l’annuaire public.`,
+    button: 'Ouvrir ma page de salle',
   },
   event: {
     guests: (n) => ` (vous + ${n} invité${n === 1 ? '' : 's'})`,
@@ -658,6 +706,21 @@ const rw: EmailText = {
     deleteContact: 'Niba ari ikosa, subiza iyi imeri mbere y’iyo tariki.',
     button: 'Fungura GymPin',
   },
+  listing: {
+    approvedSubject: (gym) => `${gym} ubu iri ku rutonde rwa GymPin`,
+    approvedLine: (gym) => `Inkuru nziza: GymPin yemeje ${gym}. Abantu bashaka inzu ya siporo ubu bashobora kubona urupapuro rwanyu ku rutonde.`,
+    approvedOff: 'Kugaragara ku rutonde birafunze ubu: mubifungure mu igenamiterere ry’inzu ya siporo igihe mwiteguye.',
+    approvedButton: 'Reba urupapuro rw’inzu ya siporo',
+    rejectedSubject: (gym) => `${gym} ntiragaragara ku rutonde rwa GymPin`,
+    rejectedLine: (gym) => `Twarebye urupapuro rwa ${gym}, ariko ntirurashyirwa ku rutonde.`,
+    rejectedNext: 'Mukosore ibivuzwe haruguru, hanyuma musabe kongera gusuzumwa muri "Urupapuro rw’inzu yanjye" kuri GymPin.',
+    hiddenSubject: (gym) => `${gym} yakuwe ku rutonde rwa GymPin`,
+    hiddenLine: (gym) => `GymPin yakuye urupapuro rwa ${gym} ku rutonde rusange.`,
+    hiddenKept: 'Nta kindi gihindutse: abakozi, abanyamuryango n’ubwishyu birakora nk’uko bisanzwe.',
+    restoredSubject: (gym) => `${gym} yagarutse ku rutonde rwa GymPin`,
+    restoredLine: (gym) => `Urupapuro rwa ${gym} rwongeye kugaragara ku rutonde rusange.`,
+    button: 'Fungura urupapuro rw’inzu yanjye',
+  },
   event: {
     guests: (n) => ` (wowe + abashyitsi ${n})`,
     subjectWait: (title) => `Uri ku rutonde rw’abategereje: ${title}`,
@@ -848,6 +911,21 @@ const sw: EmailText = {
     deleteWhat: 'Wanachama, uanachama, malipo, picha, machapisho na historia yake vitafutwa na haviwezi kurejeshwa.',
     deleteContact: 'Kama ni kosa, jibu barua pepe hii kabla ya tarehe hiyo.',
     button: 'Fungua GymPin',
+  },
+  listing: {
+    approvedSubject: (gym) => `${gym} sasa iko kwenye orodha ya GymPin`,
+    approvedLine: (gym) => `Habari njema: GymPin imeidhinisha ${gym}. Watu wanaotafuta gym sasa wanaweza kupata ukurasa wako kwenye orodha.`,
+    approvedOff: 'Kuonekana kwenye orodha kumezimwa kwa sasa: kuwashe kwenye mipangilio ya gym yako ukiwa tayari.',
+    approvedButton: 'Tazama ukurasa wa gym',
+    rejectedSubject: (gym) => `${gym} bado haipo kwenye orodha ya GymPin`,
+    rejectedLine: (gym) => `Tumeangalia ukurasa wa ${gym} na bado hatuwezi kuuweka kwenye orodha.`,
+    rejectedNext: 'Rekebisha mambo yaliyotajwa hapo juu, kisha omba ukaguzi mpya kutoka "Ukurasa wa gym yangu" kwenye GymPin.',
+    hiddenSubject: (gym) => `${gym} imeondolewa kwenye orodha ya GymPin`,
+    hiddenLine: (gym) => `GymPin imeondoa ukurasa wa ${gym} kwenye orodha ya umma.`,
+    hiddenKept: 'Hakuna kingine kinachobadilika: wafanyakazi, wanachama na malipo vinafanya kazi kama kawaida.',
+    restoredSubject: (gym) => `${gym} imerudi kwenye orodha ya GymPin`,
+    restoredLine: (gym) => `Ukurasa wa ${gym} uko tena kwenye orodha ya umma.`,
+    button: 'Fungua ukurasa wa gym yangu',
   },
   event: {
     guests: (n) => ` (wewe + wageni ${n})`,

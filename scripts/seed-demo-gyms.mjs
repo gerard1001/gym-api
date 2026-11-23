@@ -9,9 +9,9 @@
  * credentials and no Mailjet key, so no messages or emails go out. Logins are simple to type:
  * owner@iron.test, admin@iron.test, desk@iron.test, coach@iron.test (one domain per gym: see
  * GYMS[].key); every password is ruta1001. Gyms whose owner email already exists are skipped, so
- * it is safe to re-run. SEED_DATABASE_URL (the API's own database) is written directly for two
- * things the API can't do here: the emailed staff-invitation codes, and check-in history for past
- * days (the API only checks people in "now"). Gyms and branches get approximate map
+ * it is safe to re-run. SEED_DATABASE_URL (the API's own database) is written directly for three
+ * things the API can't do here: the emailed staff-invitation codes, check-in history for past
+ * days (the API only checks people in "now"), and approving the gyms for the public directory. Gyms and branches get approximate map
  * coordinates (neighbourhood centres) to adjust in the app.
  */
 import { execFileSync } from 'node:child_process';
@@ -526,6 +526,8 @@ async function seedGym(g, index) {
         }
       : {}),
   });
+  // Listing asks GymPin for a review; demo gyms are approved here (as the admin's review would).
+  psql(`UPDATE tenants SET "listingReview" = 'APPROVED', "listingReviewedAt" = now(), "listingSubmittedAt" = NULL WHERE id = '${tenant.id}'`);
 
   // Branches: "Main" is created with the gym; rename it and add the others.
   const main = items(await api(OWN, 'GET', '/branches'))[0];

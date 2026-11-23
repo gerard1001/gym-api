@@ -1,6 +1,6 @@
 import { after, before, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { expectStatus, phone, registerGym, startApp, unique, type Gym, type TestApp } from './harness';
+import { expectStatus, listPublicly, phone, registerGym, startApp, unique, type Gym, type TestApp } from './harness';
 import { MailService, type MailMessage } from '../src/mail/mail.service';
 import { LogPushProvider } from '../src/push/push.provider';
 import { PushService } from '../src/push/push.service';
@@ -107,7 +107,7 @@ describe('languages part 2: emails, staff notifications, the member list PDF', (
   });
 
   it('event emails follow the page language the visitor signed up in, also for later news', async () => {
-    expectStatus(await gym.owner.patch('/tenant', { isListed: true }), 200);
+    await listPublicly(t, gym);
     const slug = expectStatus(await gym.owner.get('/page'), 200).slug;
     const at = (h: number) => new Date(Date.now() + h * 3_600_000).toISOString();
     const e = expectStatus(await gym.owner.post('/page/events', { title: 'Hike', description: 'Mount Kigali', location: 'Gate', startsAt: at(48), endsAt: at(51), status: 'PUBLISHED' }), 201);

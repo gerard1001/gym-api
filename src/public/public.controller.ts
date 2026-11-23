@@ -3,72 +3,49 @@ import { Throttle } from '@nestjs/throttler';
 import type { Prisma } from '@prisma/client';
 import type { Request, Response } from 'express';
 import type { z } from 'zod';
-import { cancelEventSignupSchema, contactSchema, eventSignupSchema, publicGymsQuerySchema, reportPostSchema, todayInTimezone, type GymAmenity } from '../shared';
+import {
+  cancelEventSignupSchema,
+  contactSchema,
+  eventSignupSchema,
+  publicActivitiesQuerySchema,
+  publicAreasQuerySchema,
+  publicPricesQuerySchema,
+  publicUpcomingClassesQuerySchema,
+  publicGymsQuerySchema, reportListingSchema, reportPostSchema, todayInTimezone } from '../shared';
+import { openStatus } from './open-status';
+import { cheapestByKind } from './price-kinds';
 import { promotionState } from '../discounts/promotions.service';
 import { discountLabel } from '../discounts/pricing';
 import { fromDbDate } from '../common/db-dates';
-import { decimalToNumber } from '../common/db-values';
+import { amenitiesMatching, boundingBox, coords, distanceKm, hoursInclude, listed, LISTED_SQL, SLUG_RE, weekOf } from './directory-helpers';
 import { Public } from '../common/decorators';
 import { ZodPipe } from '../common/zod.pipe';
 import { PrismaService } from '../prisma/prisma.service';
 import { FILE_NAME_RE, StorageService } from '../files/storage.service';
 import { verifyMediaSignature } from '../files/signed-media';
 import sharp from 'sharp';
-import { liveWhere, PageService, type SocialLinks } from '../page/page.service';
+import { liveWhere } from '../page/page.service';
 import { GymEventsService } from '../gym-events/gym-events.service';
+import { PublicDirectoryService } from './directory.service';
+import { GymDetailService, PUBLIC_MEDIA } from './gym-detail.service';
 
 /**
  * Public, unauthenticated endpoints for the marketing site and gym directory.
- * Only gyms that are ACTIVE and opted in (`isListed`) are ever exposed, and only their
- * public profile fields + active plans — never members, payments or staff.
+ * Only gyms that are ACTIVE, opted in (`isListed`) and approved by GymPin (not taken down) are
+ * ever exposed (`listed`), and only their public profile fields + active plans — never members,
+ * payments or staff.
  * Uses the unscoped client with explicit filters (there is no tenant session here).
  */
-const listed: Prisma.TenantWhereInput = { isListed: true, status: 'ACTIVE' };
-const SLUG_RE = /^[a-z0-9-]{1,80}$/;
-
-const EARTH_KM = 6371;
-const rad = (d: number) => (d * Math.PI) / 180;
-
-/** Great-circle distance in km (Haversine). */
-export function distanceKm(a: { lat: number; lng: number }, b: { lat: number; lng: number }): number {
-  const h = Math.sin(rad(b.lat - a.lat) / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(rad(b.lng - a.lng) / 2) ** 2;
-  return 2 * EARTH_KM * Math.asin(Math.min(1, Math.sqrt(h)));
-}
-
-/** Box around a point that contains every point within `km` (pre-filter before Haversine). */
-function boundingBox(p: { lat: number; lng: number }, km: number) {
-  const dLat = (km / EARTH_KM) * (180 / Math.PI);
-  const dLng = dLat / Math.max(Math.cos(rad(p.lat)), 0.01);
-  return { minLat: p.lat - dLat, maxLat: p.lat + dLat, minLng: p.lng - dLng, maxLng: p.lng + dLng };
-}
-
-const coords = (t: { latitude: Prisma.Decimal | null; longitude: Prisma.Decimal | null }): { latitude: number | null; longitude: number | null } => {
-  const lat = decimalToNumber(t.latitude);
-  const lng = decimalToNumber(t.longitude);
-  return lat != null && lng != null ? { latitude: lat, longitude: lng } : { latitude: null, longitude: null };
-};
-
 @Controller('public')
 @Public()
 export class PublicController {
   constructor(
     private readonly prisma: PrismaService,
     private readonly storage: StorageService,
-    private readonly page: PageService,
     private readonly events: GymEventsService,
+    private readonly directory: PublicDirectoryService,
+    private readonly detail: GymDetailService,
   ) {}
-
-  /** Published public events of a gym that have not ended, soonest first. */
-  private async upcomingEvents(t: { id: string; slug: string }, take: number) {
-    const rows = await this.prisma.system.gymEvent.findMany({
-      where: { tenantId: t.id, status: 'PUBLISHED', visibility: 'PUBLIC', endsAt: { gt: new Date() } },
-      orderBy: { startsAt: 'asc' },
-      take,
-      include: { branch: { select: { name: true } } },
-    });
-    const seats = await this.events.seats(rows.map((r) => r.id));
-    return rows.map((e) => this.events.presentPublic(e, seats.get(e.id)!, (path) => this.imageUrl(t.slug, path)));
-  }
 
   /** The gym's current address for `slug`: itself, or the new one when `slug` is an earlier address. */
   private async canonicalSlug(slug: string): Promise<string | null> {
@@ -86,17 +63,7 @@ export class PublicController {
   }
 
   private imageUrl(slug: string, path: string) {
-    return `/api/public/gyms/${slug}/images/${path.split('/')[1]}`;
-  }
-
-  private publicPost(slug: string, p: Parameters<PageService['presentPost']>[0]) {
-    const { hiddenReason: _h, status: _s, updatedAt: _u, ...rest } = this.page.presentPost(p, (path) => this.imageUrl(slug, path));
-    return rest;
-  }
-
-  private publicPostCard(slug: string, p: Parameters<PageService['presentPost']>[0]) {
-    const { hiddenReason: _h, status: _s, updatedAt: _u, ...rest } = this.page.presentPostSummary(p, (path) => this.imageUrl(slug, path));
-    return rest;
+    return PUBLIC_MEDIA.image(slug, path);
   }
 
   private async sendImage(res: Response, tenantId: string, name: string, cache: string) {
@@ -116,6 +83,11 @@ export class PublicController {
   @Get('gyms')
   async gyms(@Query(new ZodPipe(publicGymsQuerySchema)) q: z.infer<typeof publicGymsQuerySchema>) {
     const box = q.near ? boundingBox(q.near, q.radiusKm) : null;
+    // Activities are free tags: matched case-insensitively in SQL (Prisma's `has` is exact).
+    const byActivity = q.q
+      ? (await this.prisma.system.$queryRaw<{ id: string }[]>`SELECT id FROM tenants WHERE ${LISTED_SQL} AND EXISTS (SELECT 1 FROM unnest(activities) a WHERE a ILIKE ${`%${q.q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`})`).map((r) => r.id)
+      : [];
+    const amenities = q.q ? amenitiesMatching(q.q) : [];
     const where: Prisma.TenantWhereInput = {
       ...listed,
       ...(q.city ? { city: { equals: q.city, mode: 'insensitive' } } : {}),
@@ -128,12 +100,25 @@ export class PublicController {
               { address: { contains: q.q, mode: 'insensitive' } },
               { city: { contains: q.q, mode: 'insensitive' } },
               { district: { contains: q.q, mode: 'insensitive' } },
+              { sector: { contains: q.q, mode: 'insensitive' } },
+              ...(byActivity.length ? [{ id: { in: byActivity } }] : []),
+              ...(amenities.length ? [{ amenities: { hasSome: amenities } }] : []),
             ],
           }
         : {}),
     };
-    const include = { plans: { where: { status: 'ACTIVE' as const, isPublic: true }, select: { price: true } } };
-    const toItem = (t: Prisma.TenantGetPayload<{ include: typeof include }>, distance: number | null) => ({
+    const include = {
+      plans: { where: { status: 'ACTIVE' as const, isPublic: true }, select: { price: true, priceOptions: { where: { status: 'ACTIVE' as const } } } },
+      // The main branch (oldest active) says whether the gym is open now.
+      branches: { where: { status: 'ACTIVE' as const }, orderBy: { createdAt: 'asc' as const }, take: 1, include: hoursInclude() },
+      // The card photo when there is no cover: the first gallery photo.
+      galleryImages: { orderBy: [{ sortOrder: 'asc' as const }, { createdAt: 'asc' as const }], take: 1, select: { path: true } },
+    } satisfies Prisma.TenantInclude;
+    const now = new Date();
+    const toItem = (t: Prisma.TenantGetPayload<{ include: typeof include }>, distance: number | null) => {
+      const main = t.branches[0];
+      const cheapest = t.showPricesPublicly ? cheapestByKind(t.plans.flatMap((p) => p.priceOptions)) : {};
+      return {
       slug: t.slug,
       name: t.name,
       tagline: t.tagline,
@@ -145,18 +130,32 @@ export class PublicController {
       distanceKm: distance == null ? null : Math.round(distance * 10) / 10,
       currency: t.currency,
       logoUrl: t.logoPath ? `/api/public/gyms/${t.slug}/logo` : null,
+      coverUrl: (() => {
+        const path = t.coverImagePath ?? t.galleryImages[0]?.path;
+        return path ? this.imageUrl(t.slug, path) : null;
+      })(),
       planCount: t.plans.length,
       priceFrom: t.showPricesPublicly && t.plans.length ? Math.min(...t.plans.map((p) => p.price)) : null,
-    });
+      cheapestDayPass: cheapest.dayPass ?? null,
+      cheapestMonthly: cheapest.monthly ?? null,
+      ...(main ? openStatus(now, t.timezone, weekOf(main.hours), main.closures) : { openNow: null, closesAt: null, opensAt: null, opensOn: null }),
+      };
+    };
 
     if (q.near) {
       // The box keeps this small; exact distance, radius and order are done here.
       const near = q.near;
       const rows = await this.prisma.system.tenant.findMany({ where, include });
-      const hits = rows
+      const hits: { t: (typeof rows)[number]; d: number | null }[] = rows
         .map((t) => ({ t, d: distanceKm(near, { lat: Number(t.latitude), lng: Number(t.longitude) }) }))
         .filter((x) => x.d <= q.radiusKm)
         .sort((a, b) => a.d - b.d || a.t.name.localeCompare(b.t.name));
+      if (q.includeUnlocated) {
+        // Same filters, minus the box: gyms with no location yet, by name, after the located ones.
+        const { latitude: _lat, longitude: _lng, ...rest } = where;
+        const unlocated = await this.prisma.system.tenant.findMany({ where: { ...rest, AND: [{ OR: [{ latitude: null }, { longitude: null }] }] }, orderBy: { name: 'asc' }, include });
+        hits.push(...unlocated.map((t) => ({ t, d: null })));
+      }
       const start = (q.page - 1) * q.pageSize;
       return {
         items: hits.slice(start, start + q.pageSize).map((x) => toItem(x.t, x.d)),
@@ -171,6 +170,30 @@ export class PublicController {
       this.prisma.system.tenant.count({ where }),
     ]);
     return { items: rows.map((t) => toItem(t, null)), total, page: q.page, pageSize: q.pageSize };
+  }
+
+  /** Neighbourhoods with listed gyms (for area tabs): nearest first with `near`, else most gyms first. */
+  @Get('areas')
+  areas(@Query(new ZodPipe(publicAreasQuerySchema)) q: z.infer<typeof publicAreasQuerySchema>) {
+    return this.directory.areas(q);
+  }
+
+  /** Classes starting in the next few hours at listed gyms (within `radiusKm` with `near`). */
+  @Get('classes/upcoming')
+  upcomingClasses(@Query(new ZodPipe(publicUpcomingClassesQuerySchema)) q: z.infer<typeof publicUpcomingClassesQuerySchema>) {
+    return this.directory.upcomingClasses(q);
+  }
+
+  /** How many listed gyms offer each activity and amenity. */
+  @Get('activities')
+  activities(@Query(new ZodPipe(publicActivitiesQuerySchema)) q: z.infer<typeof publicActivitiesQuerySchema>) {
+    return this.directory.activities(q);
+  }
+
+  /** Prices compared across listed gyms that show them (day pass, monthly, 3 months, year). */
+  @Get('prices')
+  prices(@Query(new ZodPipe(publicPricesQuerySchema)) q: z.infer<typeof publicPricesQuerySchema>) {
+    return this.directory.prices(q);
   }
 
   @Get('cities')
@@ -197,96 +220,26 @@ export class PublicController {
   async gym(@Param('slug') slug: string) {
     // An earlier address answers with the gym (its current `slug` tells the page to switch URL).
     const canonical = await this.canonicalSlug(slug);
-    const t = canonical
-      ? await this.prisma.system.tenant.findFirst({
-          where: { ...listed, slug: canonical },
-          include: {
-            branches: {
-              where: { status: 'ACTIVE' },
-              orderBy: [{ createdAt: 'asc' }],
-              select: { id: true, name: true, address: true, phone: true, district: true, latitude: true, longitude: true },
-            },
-            plans: {
-              where: { status: 'ACTIVE', isPublic: true },
-              orderBy: { price: 'asc' },
-              include: { priceOptions: { where: { status: 'ACTIVE' }, orderBy: [{ sortOrder: 'asc' }, { basePrice: 'asc' }] } },
-            },
-            galleryImages: { orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }] },
-            staff: { where: { status: 'ACTIVE' }, orderBy: { createdAt: 'asc' }, include: { user: { select: { fullName: true } }, profile: true } },
-          },
-        })
+    const gym = canonical ? await this.detail.detail({ ...listed, slug: canonical }) : null;
+    if (!gym) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Gym not found' });
+    return gym;
+  }
+
+  /**
+   * Anyone can report a gym (fake, closed for good, wrong information…); platform admins review.
+   * One open report per visitor (IP) and gym a day counts; repeats are accepted but not stored.
+   */
+  @Post('gyms/:slug/report')
+  @HttpCode(200)
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  async reportGym(@Param('slug') slug: string, @Body(new ZodPipe(reportListingSchema)) body: z.infer<typeof reportListingSchema>, @Req() req: Request) {
+    const t = await this.listedGym(slug);
+    const ip = req.ip ?? null;
+    const recent = ip
+      ? await this.prisma.system.gymListingReport.findFirst({ where: { tenantId: t.id, ip, resolvedAt: null, createdAt: { gt: new Date(Date.now() - 86_400_000) } }, select: { id: true } })
       : null;
-    if (!t) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Gym not found' });
-    const live = liveWhere(t.id, ['PUBLIC']);
-    const [posts, postsTotal] = await Promise.all([
-      this.prisma.system.gymPost.findMany({ where: live, orderBy: [{ pinned: 'desc' }, { publishAt: 'desc' }], take: 3 }),
-      this.prisma.system.gymPost.count({ where: live }),
-    ]);
-    return {
-      slug: t.slug,
-      name: t.name,
-      tagline: t.tagline,
-      description: t.description,
-      city: t.city,
-      district: t.district,
-      sector: t.sector,
-      address: t.address,
-      ...coords(t),
-      branches: t.branches.map((b) => ({ id: b.id, name: b.name, address: b.address, phone: b.phone, district: b.district, ...coords(b) })),
-      phone: t.phone,
-      email: t.email,
-      openingHours: t.openingHours,
-      currency: t.currency,
-      logoUrl: t.logoPath ? `/api/public/gyms/${t.slug}/logo` : null,
-      coverUrl: t.coverImagePath ? this.imageUrl(t.slug, t.coverImagePath) : null,
-      brandColor: t.brandColor,
-      amenities: t.amenities as GymAmenity[],
-      activities: t.activities,
-      socialLinks: (t.socialLinks as SocialLinks | null) ?? {},
-      gallery: t.galleryImages.map((g) => ({ url: this.imageUrl(t.slug, g.path), caption: g.caption })),
-      trainers: t.staff
-        .filter((s) => s.profile?.showOnPage)
-        .map((s) => ({
-          name: s.user.fullName,
-          jobTitle: s.profile!.jobTitle,
-          bio: s.profile!.publicBio,
-          specialties: s.profile!.specialties,
-          photoUrl: s.profile!.photoPath ? this.imageUrl(t.slug, s.profile!.photoPath) : null,
-        })),
-      /** Classes in the next 7 days (gym time). */
-      timetable: await this.page.publicTimetable(t.id, t.timezone, todayInTimezone(t.timezone)),
-      /** Latest public posts (pinned first); more via /public/gyms/:slug/posts. */
-      posts: posts.map((p) => this.publicPostCard(t.slug, p)),
-      postsTotal,
-      /** Next 3 events (more via /public/gyms/:slug/events). */
-      events: await this.upcomingEvents(t, 3),
-      plans: t.showPricesPublicly
-        ? t.plans.map((p) => ({
-            id: p.id,
-            name: p.name,
-            description: p.description,
-            price: p.price,
-            durationValue: p.durationValue,
-            durationUnit: p.durationUnit,
-            benefits: p.benefits,
-            restrictions: p.restrictions,
-            options: p.priceOptions.map((o) => ({
-              id: o.id,
-              label: o.label,
-              pricingKind: o.pricingKind,
-              durationValue: o.durationValue,
-              durationUnit: o.durationUnit,
-              visitLimit: o.visitLimit,
-              validityDays: o.validityDays,
-              price: o.salePrice ?? o.basePrice,
-              basePrice: o.basePrice,
-              onSale: o.salePrice != null && o.salePrice < o.basePrice,
-              isDefault: o.isDefault,
-            })),
-          }))
-        : [],
-      showPrices: t.showPricesPublicly,
-    };
+    if (!recent) await this.prisma.system.gymListingReport.create({ data: { tenantId: t.id, reason: body.reason, details: body.details, contact: body.contact, ip } });
+    return { ok: true as const };
   }
 
   /** Public promotions running today at a listed gym (name, offer, code, end date). */
@@ -339,7 +292,7 @@ export class PublicController {
       this.prisma.system.gymPost.findMany({ where, orderBy: [{ pinned: 'desc' }, { publishAt: 'desc' }], skip: (page - 1) * pageSize, take: pageSize }),
       this.prisma.system.gymPost.count({ where }),
     ]);
-    return { items: rows.map((p) => this.publicPostCard(t.slug, p)), total, page, pageSize };
+    return { items: rows.map((p) => this.detail.postCard(t.slug, p)), total, page, pageSize };
   }
 
   /** One public post (for share links). */
@@ -348,7 +301,7 @@ export class PublicController {
     const t = await this.listedGym(slug);
     const p = await this.prisma.system.gymPost.findFirst({ where: { ...liveWhere(t.id, ['PUBLIC']), id } });
     if (!p) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Post not found' });
-    return this.publicPost(t.slug, p);
+    return this.detail.post(t.slug, p);
   }
 
   /** Anyone can report a post (platform admins review). */
@@ -383,7 +336,7 @@ export class PublicController {
   /** Upcoming public events of a listed gym. */
   @Get('gyms/:slug/events')
   async gymEvents(@Param('slug') slug: string) {
-    return this.upcomingEvents(await this.listedGym(slug), 50);
+    return this.detail.upcomingEvents(await this.listedGym(slug), 50);
   }
 
   @Get('gyms/:slug/events/:id')

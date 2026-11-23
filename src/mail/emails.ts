@@ -366,3 +366,63 @@ export function gymDeletionScheduled(p: GymStatusMail & { on: string; reason: st
     ...render({ language, preheader: T.deleteWhat, heading: T.deleteSubject(p.gymName, date), lines: [T.deleteLine(p.gymName, date), T.deleteWhat, T.reason(p.reason), T.deleteContact] }),
   };
 }
+
+// ---------- Directory listing (platform admin review) ----------
+type ListingMail = { language?: Language; gymName: string; url: string };
+
+/** GymPin approved the gym for the directory; `listed` false: the owner still has listing switched off. */
+export function listingApproved(p: ListingMail & { listed: boolean }) {
+  const language = p.language ?? 'en';
+  const T = EMAIL_TEXT[language].listing;
+  return {
+    subject: T.approvedSubject(p.gymName),
+    ...render({
+      language,
+      preheader: T.approvedLine(p.gymName),
+      heading: T.approvedSubject(p.gymName),
+      lines: [T.approvedLine(p.gymName), ...(p.listed ? [] : [T.approvedOff])],
+      button: { label: p.listed ? T.approvedButton : T.button, url: p.url },
+    }),
+  };
+}
+
+export function listingRejected(p: ListingMail & { reason: string }) {
+  const language = p.language ?? 'en';
+  const L = EMAIL_TEXT[language];
+  const T = L.listing;
+  return {
+    subject: T.rejectedSubject(p.gymName),
+    ...render({
+      language,
+      preheader: L.gym.reason(p.reason),
+      heading: T.rejectedSubject(p.gymName),
+      lines: [T.rejectedLine(p.gymName), L.gym.reason(p.reason), T.rejectedNext, L.gym.contact],
+      button: { label: T.button, url: p.url },
+    }),
+  };
+}
+
+export function listingHidden(p: ListingMail & { reason: string }) {
+  const language = p.language ?? 'en';
+  const L = EMAIL_TEXT[language];
+  const T = L.listing;
+  return {
+    subject: T.hiddenSubject(p.gymName),
+    ...render({
+      language,
+      preheader: L.gym.reason(p.reason),
+      heading: T.hiddenSubject(p.gymName),
+      lines: [T.hiddenLine(p.gymName), L.gym.reason(p.reason), T.hiddenKept, L.gym.contact],
+      button: { label: T.button, url: p.url },
+    }),
+  };
+}
+
+export function listingRestored(p: ListingMail) {
+  const language = p.language ?? 'en';
+  const T = EMAIL_TEXT[language].listing;
+  return {
+    subject: T.restoredSubject(p.gymName),
+    ...render({ language, preheader: T.restoredLine(p.gymName), heading: T.restoredSubject(p.gymName), lines: [T.restoredLine(p.gymName)], button: { label: T.button, url: p.url } }),
+  };
+}

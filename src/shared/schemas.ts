@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { SAAS_AREAS, SAAS_BILLING_MODES, SAAS_FEATURES, SAAS_INTERVALS, SAAS_PAYMENT_METHODS, SAAS_STATUSES } from './saas';
-import { GYM_AMENITIES, POST_VISIBILITIES } from './gym-page';
+import { GYM_AMENITIES, LISTING_FILTERS, LISTING_REPORT_REASONS, POST_VISIBILITIES } from './gym-page';
 import { LANGUAGES } from './languages';
 import { plainToRichText, RICH_TEXT_MAX, richTextToPlain, sanitizeRichText } from './rich-text';
 import { ASSIGNABLE_ROLES, PERMISSIONS } from './permissions';
@@ -137,6 +137,8 @@ export const loginSchema = z.object({
 });
 
 export const switchTenantSchema = z.object({ tenantId: z.string().uuid() });
+/** POST /admin/tenants/:id/enter. reason: why GymPin support opens the gym (kept in the gym's activity log). */
+export const enterSupportSchema = z.object({ reason: optionalText(200) }).default({});
 
 /** `fullName` is needed only when the invited email has no account yet (see `hasAccount`). */
 export const acceptInvitationSchema = z.object({
@@ -1473,23 +1475,49 @@ export const contactSchema = z.object({
 });
 export type ContactInput = z.input<typeof contactSchema>;
 
+/** `lat,lng` of the visitor. */
+const nearPoint = z
+  .string()
+  .trim()
+  .regex(/^-?\d{1,2}(\.\d+)?,\s*-?\d{1,3}(\.\d+)?$/, 'Use "lat,lng"')
+  .transform((v) => {
+    const [lat, lng] = v.split(',').map(Number);
+    return { lat, lng };
+  })
+  .refine((p) => Math.abs(p.lat) <= 90 && Math.abs(p.lng) <= 180, 'Coordinates out of range');
+const radiusKm = z.coerce.number().min(0.5).max(500).default(25);
+
 export const publicGymsQuerySchema = z.object({
   q: z.string().trim().max(100).optional(),
   city: z.string().trim().max(80).optional(),
   /** `lat,lng` of the visitor: only gyms within `radiusKm`, nearest first, with `distanceKm`. */
-  near: z
-    .string()
-    .trim()
-    .regex(/^-?\d{1,2}(\.\d+)?,\s*-?\d{1,3}(\.\d+)?$/, 'Use "lat,lng"')
-    .transform((v) => {
-      const [lat, lng] = v.split(',').map(Number);
-      return { lat, lng };
-    })
-    .refine((p) => Math.abs(p.lat) <= 90 && Math.abs(p.lng) <= 180, 'Coordinates out of range')
-    .optional(),
-  radiusKm: z.coerce.number().min(0.5).max(500).default(25),
+  near: nearPoint.optional(),
+  radiusKm,
+  /** With `near`: also gyms without a location, after the located ones (distanceKm null). For "any distance" lists. */
+  includeUnlocated: z.enum(['true', 'false']).optional().transform((v) => v === 'true'),
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(48).default(12),
+});
+
+/** GET /public/areas: neighbourhoods with listed gyms (nearest first with `near`). */
+export const publicAreasQuerySchema = z.object({ city: z.string().trim().max(80).optional(), near: nearPoint.optional() });
+/** GET /public/classes/upcoming: classes starting in the next `hours` at listed gyms. */
+export const publicUpcomingClassesQuerySchema = z.object({
+  near: nearPoint.optional(),
+  radiusKm,
+  city: z.string().trim().max(80).optional(),
+  hours: z.coerce.number().int().min(1).max(48).default(6),
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+});
+/** GET /public/activities: how many listed gyms offer each activity / amenity (within `radiusKm` with `near`). */
+export const publicActivitiesQuerySchema = z.object({ near: nearPoint.optional(), radiusKm, city: z.string().trim().max(80).optional() });
+/** GET /public/prices: prices compared across listed gyms that show prices. */
+export const publicPricesQuerySchema = z.object({
+  near: nearPoint.optional(),
+  radiusKm,
+  city: z.string().trim().max(80).optional(),
+  /** Only gyms with this activity tag (case-insensitive). */
+  activity: z.string().trim().max(60).optional(),
 });
 
 // ---------- Account (self-service) ----------
@@ -2017,6 +2045,46 @@ export const staffPageProfileSchema = z
   .partial();
 /** POST /admin/posts/:id/hide */
 export const hidePostSchema = z.object({ reason: trimmed(300).min(3, 'Give the gym a reason') });
+
+// ---------- Directory listing review ----------
+/** POST /public/gyms/:slug/report: anyone can report a gym page (no sign-in). OTHER needs details. */
+export const reportListingSchema = z
+  .object({
+    reason: z.enum(LISTING_REPORT_REASONS),
+    details: optionalText(500),
+    /** A phone number or email, if the visitor wants an answer. */
+    contact: optionalText(120),
+  })
+  .refine((v) => v.reason !== 'OTHER' || !!v.details, { path: ['details'], message: 'Tell us what is wrong' });
+
+/** GET /admin/listings?status&q&page&pageSize (PENDING: oldest request first). */
+export const adminListingListQuerySchema = z.object({
+  status: z.enum(LISTING_FILTERS).default('PENDING'),
+  /** Gym name or page address. */
+  q: z.string().trim().max(100).optional().transform((v) => v || undefined),
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(20),
+});
+
+/** POST /admin/listings/:tenantId/reject and …/hide: the reason is emailed to the owners and shown on their gym page editor. */
+export const listingDecisionSchema = z.object({ reason: trimmed(500).min(3, 'Give the gym a reason') });
+
+/** GET /admin/listing-reports?status&tenantId&page&pageSize (newest first). */
+export const adminListingReportListQuerySchema = z.object({
+  status: z.enum(['OPEN', 'RESOLVED']).default('OPEN'),
+  tenantId: z.string().uuid().optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(20),
+});
+
+/**
+ * POST /admin/listing-reports/:id/resolve. DISMISS: nothing wrong (this report only). HIDE: takes the gym
+ * off the directory with `reason` (emailed to the owners) and resolves all its open reports. `note` stays internal.
+ */
+export const resolveListingReportSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('DISMISS'), note: optionalText(500) }),
+  z.object({ action: z.literal('HIDE'), reason: trimmed(500).min(3, 'Give the gym a reason'), note: optionalText(500) }),
+]);
 
 // ---------- Events ----------
 const eventFields = {

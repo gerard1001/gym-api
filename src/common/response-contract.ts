@@ -26,6 +26,8 @@ import type { SearchController } from '../search/search.controller';
 import type { PageController } from '../page/page.controller';
 import type { PageAdminController } from '../page/page-admin.controller';
 import type { AdminController } from '../admin/admin.controller';
+import type { SupportController } from '../auth/support.controller';
+import type { AdminListingsController } from '../listings/listings.controller';
 import type { GymEventsController } from '../gym-events/gym-events.controller';
 import type { MemberAuthController } from '../member-auth/member-auth.controller';
 import type { AdminSaasController, PublicSaasPlansController, SaasController } from '../saas/saas.controller';
@@ -67,11 +69,17 @@ export type Contract = [
   Expect<Same<Returns<AuthController['login']>, S.LoginResponse>>,
   Expect<Same<Returns<AuthController['registerGym']>, S.RegisterGymResponse>>,
   Expect<Same<Returns<AuthService['me']>, S.MeResponse>>,
+  Expect<Same<Returns<SupportController['enter']>, S.MeResponse>>,
+  Expect<Same<Returns<SupportController['exit']>, S.MeResponse>>,
   Expect<Same<Returns<SessionService['listForUser']>, S.SessionListItem[]>>,
   Expect<Same<Returns<TenantController['get']>, S.TenantSettings>>,
   Expect<Same<Returns<PublicController['gyms']>, S.Paginated<S.PublicGymListItem>>>,
   Expect<Same<Returns<PublicController['gym']>, S.PublicGymDetail>>,
   Expect<Same<Returns<PublicController['promotions']>, S.PublicPromotion[]>>,
+  Expect<Same<Returns<PublicController['areas']>, S.PublicArea[]>>,
+  Expect<Same<Returns<PublicController['upcomingClasses']>, S.PublicUpcomingClass[]>>,
+  Expect<Same<Returns<PublicController['activities']>, S.PublicActivityCounts>>,
+  Expect<Same<Returns<PublicController['prices']>, S.PublicPrices>>,
   Expect<Same<Returns<MembersService['list']>, S.Paginated<S.MemberListItem>>>,
   Expect<Same<Returns<MembersService['get']>, S.MemberDetail>>,
   Expect<Same<Returns<SubscriptionsService['get']>, S.SubscriptionDetail>>,
@@ -306,6 +314,18 @@ export type Contract = [
   Expect<Same<Returns<AdminController['scheduleDeletion']>, S.AdminGymLifecycle>>,
   Expect<Same<Returns<AdminController['cancelDeletion']>, S.AdminGymLifecycle>>,
   Expect<Same<Returns<PageAdminController['hide']>, S.GymPostInfo>>,
+  Expect<Same<Returns<PageController['resubmitListing']>, S.GymPageEditor>>,
+  Expect<Same<Returns<PublicController['reportGym']>, { ok: true }>>,
+  Expect<Same<Returns<AdminListingsController['list']>, S.Paginated<S.AdminListingRow>>>,
+  Expect<Same<Returns<AdminListingsController['summary']>, S.AdminListingSummary>>,
+  Expect<Same<Returns<AdminListingsController['row']>, S.AdminListingRow>>,
+  Expect<Same<Returns<AdminListingsController['preview']>, S.PublicGymDetail>>,
+  Expect<Same<Returns<AdminListingsController['approve']>, S.AdminListingRow>>,
+  Expect<Same<Returns<AdminListingsController['reject']>, S.AdminListingRow>>,
+  Expect<Same<Returns<AdminListingsController['hide']>, S.AdminListingRow>>,
+  Expect<Same<Returns<AdminListingsController['unhide']>, S.AdminListingRow>>,
+  Expect<Same<Returns<AdminListingsController['reports']>, S.Paginated<S.AdminListingReport>>>,
+  Expect<Same<Returns<AdminListingsController['resolve']>, S.AdminListingReport>>,
   Expect<Same<Returns<GymEventsController['list']>, S.GymEventInfo[]>>,
   Expect<Same<Returns<GymEventsController['create']>, S.GymEventDetail>>,
   Expect<Same<Returns<GymEventsController['addSignup']>, S.GymEventDetail>>,

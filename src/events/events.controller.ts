@@ -47,17 +47,31 @@ export class EventsController {
     const c = ctx();
     const tenantId = currentTenant().id;
     const sessionId = c.sessionId!;
-    const staffId = c.staffMembershipId!;
+    const staffId = c.staffMembershipId;
+    const support = c.support;
     if ((open.get(sessionId) ?? 0) >= MAX_STREAMS_PER_SESSION) {
       throw new AppError('TOO_MANY_STREAMS', 'Too many open live-update connections — close some tabs', HttpStatus.TOO_MANY_REQUESTS);
     }
 
     const stillAllowed = async () => {
       const [s, staff] = await Promise.all([
-        this.prisma.system.session.findUnique({ where: { id: sessionId }, select: { revokedAt: true, expiresAt: true, tenantId: true, user: { select: { status: true } }, tenant: { select: { status: true } } } }),
-        this.prisma.system.staffMembership.findUnique({ where: { id: staffId }, select: { status: true } }),
+        this.prisma.system.session.findUnique({
+          where: { id: sessionId },
+          select: {
+            revokedAt: true,
+            expiresAt: true,
+            tenantId: true,
+            supportSince: true,
+            user: { select: { status: true, isPlatformAdmin: true } },
+            tenant: { select: { status: true } },
+          },
+        }),
+        staffId ? this.prisma.system.staffMembership.findUnique({ where: { id: staffId }, select: { status: true } }) : null,
       ]);
-      return !!s && !s.revokedAt && s.expiresAt > new Date() && s.tenantId === tenantId && s.user.status !== 'SUSPENDED' && s.tenant?.status === 'ACTIVE' && staff?.status === 'ACTIVE';
+      const signedIn = !!s && !s.revokedAt && s.expiresAt > new Date() && s.tenantId === tenantId && s.user.status !== 'SUSPENDED';
+      // GymPin support: the same visit, still a platform admin, time not up.
+      if (support) return signedIn && s.supportSince?.getTime() === support.since.getTime() && s.user.isPlatformAdmin && support.endsAt > new Date();
+      return signedIn && s.tenant?.status === 'ACTIVE' && staff?.status === 'ACTIVE';
     };
 
     const changes = this.events.forTenant(tenantId);

@@ -179,6 +179,14 @@
     {
       "key": "claimId",
       "value": ""
+    },
+    {
+      "key": "tenantId",
+      "value": ""
+    },
+    {
+      "key": "listingReportId",
+      "value": ""
     }
   ],
   "item": [
@@ -10060,6 +10068,61 @@
             "description": ""
           },
           "response": []
+        },
+        {
+          "name": "Open the gym as GymPin support",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/tenants/{{tenantId}}/enter",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "tenants",
+                "{{tenantId}}",
+                "enter"
+              ]
+            },
+            "description": "→ MeResponse: this session now works in the gym with the owner's permissions except members.export (SUPPORT_PERMISSIONS), role null, `support: { since, endsAt, readOnly }`. No staff membership is created. Suspended / archived gyms open read only (changes → 403 SUPPORT_READ_ONLY); a deleted gym → 404. The visit ends by itself after 8 hours (gym routes → 403 SUPPORT_ENDED). Entering, leaving and everything done meanwhile go in the gym's activity log as \"<name> (GymPin support)\", viaSupport: true. Body optional.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Onboarding call: setting up plans\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Leave the gym (back to admin)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/support/exit",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "support",
+                "exit"
+              ]
+            },
+            "description": "→ MeResponse with tenant null and support null. Outside a support visit nothing changes. Switching to one of your own gyms (POST /auth/switch-tenant) or signing out also ends the visit."
+          },
+          "response": []
         }
       ]
     },
@@ -12266,6 +12329,548 @@
         }
       ],
       "description": "Emails follow the same rule: staff get them in their own language (PATCH /auth/me), else the gym’s default. Register gym, Forgot password and Public: sign up accept the page’s `language`."
+    },
+    {
+      "name": "Public site (directory)",
+      "description": "Location-first public site: gym list with open now and cheapest prices, areas, classes starting soon, what gyms offer, prices compared. No sign-in; listed gyms only.",
+      "item": [
+        {
+          "name": "Gyms near me (open now, cheapest prices)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/public/gyms?near=-1.9441,30.0619&radiusKm=10&q=yoga",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "public",
+                "gyms"
+              ],
+              "query": [
+                {
+                  "key": "near",
+                  "value": "-1.9441,30.0619",
+                  "description": "Visitor \"lat,lng\" (optional)"
+                },
+                {
+                  "key": "radiusKm",
+                  "value": "10",
+                  "description": "With near; default 25"
+                },
+                {
+                  "key": "q",
+                  "value": "yoga",
+                  "description": "Matches name, tagline, address, city, district, sector, activities, amenity names"
+                },
+                {
+                  "key": "includeUnlocated",
+                  "value": "true",
+                  "description": "With near: also gyms without a location, after the located ones (distanceKm null)",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "Each item has openNow / closesAt / opensAt / opensOn (main branch, gym time) and cheapestDayPass / cheapestMonthly (null = not offered or prices hidden). coverUrl: the cover photo, else the first gallery photo (null = none)."
+          },
+          "response": []
+        },
+        {
+          "name": "Areas",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/public/areas?city=Kigali&near=-1.9441,30.0619",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "public",
+                "areas"
+              ],
+              "query": [
+                {
+                  "key": "city",
+                  "value": "Kigali",
+                  "description": "Optional"
+                },
+                {
+                  "key": "near",
+                  "value": "-1.9441,30.0619",
+                  "description": "Visitor \"lat,lng\" (optional)"
+                }
+              ]
+            },
+            "description": "Sectors (else districts) with listed gyms: gymCount, centre lat/lng, distanceKm with near."
+          },
+          "response": []
+        },
+        {
+          "name": "Classes starting soon",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/public/classes/upcoming?near=-1.9441,30.0619&radiusKm=10&hours=6&limit=20",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "public",
+                "classes",
+                "upcoming"
+              ],
+              "query": [
+                {
+                  "key": "near",
+                  "value": "-1.9441,30.0619",
+                  "description": "Visitor \"lat,lng\" (optional)"
+                },
+                {
+                  "key": "radiusKm",
+                  "value": "10",
+                  "description": "With near; default 25"
+                },
+                {
+                  "key": "hours",
+                  "value": "6",
+                  "description": "1–48"
+                },
+                {
+                  "key": "limit",
+                  "value": "20",
+                  "description": "1–50"
+                }
+              ]
+            },
+            "description": "Scheduled classes at listed gyms starting within `hours`: placesLeft (null = no limit), isFull, gym area, distanceKm."
+          },
+          "response": []
+        },
+        {
+          "name": "Activities and amenities offered",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/public/activities?near=-1.9441,30.0619&radiusKm=10",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "public",
+                "activities"
+              ],
+              "query": [
+                {
+                  "key": "near",
+                  "value": "-1.9441,30.0619",
+                  "description": "Visitor \"lat,lng\" (optional)"
+                },
+                {
+                  "key": "radiusKm",
+                  "value": "10",
+                  "description": "With near; default 25"
+                }
+              ]
+            },
+            "description": "{ activities: [{ key, count }], amenities: [{ key, count }] }: gyms offering each, most first."
+          },
+          "response": []
+        },
+        {
+          "name": "Prices compared",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/public/prices?near=-1.9441,30.0619&radiusKm=10&city=Kigali&activity=Yoga",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "public",
+                "prices"
+              ],
+              "query": [
+                {
+                  "key": "near",
+                  "value": "-1.9441,30.0619",
+                  "description": "Visitor \"lat,lng\" (optional)"
+                },
+                {
+                  "key": "radiusKm",
+                  "value": "10",
+                  "description": "With near; default 25"
+                },
+                {
+                  "key": "city",
+                  "value": "Kigali",
+                  "description": "Optional"
+                },
+                {
+                  "key": "activity",
+                  "value": "Yoga",
+                  "description": "Optional"
+                }
+              ]
+            },
+            "description": "Only gyms that show prices. stats, kinds (dayPass / monthly / threeMonths / year: min, typical = median, max, gyms, bands [from, to) with the last to = null), rows per gym."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Directory listing review",
+      "description": "GymPin approves a gym before it appears in the public directory, can take an approved gym down, and reviews visitors' reports. Public /gyms endpoints only show gyms that are listed, ACTIVE, APPROVED and not hidden.",
+      "item": [
+        {
+          "name": "Owner: listing status",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/page",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "page"
+              ]
+            },
+            "description": "`listing` = { review: null|PENDING|APPROVED|REJECTED, reason, submittedAt, reviewedAt, hidden, hiddenReason, live }. Also on GET /tenant. Turning isListed on (PATCH /tenant) asks for a review unless already approved; turning it off while PENDING withdraws the request."
+          },
+          "response": []
+        },
+        {
+          "name": "Owner: ask for review again",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/page/listing/resubmit",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "page",
+                "listing",
+                "resubmit"
+              ]
+            },
+            "description": "After a rejection (listing still on): back to PENDING. 409 NOT_LISTED / ALREADY_PENDING / ALREADY_APPROVED. Returns the page editor."
+          },
+          "response": []
+        },
+        {
+          "name": "Public: report a gym",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/public/gyms/{{slug}}/report",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "public",
+                "gyms",
+                "{{slug}}",
+                "report"
+              ]
+            },
+            "description": "No sign-in, 5 a minute per IP. reason FAKE|CLOSED|WRONG_INFO|OFFENSIVE|OTHER (OTHER needs details). One open report per visitor and gym a day is stored; repeats still answer ok.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"FAKE\",\n  \"details\": \"There is no gym at this address\",\n  \"contact\": \"0788123456\"\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Admin: listing queue",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/listings?status=PENDING&q=&page=1&pageSize=20",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "listings"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "PENDING",
+                  "description": "PENDING (oldest first) | APPROVED | REJECTED | HIDDEN"
+                },
+                {
+                  "key": "q",
+                  "value": "",
+                  "description": "Gym name or page address (optional)"
+                },
+                {
+                  "key": "page",
+                  "value": "1",
+                  "description": ""
+                },
+                {
+                  "key": "pageSize",
+                  "value": "20",
+                  "description": "max 100"
+                }
+              ]
+            },
+            "description": "Platform admin. Paginated rows with what to check: owner (email verified?), location, logo, cover, plans, photos, open reports, live."
+          },
+          "response": []
+        },
+        {
+          "name": "Admin: listing counts",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/listings/summary",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "listings",
+                "summary"
+              ]
+            },
+            "description": "{ pending, approved, rejected, hidden, openReports }; nav badge = pending + openReports."
+          },
+          "response": []
+        },
+        {
+          "name": "Admin: one listing",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/listings/{{tenantId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "listings",
+                "{{tenantId}}"
+              ]
+            },
+            "description": "The queue row for one gym."
+          },
+          "response": []
+        },
+        {
+          "name": "Admin: preview gym page",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/listings/{{tenantId}}/preview",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "listings",
+                "{{tenantId}}",
+                "preview"
+              ]
+            },
+            "description": "PublicGymDetail even when not public; image links are signed (about an hour)."
+          },
+          "response": []
+        },
+        {
+          "name": "Admin: approve listing",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/listings/{{tenantId}}/approve",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "listings",
+                "{{tenantId}}",
+                "approve"
+              ]
+            },
+            "description": "PENDING or REJECTED → APPROVED. Owners are emailed. 409 ALREADY_APPROVED / NOT_SUBMITTED / LISTING_CHANGED."
+          },
+          "response": []
+        },
+        {
+          "name": "Admin: reject listing",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/listings/{{tenantId}}/reject",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "listings",
+                "{{tenantId}}",
+                "reject"
+              ]
+            },
+            "description": "PENDING → REJECTED; the reason is emailed and shown on My gym page.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Add real photos of the gym and at least one plan\"\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Admin: hide listing",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/listings/{{tenantId}}/hide",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "listings",
+                "{{tenantId}}",
+                "hide"
+              ]
+            },
+            "description": "Approved gym off the directory (the gym keeps working); resolves its open reports. Owners are emailed the reason.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Several visitors report this gym is closed\"\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Admin: unhide listing",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/listings/{{tenantId}}/unhide",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "listings",
+                "{{tenantId}}",
+                "unhide"
+              ]
+            },
+            "description": "Back in the directory; owners are emailed."
+          },
+          "response": []
+        },
+        {
+          "name": "Admin: listing reports",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/listing-reports?status=OPEN&tenantId=&page=1&pageSize=20",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "listing-reports"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "OPEN",
+                  "description": "OPEN | RESOLVED"
+                },
+                {
+                  "key": "tenantId",
+                  "value": "",
+                  "description": "One gym (optional)"
+                },
+                {
+                  "key": "page",
+                  "value": "1",
+                  "description": ""
+                },
+                {
+                  "key": "pageSize",
+                  "value": "20",
+                  "description": "max 100"
+                }
+              ]
+            },
+            "description": "Visitors' reports, newest first."
+          },
+          "response": []
+        },
+        {
+          "name": "Admin: resolve listing report",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/listing-reports/{{listingReportId}}/resolve",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "listing-reports",
+                "{{listingReportId}}",
+                "resolve"
+              ]
+            },
+            "description": "DISMISS (this report) or HIDE { reason } (hides the gym, resolves all its open reports). note is internal.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"action\": \"HIDE\",\n  \"reason\": \"The gym does not exist\",\n  \"note\": \"Called the number, no answer\"\n}"
+            }
+          },
+          "response": []
+        }
+      ]
     }
   ],
   "auth": {

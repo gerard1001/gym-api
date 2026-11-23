@@ -11,7 +11,7 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { AppError, notFound } from '../common/errors';
-import { ctx, currentTenant, runAsTenant } from '../common/request-context';
+import { actorLabel, ctx, currentTenant, runAsTenant } from '../common/request-context';
 import { config } from '../common/config';
 import { newToken, sha256 } from '../common/crypto';
 import { hashPassword, verifyPassword } from '../auth/auth.service';
@@ -147,7 +147,7 @@ export class StaffService {
     const mail = await this.mail.send({
       to: { email: invitation.email },
       category: 'staff-invitation',
-      ...staffInvitation({ language: await this.inviteeLanguage(user, tenant.id), brand: await gymBrand(this.prisma.system, tenant.id), gymName: tenant.name, inviterName: ctx().userName ?? null, role: invitation.role, branchName: branch?.name ?? null, url: inviteUrl, expiresAt: invitation.expiresAt, hasAccount: !!user }),
+      ...staffInvitation({ language: await this.inviteeLanguage(user, tenant.id), brand: await gymBrand(this.prisma.system, tenant.id), gymName: tenant.name, inviterName: actorLabel(), role: invitation.role, branchName: branch?.name ?? null, url: inviteUrl, expiresAt: invitation.expiresAt, hasAccount: !!user }),
     });
     return {
       id: invitation.id,

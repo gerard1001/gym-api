@@ -71,7 +71,7 @@ import type {
 import type { Permission, StaffRole } from './permissions';
 import type { OverlapResolution, RevenueGrouping } from './schemas';
 import type { TemplateKey, TemplatePlaceholder } from './message-templates';
-import type { EventSignupStatus, EventStatus, GymAmenity, PostVisibility } from './gym-page';
+import type { EventSignupStatus, EventStatus, GymAmenity, ListingReportAction, ListingReportReason, ListingReview, PostVisibility } from './gym-page';
 import type { SaasArea, SaasBillingMode, SaasFeature, SaasFreeAccess, SaasInterval, SaasLimit, SaasRestrictions, SaasStatus } from './saas';
 
 /** ISO 8601 timestamp, e.g. "2026-11-11T08:30:00.000Z". */
@@ -160,6 +160,22 @@ export interface MeResponse {
    * why instead of "no gyms". Deleted gyms are left out. since: null for gyms stopped before 2026-12.
    */
   unavailableGyms: { id: string; name: string; status: 'SUSPENDED' | 'DEACTIVATED'; reason: string | null; since: IsoDateTime | null }[];
+  /**
+   * Set while a platform admin works in `tenant` as GymPin support (show the fixed banner with Exit).
+   * role, branch are null then; permissions are SUPPORT_PERMISSIONS.
+   */
+  support: SupportAccess | null;
+}
+
+/**
+ * GymPin support inside a gym. endsAt: the visit ends by itself (SUPPORT_HOURS after `since`);
+ * after that, gym routes answer 403 SUPPORT_ENDED and GET /auth/me has no tenant.
+ * readOnly: the gym is suspended or archived, so changes answer 403 SUPPORT_READ_ONLY.
+ */
+export interface SupportAccess {
+  since: IsoDateTime;
+  endsAt: IsoDateTime;
+  readOnly: boolean;
 }
 
 /** GET /admin/stats (platform admin overview). Gym counts per status; a status with no gyms is absent. */
@@ -251,7 +267,9 @@ export interface TenantSettings {
   timezone: string;
   renewalMode: RenewalMode;
   expiringSoonDays: number;
+  /** The owner wants the gym in the public directory (it shows once GymPin approves: see `listing`). */
   isListed: boolean;
+  listing: GymListingStatus;
   tagline: string | null;
   description: string | null;
   city: string | null;
@@ -310,7 +328,19 @@ export interface Coordinates {
 }
 
 /** GET /public/gyms → Paginated<PublicGymListItem> (`?near=lat,lng&radiusKm=` sorts by distance). */
-export interface PublicGymListItem extends Coordinates {
+/** Open right now (gym time), and when it closes / next opens. */
+export interface PublicOpenStatus {
+  /** null = no opening hours set. */
+  openNow: boolean | null;
+  /** "HH:mm" it closes, when open; null when open round the clock. */
+  closesAt: string | null;
+  /** "HH:mm" it next opens, when closed; null when not within a week. */
+  opensAt: string | null;
+  /** Day of that opening: 'today', 'tomorrow' or a weekday (0 = Sunday). */
+  opensOn: 'today' | 'tomorrow' | number | null;
+}
+
+export interface PublicGymListItem extends Coordinates, PublicOpenStatus {
   slug: string;
   name: string;
   tagline: string | null;
@@ -322,17 +352,81 @@ export interface PublicGymListItem extends Coordinates {
   distanceKm: number | null;
   currency: string;
   logoUrl: string | null;
+  /** Card photo: the cover image, else the first gallery photo (full size, ≤1600 px); null = none. */
+  coverUrl: string | null;
   planCount: number;
   /** Cheapest public plan; null when the gym hides prices. */
   priceFrom: number | null;
+  /** Cheapest day pass / monthly price (sale price when on sale); null = not offered or prices hidden. */
+  cheapestDayPass: number | null;
+  cheapestMonthly: number | null;
 }
 
-export interface PublicBranch extends Coordinates {
+export interface PublicBranch extends Coordinates, PublicOpenStatus {
   id: string;
   name: string;
   address: string | null;
   phone: string | null;
   district: string | null;
+  /** The days the gym set ("HH:mm" gym time; 0 = Sunday); a day left out is closed. Empty = no hours set. */
+  hours: { dayOfWeek: number; opensAt: string | null; closesAt: string | null; isClosed: boolean }[];
+  /** Closures in the next 30 days (ISO with the gym's offset). */
+  closures: { name: string; startsAt: IsoDateTime; endsAt: IsoDateTime; reason: string | null }[];
+}
+
+/** GET /public/areas */
+export interface PublicArea {
+  /** Sector, else district. */
+  name: string;
+  district: string | null;
+  city: string | null;
+  gymCount: number;
+  /** Centre of its gyms; null when none has a location. */
+  lat: number | null;
+  lng: number | null;
+  /** Only with `near`. */
+  distanceKm: number | null;
+}
+
+/** GET /public/classes/upcoming */
+export interface PublicUpcomingClass {
+  sessionId: string;
+  startsAt: IsoDateTime;
+  endsAt: IsoDateTime;
+  name: string;
+  /** area: the class's branch district, else the gym's sector / district. */
+  gym: { slug: string; name: string; area: string | null; branchName: string | null };
+  distanceKm: number | null;
+  /** null = no limit. */
+  placesLeft: number | null;
+  isFull: boolean;
+}
+
+/** GET /public/activities */
+export interface PublicActivityCounts {
+  /** Activity tags (free text, merged case-insensitively), most gyms first. */
+  activities: { key: string; count: number }[];
+  amenities: { key: GymAmenity; count: number }[];
+}
+
+export type PublicPriceKind = 'dayPass' | 'monthly' | 'threeMonths' | 'year';
+export interface PublicPriceKindStats {
+  min: number;
+  /** Median. */
+  typical: number;
+  max: number;
+  gyms: number;
+  /** [from, to) with round edges; the last band has to = null ("and above"). */
+  bands: { from: number; to: number | null; count: number }[];
+}
+
+/** GET /public/prices: only gyms that show prices; null price = not offered. */
+export interface PublicPrices {
+  /** The currency compared (gyms in another currency are left out). */
+  currency: string;
+  stats: { listedGyms: number; gymsWithPrices: number; typicalMonthly: number | null; cheapestDayPass: number | null; openBefore6: number };
+  kinds: Record<PublicPriceKind, PublicPriceKindStats | null>;
+  rows: { slug: string; name: string; area: string | null; distanceKm: number | null; dayPass: number | null; monthly: number | null; threeMonths: number | null; year: number | null }[];
 }
 
 export interface PublicPriceOption {
@@ -1414,6 +1508,8 @@ export interface AuditEntry {
   ip: string | null;
   before: Json;
   after: Json;
+  /** Done by GymPin support (a platform admin inside the gym); actorName then ends with " (GymPin support)". */
+  viaSupport: boolean;
   createdAt: IsoDateTime;
 }
 
@@ -3016,6 +3112,8 @@ export interface GlobalSearch {
 export interface GymPageEditor {
   slug: string;
   isListed: boolean;
+  /** GymPin's review: "Under review", "Not approved: <reason>", "Hidden by GymPin: <reason>", live. */
+  listing: GymListingStatus;
   publicUrl: string;
   /** Earlier addresses that still lead to the page (newest first). */
   oldAddresses: string[];
@@ -3064,6 +3162,94 @@ export interface GymPostReportInfo {
   resolvedAt: IsoDateTime | null;
   gym: { id: string; name: string; slug: string };
   post: GymPostInfo;
+}
+
+// ---------- Directory listing review ----------
+
+/**
+ * Where a gym stands with the public directory (GET /page and GET /tenant `listing`). Turning `isListed`
+ * on asks GymPin for a review (PENDING); once APPROVED the owner can switch listing off and on freely.
+ */
+export interface GymListingStatus {
+  /** null: never asked. PENDING: GymPin is reviewing. APPROVED: may appear. REJECTED: see `reason`. */
+  review: ListingReview | null;
+  /** Why GymPin did not approve it (REJECTED only). */
+  reason: string | null;
+  /** When the owner asked for the current review (PENDING). */
+  submittedAt: IsoDateTime | null;
+  /** When GymPin decided (APPROVED / REJECTED); null for gyms listed before reviews began. */
+  reviewedAt: IsoDateTime | null;
+  /** Taken off the directory by GymPin; the gym itself keeps working. */
+  hidden: boolean;
+  hiddenReason: string | null;
+  /** In the public directory right now: listing on, approved, not hidden, gym active. */
+  live: boolean;
+}
+
+/** A gym in the admin listing queue (GET /admin/listings, GET /admin/listings/:tenantId and the decisions). */
+export interface AdminListingRow {
+  tenantId: string;
+  name: string;
+  slug: string;
+  city: string | null;
+  district: string | null;
+  sector: string | null;
+  /** The gym's own contact details (as shown on its page). */
+  phone: string;
+  email: string;
+  /** A stopped gym is not shown even when approved. */
+  status: TenantStatus;
+  /** The owner wants it listed. */
+  isListed: boolean;
+  review: ListingReview | null;
+  /** Why it was rejected (REJECTED). */
+  reviewReason: string | null;
+  submittedAt: IsoDateTime | null;
+  reviewedAt: IsoDateTime | null;
+  /** The admin who decided. */
+  reviewedBy: string | null;
+  hiddenAt: IsoDateTime | null;
+  hiddenReason: string | null;
+  /** In the public directory right now. */
+  live: boolean;
+  /** When the gym signed up. */
+  createdAt: IsoDateTime;
+  /** The first active owner. */
+  owner: { fullName: string; email: string; phone: string | null; emailVerified: boolean } | null;
+  hasLocation: boolean;
+  hasLogo: boolean;
+  hasCover: boolean;
+  /** Active plans shown publicly. */
+  plans: number;
+  /** Gallery photos. */
+  photos: number;
+  /** Visitor reports not yet resolved. */
+  openReports: number;
+}
+
+/** GET /admin/listings/summary: tab counts. The admin nav badge is pending + openReports. */
+export interface AdminListingSummary {
+  pending: number;
+  approved: number;
+  rejected: number;
+  hidden: number;
+  openReports: number;
+}
+
+/** A visitor's report on a gym (GET /admin/listing-reports, POST /admin/listing-reports/:id/resolve). */
+export interface AdminListingReport {
+  id: string;
+  reason: ListingReportReason;
+  details: string | null;
+  /** How to reach the visitor (as typed), if given. */
+  contact: string | null;
+  createdAt: IsoDateTime;
+  resolvedAt: IsoDateTime | null;
+  resolution: ListingReportAction | null;
+  /** The admin's internal note. */
+  resolutionNote: string | null;
+  resolvedBy: string | null;
+  gym: { id: string; name: string; slug: string; live: boolean; hidden: boolean; openReports: number };
 }
 
 // ---------- Events ----------

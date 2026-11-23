@@ -163,6 +163,15 @@ export async function addStaff(t: TestApp, gym: Gym, role: 'ADMIN' | 'RECEPTIONI
   return { api: t.api.as(joined.token), email };
 }
 
+/**
+ * Turns the gym's directory listing on (with any profile fields) and approves it, as GymPin's review
+ * would: for tests about the public pages, not about the review itself (test/listing-review.test.ts).
+ */
+export async function listPublicly(t: TestApp, gym: Gym, profile: Record<string, unknown> = {}) {
+  expectStatus(await gym.owner.patch('/tenant', { isListed: true, ...profile }), 200);
+  await t.prisma.system.tenant.update({ where: { id: gym.tenantId }, data: { listingReview: 'APPROVED', listingReviewedAt: new Date() } });
+}
+
 /** Makes a fresh user a platform admin (via a throwaway gym of their own). */
 export async function platformAdmin(t: TestApp) {
   const g = await registerGym(t.api, `Admin ${unique()}`);

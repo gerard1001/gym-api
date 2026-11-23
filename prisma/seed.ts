@@ -84,6 +84,7 @@ async function main() {
       phone: '+250788000111',
       email: 'hello@kigalifit.rw',
       isListed: true,
+      listingReview: 'APPROVED',
       city: 'Kigali',
       tagline: 'Modern gym floor, group classes and personal training',
       description:
@@ -95,7 +96,7 @@ async function main() {
   for (const g of extraGyms) {
     const { plans: gymPlans, ...profile } = g;
     const t = await prisma.tenant.create({
-      data: { ...profile, phone: '+250788000222', email: `hello@${g.slug}.example`, isListed: true },
+      data: { ...profile, phone: '+250788000222', email: `hello@${g.slug}.example`, isListed: true, listingReview: 'APPROVED' },
     });
     await prisma.membershipPlan.createMany({ data: gymPlans.map((p) => ({ ...p, tenantId: t.id })) });
   }
