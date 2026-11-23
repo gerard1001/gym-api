@@ -356,53 +356,53 @@ enum ListingReportReason {
 }
 
 model Tenant {
-  id               String       @id @default(uuid()) @db.Uuid
+  id               String        @id @default(uuid()) @db.Uuid
   name             String
-  slug             String       @unique
+  slug             String        @unique
   address          String?
   phone            String
   email            String
   logoPath         String?
   coverImagePath   String?
-  currency         String       @default("RWF")
-  timezone         String       @default("Africa/Kigali")
-  status           TenantStatus @default(ACTIVE)
+  currency         String        @default("RWF")
+  timezone         String        @default("Africa/Kigali")
+  status           TenantStatus  @default(ACTIVE)
   statusReason     String?
-  statusChangedAt  DateTime?    @db.Timestamptz(3)
+  statusChangedAt  DateTime?     @db.Timestamptz(3)
   /// A stop the platform admin scheduled (owner warned): becomes `status` at pendingStatusAt.
   pendingStatus    TenantStatus?
-  pendingStatusAt  DateTime?    @db.Timestamptz(3)
+  pendingStatusAt  DateTime?     @db.Timestamptz(3)
   pendingReason    String?
   /// Permanent deletion scheduled by the platform admin (archived gyms only); cancellable until then.
-  deleteAt         DateTime?    @db.Timestamptz(3)
+  deleteAt         DateTime?     @db.Timestamptz(3)
   deletionReason   String?
   /// Deleted: only the name and GymPin's own billing records remain.
-  deletedAt        DateTime?    @db.Timestamptz(3)
-  renewalMode      RenewalMode  @default(AFTER_CURRENT)
-  expiringSoonDays Int          @default(7)
-  memberSeq        Int          @default(0)
-  receiptSeq       Int          @default(0)
-  refundSeq        Int          @default(0)
-  invoiceSeq       Int          @default(0)
+  deletedAt        DateTime?     @db.Timestamptz(3)
+  renewalMode      RenewalMode   @default(AFTER_CURRENT)
+  expiringSoonDays Int           @default(7)
+  memberSeq        Int           @default(0)
+  receiptSeq       Int           @default(0)
+  refundSeq        Int           @default(0)
+  invoiceSeq       Int           @default(0)
 
   // Public profile (gym directory / mini-website). Hidden unless the gym opts in.
-  isListed           Boolean  @default(false)
-  tagline            String?
-  description        String?
-  city               String?
-  district           String?
-  sector             String?
-  countryCode        String?  @default("RW") @db.VarChar(2)
-  latitude           Decimal? @db.Decimal(10, 7)
-  longitude          Decimal? @db.Decimal(10, 7)
+  isListed            Boolean        @default(false)
+  tagline             String?
+  description         String?
+  city                String?
+  district            String?
+  sector              String?
+  countryCode         String?        @default("RW") @db.VarChar(2)
+  latitude            Decimal?       @db.Decimal(10, 7)
+  longitude           Decimal?       @db.Decimal(10, 7)
   /// Legacy free-text hours; structured hours live in branch_operating_hours.
-  openingHours       String?
+  openingHours        String?
   /// Gym page: amenity keys (GYM_AMENITIES), activities / specialties, social links, brand colour.
-  amenities          String[] @default([])
-  activities         String[] @default([])
-  socialLinks        Json?
-  brandColor         String?  @db.VarChar(7)
-  showPricesPublicly Boolean  @default(true)
+  amenities           String[]       @default([])
+  activities          String[]       @default([])
+  socialLinks         Json?
+  brandColor          String?        @db.VarChar(7)
+  showPricesPublicly  Boolean        @default(true)
   /// GymPin reviews a gym before it is public: null = never asked; PENDING when the owner turns `isListed`
   /// on; APPROVED stays (the owner can switch listing off and on); REJECTED with a reason for the owner.
   listingReview       ListingReview?
@@ -491,7 +491,7 @@ model Tenant {
   saasNotices           SaasNotice[]
   paymentClaims         PaymentClaim[]
   listingReports        GymListingReport[]
-  listingReviewedBy     User?                  @relation("ListingReviewer", fields: [listingReviewedById], references: [id], onDelete: SetNull)
+  listingReviewedBy     User?                     @relation("ListingReviewer", fields: [listingReviewedById], references: [id], onDelete: SetNull)
 
   @@index([isListed, status])
   @@index([listingReview, listingSubmittedAt])
@@ -514,10 +514,10 @@ model User {
   createdAt       DateTime   @default(now()) @db.Timestamptz(3)
   updatedAt       DateTime   @updatedAt @db.Timestamptz(3)
 
-  memberships StaffMembership[]
-  sessions    Session[]
-  authTokens  AuthToken[]
-  memberLinks MemberUserLink[]
+  memberships            StaffMembership[]
+  sessions               Session[]
+  authTokens             AuthToken[]
+  memberLinks            MemberUserLink[]
   /// Platform admin: gym listings reviewed, listing reports resolved.
   reviewedListings       Tenant[]           @relation("ListingReviewer")
   resolvedListingReports GymListingReport[]
@@ -581,17 +581,19 @@ model Invitation {
 }
 
 model Session {
-  id         String    @id @default(uuid()) @db.Uuid
-  tokenHash  String    @unique
-  userId     String    @db.Uuid
-  tenantId   String?   @db.Uuid
-  expiresAt  DateTime  @db.Timestamptz(3)
-  revokedAt  DateTime? @db.Timestamptz(3)
-  lastUsedAt DateTime  @default(now()) @db.Timestamptz(3)
-  ip         String?
-  userAgent  String?
-  createdAt  DateTime  @default(now()) @db.Timestamptz(3)
-  updatedAt  DateTime  @default(now()) @updatedAt @db.Timestamptz(3)
+  id           String    @id @default(uuid()) @db.Uuid
+  tokenHash    String    @unique
+  userId       String    @db.Uuid
+  tenantId     String?   @db.Uuid
+  expiresAt    DateTime  @db.Timestamptz(3)
+  revokedAt    DateTime? @db.Timestamptz(3)
+  lastUsedAt   DateTime  @default(now()) @db.Timestamptz(3)
+  ip           String?
+  userAgent    String?
+  /// Set while a platform admin works in `tenantId` as GymPin support (POST /admin/tenants/:id/enter), without a staff membership.
+  supportSince DateTime? @db.Timestamptz(3)
+  createdAt    DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime  @default(now()) @updatedAt @db.Timestamptz(3)
 
   user   User    @relation(fields: [userId], references: [id])
   tenant Tenant? @relation(fields: [tenantId], references: [id])
@@ -1070,6 +1072,8 @@ model AuditLog {
   after       Json?
   reason      String?
   ip          String?
+  /// Done by a platform admin working in the gym as GymPin support.
+  viaSupport  Boolean  @default(false)
   createdAt   DateTime @default(now()) @db.Timestamptz(3)
 
   tenant Tenant? @relation(fields: [tenantId], references: [id])
@@ -2275,30 +2279,30 @@ model GymImage {
 
 /// An announcement on the gym page (public) or the member page (members only).
 model GymPost {
-  id           String    @id @default(uuid()) @db.Uuid
-  tenantId     String    @db.Uuid
-  title        String    @db.VarChar(160)
+  id               String    @id @default(uuid()) @db.Uuid
+  tenantId         String    @db.Uuid
+  title            String    @db.VarChar(160)
   /// Rich text: clean HTML from the allowlist in shared/rich-text (always sanitized on save).
-  content      String    @default("")
+  content          String    @default("")
   /// The article's cover photo (cards and the top of the post).
-  coverPath    String?
+  coverPath        String?
   /// More photos shown with the post.
-  imagePaths   String[]  @default([])
+  imagePaths       String[]  @default([])
   /// Photos placed inside the content (<img data-image="name">); removed when the content drops them.
-  inlineImagePaths String[] @default([])
+  inlineImagePaths String[]  @default([])
   /// PUBLIC | MEMBERS
-  visibility   String    @default("PUBLIC") @db.VarChar(10)
-  pinned       Boolean   @default(false)
+  visibility       String    @default("PUBLIC") @db.VarChar(10)
+  pinned           Boolean   @default(false)
   /// Shown from this moment (null = draft, not published).
-  publishAt    DateTime? @db.Timestamptz(3)
+  publishAt        DateTime? @db.Timestamptz(3)
   /// Hidden after this moment (e.g. "Closed Saturday" after Saturday).
-  expiresAt    DateTime? @db.Timestamptz(3)
-  authorId     String?   @db.Uuid
+  expiresAt        DateTime? @db.Timestamptz(3)
+  authorId         String?   @db.Uuid
   /// Taken down by a platform admin (reason shown to the gym).
-  hiddenAt     DateTime? @db.Timestamptz(3)
-  hiddenReason String?
-  createdAt    DateTime  @default(now()) @db.Timestamptz(3)
-  updatedAt    DateTime  @updatedAt @db.Timestamptz(3)
+  hiddenAt         DateTime? @db.Timestamptz(3)
+  hiddenReason     String?
+  createdAt        DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime  @updatedAt @db.Timestamptz(3)
 
   tenant  Tenant          @relation(fields: [tenantId], references: [id])
   reports GymPostReport[]

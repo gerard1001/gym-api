@@ -33,6 +33,7 @@ import { AuditService } from "../audit/audit.service";
 import { AuthService } from "./auth.service";
 import { SessionService } from "./session.service";
 import { PushService } from "../push/push.service";
+import { SupportService } from "./support.service";
 
 const STRICT = { default: { limit: 10, ttl: 60_000 } };
 
@@ -49,6 +50,7 @@ export class AuthController {
     private readonly sessions: SessionService,
     private readonly audit: AuditService,
     private readonly push: PushService,
+    private readonly support: SupportService,
   ) {}
 
   @Post("register-gym")
@@ -84,6 +86,7 @@ export class AuthController {
   @HttpCode(200)
   async logout(@Res({ passthrough: true }) res: Response) {
     const sessionId = ctx().sessionId;
+    await this.support.recordLeaving();
     if (sessionId) await this.sessions.revoke(sessionId);
     this.sessions.clearCookie(res);
     return { ok: true };

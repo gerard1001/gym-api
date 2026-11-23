@@ -26,6 +26,7 @@ import type { SearchController } from '../search/search.controller';
 import type { PageController } from '../page/page.controller';
 import type { PageAdminController } from '../page/page-admin.controller';
 import type { AdminController } from '../admin/admin.controller';
+import type { SupportController } from '../auth/support.controller';
 import type { AdminListingsController } from '../listings/listings.controller';
 import type { GymEventsController } from '../gym-events/gym-events.controller';
 import type { MemberAuthController } from '../member-auth/member-auth.controller';
@@ -68,6 +69,8 @@ export type Contract = [
   Expect<Same<Returns<AuthController['login']>, S.LoginResponse>>,
   Expect<Same<Returns<AuthController['registerGym']>, S.RegisterGymResponse>>,
   Expect<Same<Returns<AuthService['me']>, S.MeResponse>>,
+  Expect<Same<Returns<SupportController['enter']>, S.MeResponse>>,
+  Expect<Same<Returns<SupportController['exit']>, S.MeResponse>>,
   Expect<Same<Returns<SessionService['listForUser']>, S.SessionListItem[]>>,
   Expect<Same<Returns<TenantController['get']>, S.TenantSettings>>,
   Expect<Same<Returns<PublicController['gyms']>, S.Paginated<S.PublicGymListItem>>>,

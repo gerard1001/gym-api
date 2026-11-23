@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService, type ScopedTx } from '../prisma/prisma.service';
-import { ctx } from '../common/request-context';
+import { ctx, SUPPORT_SUFFIX } from '../common/request-context';
 import { topicsForAction } from '../shared';
 import { EventsService } from '../events/events.service';
 
@@ -15,6 +15,8 @@ export interface AuditEntry {
   reason?: string | null;
   /** Override the tenant (platform admin actions on a gym). Defaults to the current gym. */
   tenantId?: string | null;
+  /** Mark it as done by GymPin support. Default: during a support visit, for entries on that gym. */
+  viaSupport?: boolean;
 }
 
 @Injectable()
@@ -29,11 +31,13 @@ export class AuditService {
     const c = ctx();
     const client = (tx ?? this.prisma.system) as Prisma.TransactionClient;
     const tenantId = entry.tenantId !== undefined ? entry.tenantId : (c.tenant?.id ?? null);
+    const viaSupport = entry.viaSupport ?? (!!c.support && tenantId !== null && tenantId === c.tenant?.id);
     await client.auditLog.create({
       data: {
         tenantId,
         actorUserId: c.userId ?? null,
-        actorName: c.userName ?? null,
+        actorName: c.userName ? c.userName + (viaSupport ? SUPPORT_SUFFIX : '') : null,
+        viaSupport,
         action: entry.action,
         entityType: entry.entityType,
         entityId: entry.entityId ?? null,

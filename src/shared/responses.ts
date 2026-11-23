@@ -160,6 +160,22 @@ export interface MeResponse {
    * why instead of "no gyms". Deleted gyms are left out. since: null for gyms stopped before 2026-12.
    */
   unavailableGyms: { id: string; name: string; status: 'SUSPENDED' | 'DEACTIVATED'; reason: string | null; since: IsoDateTime | null }[];
+  /**
+   * Set while a platform admin works in `tenant` as GymPin support (show the fixed banner with Exit).
+   * role, branch are null then; permissions are SUPPORT_PERMISSIONS.
+   */
+  support: SupportAccess | null;
+}
+
+/**
+ * GymPin support inside a gym. endsAt: the visit ends by itself (SUPPORT_HOURS after `since`);
+ * after that, gym routes answer 403 SUPPORT_ENDED and GET /auth/me has no tenant.
+ * readOnly: the gym is suspended or archived, so changes answer 403 SUPPORT_READ_ONLY.
+ */
+export interface SupportAccess {
+  since: IsoDateTime;
+  endsAt: IsoDateTime;
+  readOnly: boolean;
 }
 
 /** GET /admin/stats (platform admin overview). Gym counts per status; a status with no gyms is absent. */
@@ -1492,6 +1508,8 @@ export interface AuditEntry {
   ip: string | null;
   before: Json;
   after: Json;
+  /** Done by GymPin support (a platform admin inside the gym); actorName then ends with " (GymPin support)". */
+  viaSupport: boolean;
   createdAt: IsoDateTime;
 }
 

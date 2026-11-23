@@ -137,6 +137,8 @@ export const loginSchema = z.object({
 });
 
 export const switchTenantSchema = z.object({ tenantId: z.string().uuid() });
+/** POST /admin/tenants/:id/enter. reason: why GymPin support opens the gym (kept in the gym's activity log). */
+export const enterSupportSchema = z.object({ reason: optionalText(200) }).default({});
 
 /** `fullName` is needed only when the invited email has no account yet (see `hasAccount`). */
 export const acceptInvitationSchema = z.object({

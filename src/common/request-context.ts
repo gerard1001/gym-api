@@ -24,8 +24,19 @@ export interface RequestContext {
   tenant?: TenantSettings;
   role?: StaffRole;
   staffMembershipId?: string;
+  /** A platform admin working in `tenant` as GymPin support (no staff membership, no role). */
+  support?: SupportVisit;
   permissions: Set<Permission>;
 }
+
+export interface SupportVisit {
+  since: Date;
+  endsAt: Date;
+  /** The gym is suspended or archived: support can look, not change. */
+  readOnly: boolean;
+}
+
+export const SUPPORT_SUFFIX = ' (GymPin support)';
 
 export const requestContext = new AsyncLocalStorage<RequestContext>();
 
@@ -50,6 +61,13 @@ export function currentUserId(): string {
   const id = ctx().userId;
   if (!id) throw new ForbiddenException('Not signed in');
   return id;
+}
+
+/** The signed-in person as the gym's staff see them: "<name> (GymPin support)" during a support visit. */
+export function actorLabel(): string | null {
+  const c = ctx();
+  if (!c.userName) return null;
+  return c.support ? c.userName + SUPPORT_SUFFIX : c.userName;
 }
 
 export function hasPermission(p: Permission): boolean {

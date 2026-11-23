@@ -10068,6 +10068,61 @@
             "description": ""
           },
           "response": []
+        },
+        {
+          "name": "Open the gym as GymPin support",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/tenants/{{tenantId}}/enter",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "tenants",
+                "{{tenantId}}",
+                "enter"
+              ]
+            },
+            "description": "→ MeResponse: this session now works in the gym with the owner's permissions except members.export (SUPPORT_PERMISSIONS), role null, `support: { since, endsAt, readOnly }`. No staff membership is created. Suspended / archived gyms open read only (changes → 403 SUPPORT_READ_ONLY); a deleted gym → 404. The visit ends by itself after 8 hours (gym routes → 403 SUPPORT_ENDED). Entering, leaving and everything done meanwhile go in the gym's activity log as \"<name> (GymPin support)\", viaSupport: true. Body optional.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Onboarding call: setting up plans\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Leave the gym (back to admin)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/support/exit",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "support",
+                "exit"
+              ]
+            },
+            "description": "→ MeResponse with tenant null and support null. Outside a support visit nothing changes. Switching to one of your own gyms (POST /auth/switch-tenant) or signing out also ends the visit."
+          },
+          "response": []
         }
       ]
     },

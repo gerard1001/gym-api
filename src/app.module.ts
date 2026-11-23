@@ -14,6 +14,8 @@ import { CsrfGuard } from './common/csrf.guard';
 import { AllExceptionsFilter } from './common/exception.filter';
 import { AuthController } from './auth/auth.controller';
 import { AuthService } from './auth/auth.service';
+import { SupportService } from './auth/support.service';
+import { SupportController } from './auth/support.controller';
 import { SessionService } from './auth/session.service';
 import { AuthTokensService } from './auth/auth-tokens.service';
 import { BranchesController } from './branches/branches.controller';
@@ -150,6 +152,7 @@ import { ListingsService } from './listings/listings.service';
     PaymentClaimsController,
     AdminController,
     AdminListingsController,
+    SupportController,
   ],
   providers: [
     PublicDirectoryService,
@@ -171,6 +174,7 @@ import { ListingsService } from './listings/listings.service';
     PaymentClaimsService,
     AuthService,
     SessionService,
+    SupportService,
     AuthTokensService,
     BranchesService,
     StaffService,
