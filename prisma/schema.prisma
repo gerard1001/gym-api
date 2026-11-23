@@ -340,6 +340,21 @@ enum RefundStatus {
   COMPLETED
 }
 
+/// GymPin's review of a gym before it appears in the public directory.
+enum ListingReview {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum ListingReportReason {
+  FAKE
+  CLOSED
+  WRONG_INFO
+  OFFENSIVE
+  OTHER
+}
+
 model Tenant {
   id               String       @id @default(uuid()) @db.Uuid
   name             String
@@ -388,6 +403,16 @@ model Tenant {
   socialLinks        Json?
   brandColor         String?  @db.VarChar(7)
   showPricesPublicly Boolean  @default(true)
+  /// GymPin reviews a gym before it is public: null = never asked; PENDING when the owner turns `isListed`
+  /// on; APPROVED stays (the owner can switch listing off and on); REJECTED with a reason for the owner.
+  listingReview       ListingReview?
+  listingSubmittedAt  DateTime?      @db.Timestamptz(3)
+  listingReviewReason String?
+  listingReviewedAt   DateTime?      @db.Timestamptz(3)
+  listingReviewedById String?        @db.Uuid
+  /// Taken off the directory by GymPin (an approved listing); the gym itself keeps working.
+  listingHiddenAt     DateTime?      @db.Timestamptz(3)
+  listingHiddenReason String?
 
   // Check-in at the door. WARN lets them in with a warning; BLOCK needs attendance.override.
   checkInWhenExpired  DoorPolicy @default(WARN)
@@ -465,8 +490,11 @@ model Tenant {
   saasPayments          SaasPayment[]
   saasNotices           SaasNotice[]
   paymentClaims         PaymentClaim[]
+  listingReports        GymListingReport[]
+  listingReviewedBy     User?                  @relation("ListingReviewer", fields: [listingReviewedById], references: [id], onDelete: SetNull)
 
   @@index([isListed, status])
+  @@index([listingReview, listingSubmittedAt])
   @@map("tenants")
 }
 
@@ -490,6 +518,9 @@ model User {
   sessions    Session[]
   authTokens  AuthToken[]
   memberLinks MemberUserLink[]
+  /// Platform admin: gym listings reviewed, listing reports resolved.
+  reviewedListings       Tenant[]           @relation("ListingReviewer")
+  resolvedListingReports GymListingReport[]
 
   @@index([phone])
   @@map("users")
@@ -2291,6 +2322,31 @@ model GymPostReport {
 
   @@index([resolvedAt, createdAt])
   @@map("gym_post_reports")
+}
+
+/// A visitor reported a gym in the directory (fake, closed, wrong info…); platform admins review.
+model GymListingReport {
+  id             String              @id @default(uuid()) @db.Uuid
+  tenantId       String              @db.Uuid
+  reason         ListingReportReason
+  details        String?             @db.VarChar(500)
+  /// How to reach the visitor, as they typed it (optional).
+  contact        String?             @db.VarChar(120)
+  ip             String?             @db.VarChar(64)
+  resolvedAt     DateTime?           @db.Timestamptz(3)
+  resolvedById   String?             @db.Uuid
+  /// DISMISS | HIDE
+  resolution     String?             @db.VarChar(10)
+  /// The admin's own note (not shown to the gym).
+  resolutionNote String?             @db.VarChar(500)
+  createdAt      DateTime            @default(now()) @db.Timestamptz(3)
+
+  tenant     Tenant @relation(fields: [tenantId], references: [id])
+  resolvedBy User?  @relation(fields: [resolvedById], references: [id], onDelete: SetNull)
+
+  @@index([resolvedAt, createdAt])
+  @@index([tenantId, resolvedAt])
+  @@map("gym_listing_reports")
 }
 
 // ---------- Events (open days, hikes, competitions) ----------

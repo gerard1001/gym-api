@@ -1,6 +1,6 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { expectError, expectStatus, phone, registerGym, startApp, unique, type Gym, type TestApp } from './harness';
+import { expectError, expectStatus, listPublicly, phone, registerGym, startApp, unique, type Gym, type TestApp } from './harness';
 
 describe('events with sign-up', () => {
   let t: TestApp;
@@ -28,7 +28,7 @@ describe('events with sign-up', () => {
   before(async () => {
     t = await startApp();
     gym = await registerGym(t.api, `Events Gym ${unique()}`);
-    expectStatus(await gym.owner.patch('/tenant', { isListed: true }), 200);
+    await listPublicly(t, gym);
     slug = expectStatus(await gym.owner.get('/page'), 200).slug;
   });
   after(() => t.close());

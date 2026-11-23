@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import sharp from 'sharp';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { expectError, expectStatus, registerGym, startApp, unique, type Gym, type TestApp } from './harness';
+import { expectError, expectStatus, listPublicly, registerGym, startApp, unique, type Gym, type TestApp } from './harness';
 import { eventSignup } from '../src/mail/emails';
 import { readableAccent } from '../src/mail/brand';
 
@@ -26,7 +26,7 @@ describe('page address, QR code and gym branding', () => {
     t = await startApp();
     gym = await registerGym(t.api, `Kacyiru Wellness ${id}`);
     other = await registerGym(t.api, `Other Gym ${id}`);
-    for (const g of [gym, other]) expectStatus(await g.owner.patch('/tenant', { isListed: true }), 200);
+    for (const g of [gym, other]) await listPublicly(t, g);
   });
   after(() => t.close());
 

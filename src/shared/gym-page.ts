@@ -64,6 +64,19 @@ export type EventStatus = (typeof EVENT_STATUSES)[number];
 export const EVENT_SIGNUP_STATUSES = ['CONFIRMED', 'WAITLISTED', 'CANCELLED', 'ATTENDED', 'NO_SHOW'] as const;
 export type EventSignupStatus = (typeof EVENT_SIGNUP_STATUSES)[number];
 
+/** GymPin's review before a gym appears in the public directory (null on a gym = never asked). */
+export const LISTING_REVIEWS = ['PENDING', 'APPROVED', 'REJECTED'] as const;
+export type ListingReview = (typeof LISTING_REVIEWS)[number];
+/** Admin listing tabs: HIDDEN = approved but taken off the directory by GymPin. */
+export const LISTING_FILTERS = ['PENDING', 'APPROVED', 'REJECTED', 'HIDDEN'] as const;
+export type ListingFilter = (typeof LISTING_FILTERS)[number];
+/** Why a visitor reports a gym page. */
+export const LISTING_REPORT_REASONS = ['FAKE', 'CLOSED', 'WRONG_INFO', 'OFFENSIVE', 'OTHER'] as const;
+export type ListingReportReason = (typeof LISTING_REPORT_REASONS)[number];
+/** What the admin did with a report: nothing wrong, or the gym was taken off the directory. */
+export const LISTING_REPORT_ACTIONS = ['DISMISS', 'HIDE'] as const;
+export type ListingReportAction = (typeof LISTING_REPORT_ACTIONS)[number];
+
 /** Page addresses gyms cannot take (they would look official or clash with app routes). */
 export const RESERVED_SLUGS = [
   'admin', 'api', 'app', 'auth', 'billing', 'blog', 'dashboard', 'docs', 'events', 'gym', 'gyms', 'gympin', 'help', 'login',

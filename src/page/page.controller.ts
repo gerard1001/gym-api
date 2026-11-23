@@ -17,16 +17,28 @@ import { ZodPipe } from '../common/zod.pipe';
 import { uploadOptions } from '../files/storage.service';
 import { BillingArea } from '../saas/saas.guard';
 import { PageService } from './page.service';
+import { ListingsService } from '../listings/listings.service';
 
 /** "My gym page" editor: amenities, activities, links, colour, gallery, trainers, posts. */
 @BillingArea('settings')
 @Controller('page')
 @RequirePermissions('page.manage')
 export class PageController {
-  constructor(private readonly page: PageService) {}
+  constructor(
+    private readonly page: PageService,
+    private readonly listings: ListingsService,
+  ) {}
 
   @Get()
   get() {
+    return this.page.get();
+  }
+
+  /** "Ask GymPin to review again" after a rejection (listing must be on). Turning listing on in settings asks too. */
+  @Post('listing/resubmit')
+  @HttpCode(200)
+  async resubmitListing() {
+    await this.listings.resubmit();
     return this.page.get();
   }
 

@@ -12,6 +12,7 @@ import { AuditService, diff } from '../audit/audit.service';
 import { StorageService, uploadOptions } from '../files/storage.service';
 import { decimalToNumber } from '../common/db-values';
 import { BillingArea } from '../saas/saas.guard';
+import { listingStatus, listingToggle } from '../listings/listing-state';
 
 @Controller('tenant')
 @BillingArea('settings')
@@ -49,10 +50,19 @@ export class TenantController {
       deleteAt,
       deletionReason,
       deletedAt,
+      listingReview,
+      listingSubmittedAt,
+      listingReviewReason,
+      listingReviewedAt,
+      listingReviewedById,
+      listingHiddenAt,
+      listingHiddenReason,
       ...rest
     } = t;
     return {
       ...rest,
+      /** GymPin's review for the public directory (turning isListed on asks for one). */
+      listing: listingStatus(t),
       defaultLanguage: rest.defaultLanguage as Language,
       /** GymPin plans to stop this gym (show a banner to staff). */
       plannedStop: pendingStatus && pendingStatusAt ? { status: pendingStatus as 'SUSPENDED' | 'DEACTIVATED', at: pendingStatusAt, reason: pendingReason } : null,
@@ -75,16 +85,26 @@ export class TenantController {
     const before = await this.load();
     const { before: b, after: a, changed } = diff(this.present(before), body);
     if (!changed.length) return this.present(before);
+    // Listing on asks GymPin for a review (unless already approved); off while waiting withdraws it.
+    const listing = listingToggle(before, body.isListed);
     const updated = await this.prisma.system.$transaction(async (tx) => {
       const { paymentDetails, ...rest } = body;
       const t = await tx.tenant.update({
         where: { id: before.id },
-        data: { ...rest, ...(paymentDetails !== undefined ? { paymentDetails: paymentDetails ?? Prisma.DbNull } : {}) },
+        data: { ...rest, ...(paymentDetails !== undefined ? { paymentDetails: paymentDetails ?? Prisma.DbNull } : {}), ...listing?.data },
       });
       await this.audit.log(
         { action: 'tenant.settings_changed', entityType: 'Tenant', entityId: t.id, summary: `Updated gym settings (${changed.join(', ')})`, before: b, after: a },
         tx,
       );
+      if (listing) {
+        await this.audit.log(
+          listing.event === 'submitted'
+            ? { action: 'listing.submitted', entityType: 'Tenant', entityId: t.id, summary: 'Asked GymPin to list the gym in the public directory (under review)' }
+            : { action: 'listing.withdrawn', entityType: 'Tenant', entityId: t.id, summary: 'Withdrew the request to be listed in the public directory' },
+          tx,
+        );
+      }
       return t;
     });
     return this.present(updated);

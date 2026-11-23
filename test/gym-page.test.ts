@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import sharp from 'sharp';
-import { addStaff, expectError, expectStatus, phone, platformAdmin, registerGym, startApp, unique, type Api, type Gym, type TestApp } from './harness';
+import { addStaff, expectError, expectStatus, listPublicly, phone, platformAdmin, registerGym, startApp, unique, type Api, type Gym, type TestApp } from './harness';
 
 /** A big JPEG carrying GPS coordinates, like a phone photo. */
 async function phonePhoto() {
@@ -28,7 +28,7 @@ describe('gym page: photos, posts, trainers, moderation', () => {
   before(async () => {
     t = await startApp();
     gym = await registerGym(t.api, `Page Gym ${unique()}`);
-    expectStatus(await gym.owner.patch('/tenant', { isListed: true, tagline: 'Train by the lake' }), 200);
+    await listPublicly(t, gym, { tagline: 'Train by the lake' });
     slug = expectStatus(await gym.owner.get('/page'), 200).slug;
     admin = await platformAdmin(t);
   });

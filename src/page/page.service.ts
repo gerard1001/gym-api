@@ -31,6 +31,7 @@ import { zonedDayStart } from '../common/tz';
 import { StorageService } from '../files/storage.service';
 import { signedMediaUrl } from '../files/signed-media';
 import QRCode from 'qrcode';
+import { listingStatus } from '../listings/listing-state';
 
 const MAX_GALLERY = 24;
 /** Earlier addresses kept working (oldest dropped beyond this). */
@@ -88,6 +89,7 @@ export class PageService {
     return {
       slug: t.slug,
       isListed: t.isListed,
+      listing: listingStatus(t),
       /** Where visitors see it (when listed). */
       publicUrl: `${config.webOrigin}/gyms/${t.slug}`,
       /** Earlier addresses that still lead to the page. */

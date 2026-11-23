@@ -88,6 +88,10 @@ import { AdminController } from './admin/admin.controller';
 import { GymLifecycleService } from './admin/gym-lifecycle.service';
 import { HealthController } from './health.controller';
 import { PublicController } from './public/public.controller';
+import { PublicDirectoryService } from './public/directory.service';
+import { GymDetailService } from './public/gym-detail.service';
+import { AdminListingsController } from './listings/listings.controller';
+import { ListingsService } from './listings/listings.service';
 
 @Module({
   imports: [
@@ -145,8 +149,12 @@ import { PublicController } from './public/public.controller';
     MemberPageLinkController,
     PaymentClaimsController,
     AdminController,
+    AdminListingsController,
   ],
   providers: [
+    PublicDirectoryService,
+    GymDetailService,
+    ListingsService,
     ReportsService,
     AttendanceService,
     MemberQrService,

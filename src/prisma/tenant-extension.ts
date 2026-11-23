@@ -20,6 +20,7 @@ export const TENANT_MODELS = new Set<string>([
   'MessageTemplate',
   'GymImage',
   'GymPost',
+  'GymListingReport',
   'GymEvent',
   'EventSignup',
   'MessageMedia',

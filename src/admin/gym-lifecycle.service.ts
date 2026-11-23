@@ -63,8 +63,8 @@ export class GymLifecycleService implements OnModuleInit, OnModuleDestroy {
     return t;
   }
 
-  /** Each active owner with the language to write to them in. */
-  private async tellOwners(t: Pick<Tenant, 'id' | 'defaultLanguage'>, build: (name: string | null, language: Language) => Mail, category: string) {
+  /** Emails each active owner, in their language (else the gym's). Also used for directory listing decisions. */
+  async tellOwners(t: Pick<Tenant, 'id' | 'defaultLanguage'>, build: (name: string | null, language: Language) => Mail, category: string) {
     const owners = await this.db.staffMembership.findMany({
       where: { tenantId: t.id, role: 'OWNER', status: 'ACTIVE' },
       select: { user: { select: { email: true, fullName: true, language: true } } },
@@ -322,6 +322,13 @@ export class GymLifecycleService implements OnModuleInit, OnModuleDestroy {
             pendingStatus: null,
             pendingStatusAt: null,
             pendingReason: null,
+            listingReview: null,
+            listingSubmittedAt: null,
+            listingReviewReason: null,
+            listingReviewedAt: null,
+            listingReviewedById: null,
+            listingHiddenAt: null,
+            listingHiddenReason: null,
           },
         });
         await this.audit.log(
